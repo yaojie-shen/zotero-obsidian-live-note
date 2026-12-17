@@ -82,7 +82,9 @@ markdown.block.State = class extends markdown.block.State {
     const token = super.push(type, tag, nesting);
     if (type === "reference_definition") {
       if (this.destination === undefined)
-        throw Error(msg("Check Open in Zotero, library and citation key."));
+        throw new ExportPaused(
+          msg("Check Open in Zotero, library and citation key."),
+        );
       token.content = this.destination;
       this.destination = undefined;
     }
@@ -166,7 +168,9 @@ function inspect(body: string, includeQuotes: boolean) {
     // At the parser's depth limit descendants may be missing. Never turn
     // a partial parse into a filename fallback or a missing-file result.
     if (block.level >= maxNesting - 1)
-      throw Error(msg("Check Open in Zotero, library and citation key."));
+      throw new ExportPaused(
+        msg("Check Open in Zotero, library and citation key."),
+      );
     if (block.type === "blockquote_open") quotes++;
     if (block.type === "blockquote_close") quotes--;
     if (block.type === "reference_definition") destination(block.content);
@@ -181,7 +185,9 @@ function inspect(body: string, includeQuotes: boolean) {
       code = 0;
     for (const [i, t] of tokens.entries()) {
       if (t.level >= maxNesting - 1)
-        throw Error(msg("Check Open in Zotero, library and citation key."));
+        throw new ExportPaused(
+          msg("Check Open in Zotero, library and citation key."),
+        );
       if (t.type === "html_inline") {
         if (/^<(?:pre|code)\b/i.test(t.content)) code++;
         else if (/^<\/(?:pre|code)\b/i.test(t.content) && code) code--;
@@ -299,7 +305,9 @@ function itemKeys(
   )) {
     const range = hit.indices?.[1];
     if (!range || !hit[1] || range[0] < end)
-      throw Error(msg("Check Open in Zotero, library and citation key."));
+      throw new ExportPaused(
+        msg("Check Open in Zotero, library and citation key."),
+      );
     while (
       aliases[alias] &&
       aliases[alias].start + aliases[alias].raw.length <= range[0]
@@ -347,7 +355,9 @@ function itemKeys(
     return captures[Number(index)];
   });
   if (restored !== readable)
-    throw Error(msg("Check Open in Zotero, library and citation key."));
+    throw new ExportPaused(
+      msg("Check Open in Zotero, library and citation key."),
+    );
   return keys;
 }
 // Account and group numbers are different namespaces. Compare canonical
@@ -523,7 +533,9 @@ export function record(c: Config, path: string, text: string) {
 }
 export type Entry = ReturnType<typeof record>;
 export type Reference = Pick<Entry, "path" | "rel" | "name">;
-export class NoMatch extends Error {}
+// A known safety stop can be resolved by reviewing the note or its match.
+export class ExportPaused extends Error {}
+export class NoMatch extends ExportPaused {}
 export function choose(
   entries: Entry[],
   identity: string,
@@ -542,7 +554,9 @@ export function choose(
         (e.references.includes(identity) && e.ambiguousURI),
     )
   )
-    throw Error(msg("Check Open in Zotero, library and citation key."));
+    throw new ExportPaused(
+      msg("Check Open in Zotero, library and citation key."),
+    );
   const exact = entries.filter((e) => e.links.includes(identity));
   // Even when filename matching is disabled, a conflicting named note
   // is not a missing note. Never turn this hint into positive evidence.
@@ -555,7 +569,9 @@ export function choose(
         e.filename.toLowerCase() === cite.toLowerCase(),
     )
   )
-    throw Error(msg("Check Open in Zotero, library and citation key."));
+    throw new ExportPaused(
+      msg("Check Open in Zotero, library and citation key."),
+    );
   // A second source match can appear during confirmation. It cannot
   // displace a qualified link or silently become another export target.
   const candidates = exact.length
@@ -572,7 +588,7 @@ export function choose(
   if (!candidates.length)
     throw new NoMatch(msg("No match. Check Open in Zotero and MarkDB."));
   if (candidates.length > 1)
-    throw Error(msg("Multiple matches. Check for duplicates."));
+    throw new ExportPaused(msg("Multiple matches. Check for duplicates."));
   const e = candidates[0];
   for (const { kind, id, key } of e.owners) {
     const agrees =
@@ -580,7 +596,9 @@ export function choose(
         ? identity === "library/" + key && account() === id
         : kind === "groups" && identity === "groups/" + id + "/" + key;
     if (!positiveID(id) || !agrees)
-      throw Error(msg("Check Open in Zotero, library and citation key."));
+      throw new ExportPaused(
+        msg("Check Open in Zotero, library and citation key."),
+      );
   }
   if (
     e.ambiguousKey ||
@@ -597,7 +615,9 @@ export function choose(
           (!identity.startsWith("library/") ||
             identity !== "library/" + e.legacy[0]))))
   )
-    throw Error(msg("Check Open in Zotero, library and citation key."));
+    throw new ExportPaused(
+      msg("Check Open in Zotero, library and citation key."),
+    );
   return { path: e.path, fallback: !exact.length && !e.legacy.length };
 }
 export interface CatalogIO {

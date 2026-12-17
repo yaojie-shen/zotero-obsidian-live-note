@@ -22,6 +22,7 @@ import {
   choose,
   record,
   NoMatch,
+  ExportPaused,
 } from "./catalog";
 
 const markerError = () =>
@@ -105,19 +106,21 @@ export function plan(
     throw Error(msg("Check both protected block names and their order."));
   const next = proposed.body;
   if (base && lostOwner(base, children, blank))
-    throw Error(msg("Child removed, moved or excluded."));
+    throw new ExportPaused(msg("Child removed, moved or excluded."));
   const hasContent = children.length > blank.length;
   if (hasContent !== Boolean(normalizeArea(next)))
     throw Error(msg("Empty or inconsistent template output."));
   if (normalizeArea(next) === normalizeArea(body)) return text;
   if (!base || base.hash !== hash)
-    throw Error(
+    throw new ExportPaused(
       base
         ? msg("External edit in import area.")
         : msg("Import area differs. No verified baseline."),
     );
-  if (!hasContent) throw Error(msg("Child removed, moved or excluded."));
-  if (!write) throw Error(msg("Changes pending the next native save."));
+  if (!hasContent)
+    throw new ExportPaused(msg("Child removed, moved or excluded."));
+  if (!write)
+    throw new ExportPaused(msg("Changes pending the next native save."));
   return (
     before +
     next.replace(/\r?\n/g, body.includes("\r\n") ? "\r\n" : "\n") +
@@ -302,7 +305,8 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     new win.TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
       bytes,
     );
-  const changed = () => Error(msg("File or editor changed. Review and retry."));
+  const changed = () =>
+    new ExportPaused(msg("File or editor changed. Review and retry."));
   async function imageDigest(path: string) {
     const stat = await io.stat(path);
     if (stat.type !== "regular" || !stat.size) throw changed();
@@ -397,7 +401,9 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
               citation(other, z.BetterBibTeX).toLowerCase() ===
                 cite.toLowerCase()
             )
-              throw Error(msg("Duplicate citation key. Add Open in Zotero."));
+              throw new ExportPaused(
+                msg("Duplicate citation key. Add Open in Zotero."),
+              );
           }
         }
       }
@@ -419,7 +425,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       choose([record(c, match!.path, text)], id, cite, account).fallback !==
         match!.fallback
     )
-      throw Error(msg("File or editor changed. Review and retry."));
+      throw new ExportPaused(msg("File or editor changed. Review and retry."));
     if (!settings) return "";
     const { raw, format: fmt, template, source } = settings;
     if (match?.path === template)
@@ -508,7 +514,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       throw changed();
     }
     if (cached?.conflict && !create && action !== "check")
-      throw Error(msg("Child removed, moved or excluded."));
+      throw new ExportPaused(msg("Child removed, moved or excluded."));
     const interrupted = stored && "pending" in stored ? stored : undefined;
     let base: Base | undefined =
       cached?.base ?? (stored && !("pending" in stored) ? stored : undefined);
@@ -531,7 +537,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     // ownership before preview, recipe checks or any baseline replacement.
     // A read-only recheck may recognize a deliberately reconciled area.
     if (action === "refresh" && blank.length && !base)
-      throw Error(msg("Empty child note. Restore its content."));
+      throw new ExportPaused(msg("Empty child note. Restore its content."));
     if (base && text !== undefined) {
       const sameArea =
         normalizeArea(region(text).body) ===
@@ -578,7 +584,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
           base.normalizedHash === (await digest(area)) ||
           area !== normalizeArea(region(rendered).body)
         )
-          throw Error(msg("Child removed, moved or excluded."));
+          throw new ExportPaused(msg("Child removed, moved or excluded."));
         base = undefined;
       }
     }
@@ -683,7 +689,8 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     if (!childrenCurrent()) throw changed();
     if (!current()) return "";
     if (result === text) {
-      if (copies.size) throw Error(msg("Restore missing vault images."));
+      if (copies.size)
+        throw new ExportPaused(msg("Restore missing vault images."));
       if ((await readState()) !== initialState) throw changed();
       if (
         interrupted &&
@@ -768,9 +775,11 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       for (const t of targets) {
         const exists = await io.exists(safePath(root, t, catalog.symlink));
         if (copies.has(t) && exists)
-          throw Error(msg("File or editor changed. Review and retry."));
+          throw new ExportPaused(
+            msg("File or editor changed. Review and retry."),
+          );
         if (!copies.has(t) && !exists)
-          throw Error(msg("Restore missing vault images."));
+          throw new ExportPaused(msg("Restore missing vault images."));
         if (
           (await imageDigest(
             copies.get(t) ?? safePath(root, t, catalog.symlink),
@@ -790,7 +799,9 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
           : (await io.stat(target)).type !== "regular" ||
             (await digest(await io.read(target))) !== original)
       )
-        throw Error(msg("File or editor changed. Review and retry."));
+        throw new ExportPaused(
+          msg("File or editor changed. Review and retry."),
+        );
     };
     await check(initialState);
     if (!current()) throw Error(msg("Export cancelled."));
@@ -836,7 +847,9 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
           (await digest(await io.read(safePath(root, to, catalog.symlink)))) !==
           imageHash
         )
-          throw Error(msg("File or editor changed. Review and retry."));
+          throw new ExportPaused(
+            msg("File or editor changed. Review and retry."),
+          );
         copies.delete(to);
       }
       await io.writeUTF8(safePath(root, temp, catalog.symlink), result, {
@@ -1156,7 +1169,7 @@ async function prepareImport({
           "img,iframe,object,svg,video,audio,[data-annotation]",
         )
       )
-        throw Error(msg("Empty child note. Restore its content."));
+        throw new ExportPaused(msg("Empty child note. Restore its content."));
       continue;
     }
     n.note = content + "\n\n";
@@ -1229,7 +1242,7 @@ async function prepareImport({
     clean = clean.replace(begin, "").replace(end, "");
     if (!n.note) {
       if (!automatic)
-        throw Error(msg("Empty child note. Restore its content."));
+        throw new ExportPaused(msg("Empty child note. Restore its content."));
       blank.push(n.key);
     }
     keys.push(n.key);

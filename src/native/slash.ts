@@ -3,11 +3,12 @@ import type { Enabled } from "./input";
 import {
   available,
   type Command,
+  completionPrefix,
   runCommand,
   slashBoundary,
 } from "./slash-commands";
 
-type Point = { view: any; from: number; to: number; before: string; math: any };
+type Point = { view: any; from: number; to: number; math: any };
 
 export function slashMenu(
   doc: Document,
@@ -34,7 +35,9 @@ export function slashMenu(
   let model: any;
   let items: Command[] = [];
 
+  let commit: object | undefined;
   function close() {
+    commit = undefined;
     start = end = 0;
     model = undefined;
     panel.remove();
@@ -60,7 +63,7 @@ export function slashMenu(
       e.data === "/" &&
       valid(p) &&
       slashBoundary(
-        p.before,
+        completionPrefix(p.view.state.selection.$from),
         p.view.state.selection.$from.nodeBefore?.type.name === "hardBreak",
       )
     ) {
@@ -80,6 +83,8 @@ export function slashMenu(
     const up = below < 350 && above > below;
     const height = Math.min(340, (up ? above : below) - 10);
     if (height < 40) return close();
+    const previousHeight = list.clientHeight;
+    const flip = (panel.style.top === "auto") !== up;
     hints.hidden = height < 80;
     Object.assign(panel.style, {
       left:
@@ -89,18 +94,22 @@ export function slashMenu(
       bottom: up ? w.innerHeight - r.top + 4 + "px" : "auto",
       maxHeight: height + "px",
     });
+    if (items.length && (flip || previousHeight !== list.clientHeight))
+      reveal();
+  }
+  function reveal() {
+    const row = list.children[index] as HTMLElement;
+    const delta = row.offsetTop - list.scrollTop;
+    if (delta < 0) list.scrollTop += delta;
+    else if (delta + row.offsetHeight > list.clientHeight)
+      list.scrollTop += delta + row.offsetHeight - list.clientHeight;
   }
   function activate(i: number, scroll = false) {
     list.children[index]?.setAttribute("aria-selected", "false");
     index = i;
     const row = list.children[index] as HTMLElement;
     row.setAttribute("aria-selected", "true");
-    if (scroll) {
-      const delta = row.offsetTop - list.scrollTop;
-      if (delta < 0) list.scrollTop += delta;
-      else if (delta + row.offsetHeight > list.clientHeight)
-        list.scrollTop += delta + row.offsetHeight - list.clientHeight;
-    }
+    if (scroll) reveal();
   }
   function matches(p?: Point): p is Point {
     return valid(p) && end === p.from && model === p.view.state.doc;
@@ -118,7 +127,29 @@ export function slashMenu(
       log("slash: " + e);
     }
   }
+  // Gecko can dispatch compositionend before ProseMirror clears its flag.
+  // Committed input wins. Otherwise retry once at the same DOM caret.
+  function resume(view: any) {
+    if (!start) return;
+    const token = (commit = {});
+    const selection = doc.getSelection();
+    const node = selection?.focusNode,
+      offset = selection?.focusOffset;
+    const retry = () => {
+      if (commit !== token) return;
+      const now = doc.getSelection();
+      if (node !== now?.focusNode || offset !== now?.focusOffset)
+        return close();
+      update();
+    };
+    void Promise.resolve().then(() => {
+      if (commit !== token) return;
+      if (view?.composing) w.requestAnimationFrame(retry);
+      else update();
+    });
+  }
   function update() {
+    commit = undefined;
     if (!start) return;
     try {
       const p = current();
@@ -189,7 +220,11 @@ export function slashMenu(
     close,
     reposition,
     update,
-    suspend: () => panel.remove(),
+    resume,
+    suspend() {
+      commit = undefined;
+      panel.remove();
+    },
     outside: (e: Event) => {
       if (!panel.contains(e.target as Node)) close();
     },

@@ -64,7 +64,8 @@ export function bindStatus(
     const target = previous;
     previous = null;
     if (restore && target?.isConnected && doc.hasFocus()) {
-      target.focus({ preventScroll: true });
+      if (target === button) restoreButton();
+      else target.focus({ preventScroll: true });
       // Returning from details should not reopen the focus tooltip.
       w.clearTimeout(timer);
     }
@@ -131,6 +132,31 @@ export function bindStatus(
   // At narrow widths the native Return slot is normally empty. Moving
   // the button there keeps visual and native roving keyboard order aligned.
   const narrow = w.matchMedia("(max-width: 369px)");
+  function restoreButton() {
+    button.focus({ preventScroll: true });
+    // Zotero 10 remembers a toolbar index, so focus() after a slot change
+    // can land on the old index. Advance its own roving focus to our new
+    // position. Never send keys to an editor or leave this toolbar.
+    const bar = button.closest(".toolbar");
+    if (!bar || doc.activeElement === button) return;
+    const controls = Array.from(
+      bar.querySelectorAll("button:not([disabled])"),
+    ).filter((el) => !el.closest(".popup"));
+    const from = controls.indexOf(doc.activeElement!),
+      to = controls.indexOf(button);
+    if (from < 0 || to < 0) return;
+    const right = (to - from + controls.length) % controls.length;
+    const key = right <= controls.length / 2 ? "ArrowRight" : "ArrowLeft";
+    for (let i = 0; i < Math.min(right, controls.length - right); i++) {
+      if (
+        !doc.hasFocus() ||
+        !bar.contains(doc.activeElement) ||
+        doc.activeElement === button
+      )
+        break;
+      bar.dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true }));
+    }
+  }
   function attach() {
     const start = doc.querySelector(".toolbar > .start");
     const end = doc.querySelector(".toolbar > .end");
@@ -138,7 +164,11 @@ export function bindStatus(
       narrow.matches && start && !start.querySelector("button:not(.olv-status)")
         ? start
         : end;
-    if (slot && button.parentElement !== slot) slot.prepend(button);
+    if (slot && button.parentElement !== slot) {
+      const focused = doc.activeElement === button && doc.hasFocus();
+      slot.prepend(button);
+      if (focused && doc.hasFocus()) restoreButton();
+    }
     if (!button.isConnected) hide();
     else if (panel.isConnected) position();
   }
@@ -223,8 +253,18 @@ export function bindStatus(
       doc.removeEventListener("focusin", outside, true);
       w.removeEventListener("blur", blur);
       w.removeEventListener("resize", attach);
-      hide(panel.contains(doc.activeElement));
+      const ownsFocus =
+        doc.hasFocus() &&
+        (doc.activeElement === button || panel.contains(doc.activeElement));
+      const target =
+        previous !== button && previous?.isConnected && previous !== doc.body
+          ? previous
+          : (doc.querySelector<HTMLElement>(
+              ".toolbar button:not(.olv-status):not(:disabled)",
+            ) ?? doc.querySelector<HTMLElement>(".primary-editor"));
+      hide();
       button.remove();
+      if (ownsFocus && doc.hasFocus()) target?.focus({ preventScroll: true });
     },
   };
 }

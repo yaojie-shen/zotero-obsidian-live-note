@@ -79,6 +79,62 @@ function startsExpression(text: string) {
   return continuesMath(next.slice(product.length), singleLetter);
 }
 
+// Only an amount followed by prose-like text needs this disambiguation.
+// Look no farther than its first unescaped dollar. Ignore punctuation in
+// groups, wiki labels and code, and keep punctuation attached to a closer.
+export function crossesPriceSentence(text: string) {
+  const amount = numeral.exec(text);
+  if (!amount) return false;
+  const tail = text.slice(amount[0].length);
+  return /^[\s\p{P}]/u.test(tail) && !continuesMath(tail) && sentenceEnds(tail);
+}
+
+function sentenceEnds(tail: string) {
+  let code = "",
+    depth = 0;
+  for (const { 0: token, index } of tail.matchAll(
+    /\\.|\[\[[^\[\]]*\]\]|`+|[$(){}[\].!?。！？]/g,
+  )) {
+    if (token.startsWith("`")) {
+      if (!code) code = token;
+      else if (token === code) code = "";
+      continue;
+    }
+    if (code || token.length > 1) continue;
+    if (token === "$") break;
+    if ("([{".includes(token)) depth++;
+    else if (")]}".includes(token)) depth = Math.max(0, depth - 1);
+    else if (!depth) {
+      const rest = tail.slice(index + 1);
+      if (rest.startsWith("$")) continue;
+      if (/[。！？]/.test(token)) return true;
+      if (rest && !/^\s/.test(rest)) continue;
+      if (token === "!" && continuesMath(rest)) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+// Use ProseMirror offsets, including the full size of atoms with content.
+// An opaque run ends the preceding source context. Emphasis stays transparent.
+export function completionPrefix({ parent, parentOffset }: any) {
+  let text = "";
+  // Get children directly from the editor. Gecko hides ProseMirror
+  // prototype getters on nodes passed back through a privileged callback.
+  for (let i = 0; text.length < parentOffset && i < parent.childCount; i++) {
+    const node = parent.child(i);
+    const size = Math.min(node.nodeSize, parentOffset - text.length);
+    const opaque =
+      !node.isText ||
+      node.marks.some(
+        (m: any) => m.type.name === "code" || m.type.name === "link",
+      );
+    text += opaque ? "\uFFFC".repeat(size) : node.text.slice(0, size);
+  }
+  return text;
+}
+
 function startsPrice(text: string) {
   const amount = numeral.exec(text);
   if (!amount) return false;
@@ -86,7 +142,8 @@ function startsPrice(text: string) {
   // point in "$2.5x" must not be reinterpreted as trailing punctuation.
   const tail = text.slice(amount[0].length);
   if (tail && !/^[\s\p{P}]/u.test(tail)) return false;
-  if (continuesMath(tail) || startsExpression(tail)) return false;
+  if (continuesMath(tail)) return false;
+  if (startsExpression(tail)) return sentenceEnds(tail);
 
   // A closing dollar on a single adjacent term disambiguates "$2 x$".
   // Keep the exception local to this amount. In "$25 each$ x + y" the

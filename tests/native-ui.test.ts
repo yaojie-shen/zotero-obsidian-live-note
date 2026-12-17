@@ -5,7 +5,7 @@ import {
   inInlineSource,
   slashBoundary,
 } from "../src/native/slash-commands";
-import { wikiQuery } from "../src/native/input";
+import { bindInput, wikiQuery } from "../src/native/input";
 import { slashMenu } from "../src/native/slash";
 import { bindStatus, type Status } from "../src/native/status";
 
@@ -101,11 +101,23 @@ test("a hard break starts a line, and English command prefixes ignore case", () 
 
 function editor(math = false) {
   const { doc, find } = fixture();
-  const type = { name: "paragraph", validContent: () => true };
+  const type = { name: "paragraph", spec: {}, validContent: () => true };
   const content = { cut: () => ({ append: () => ({ size: 0 }) }) };
-  const block = { type, attrs: {}, content, canReplaceWith: () => true };
+  const block = {
+    textBetween: (from: number, to: number) => text.slice(from, to),
+    childCount: 1,
+    child: () => ({ isText: true, marks: [], text, nodeSize: text.length }),
+    type,
+    attrs: {},
+    content,
+    canReplaceWith: () => true,
+  };
   const point = {
     parent: block,
+    get parentOffset() {
+      return text.length;
+    },
+    sameParent: () => true,
     marks: () => [],
     start: () => 1,
     depth: 1,
@@ -121,7 +133,7 @@ function editor(math = false) {
   };
   const state = {
     schema: {
-      marks: { code: {}, link: { isInSet: () => false } },
+      marks: { code: { isInSet: () => false }, link: { isInSet: () => false } },
       nodes: {
         paragraph: type,
         heading: { validContent: () => false },
@@ -137,6 +149,10 @@ function editor(math = false) {
       get from() {
         return pos;
       },
+      get to() {
+        return pos;
+      },
+      $to: point,
       $from: point,
     },
     tr,
@@ -146,6 +162,8 @@ function editor(math = false) {
   area.getBoundingClientRect = () => ({ top: 40, bottom: 420 });
   const view = {
     state,
+    editable: true,
+    composing: false,
     dom: area,
     coordsAtPos: () => ({ left: 305, top: 360, bottom: 380 }),
     dispatch: vi.fn(),
@@ -180,6 +198,12 @@ function editor(math = false) {
   };
   const key = (key: string) => slash.key(current(), { key } as KeyboardEvent);
   return {
+    doc,
+    setText: (value: string) => {
+      text = value;
+      pos = text.length + 1;
+      state.doc = { ...state.doc };
+    },
     find,
     slash,
     insert,
@@ -572,5 +596,244 @@ test.each(["remove", "replace"])(
     expect(doc.querySelectorAll(".olv-status")).toHaveLength(1);
     expect(doc.querySelector(".toolbar button")).toBe(status);
     toolbar.clean();
+  },
+);
+
+test.each([
+  "Cost $25 each + tax. Let ",
+  "Cost $25 pre-tax. Let ",
+  "From $1,234.50 door-to-door! Next ",
+  "Price $12 fees + delivery? Now ",
+  "总计 $300 服务费 + 运费。设",
+  "价格 $45 包装-配送！设",
+  "费用 $10 保费 + 其他？设",
+  "Cost $25 each + tax. ",
+])(
+  "a complete price sentence is independent of later math after %j",
+  (prefix) => {
+    expectCompletions(prefix.trimEnd() + " ", true);
+    for (const expr of ["a + b", " x + y ", "2 xy + z", "\\frac{a}{b} + x"]) {
+      const open = prefix + "$" + expr;
+      expectCompletions(open.trimEnd() + " ", false);
+      expectCompletions(open + "$ ", true);
+      expectCompletions(open + "$ and $a + b ", false);
+      expectCompletions(open + "$ and $a + b$ ", true);
+    }
+  },
+);
+
+test.each([
+  "2 xy + 3.14",
+  "2 xy! + z",
+  "2 abc-d",
+  "2 xy + z\\. t",
+  "2 xy + \\text{see. here}",
+  "2 xy + [[x|a. b]]",
+  "2 xy + `a. b`",
+  "2 + x. Next",
+  "x + y. Next",
+])("sentence detection leaves explicit or nested math intact in %j", (body) => {
+  expectCompletions("$" + body + " ", false);
+  expectCompletions("$" + body + "$ ", true);
+  expectCompletions("$" + body + ".$ ", true);
+});
+
+test("a viewport shrink and flip reveal the keyboard row without cancelling list scrolling", () => {
+  const { find, view, insert, key, slash } = editor();
+  insert("/");
+  const list = find(".olv-slash section");
+  list.clientHeight = 230;
+  const row = list.lastChild;
+  row.offsetTop = 300;
+  row.offsetHeight = 28;
+  key("ArrowUp");
+  expect(list.scrollTop).toBe(98);
+  list.scrollTop = 0;
+  slash.reposition({ target: list } as Event);
+  expect(list.scrollTop).toBe(0);
+  view.dom.getBoundingClientRect = () => ({ top: 40, bottom: 250 });
+  view.coordsAtPos = () => ({ left: 20, top: 80, bottom: 100 });
+  list.clientHeight = 112;
+  slash.reposition();
+  expect(list.scrollTop).toBe(216);
+  expect(find(".olv-slash").style.bottom).toBe("auto");
+});
+
+test.each(["button", "panel", "inactive"])(
+  "toolbar relocation and removal retain local focus (%s)",
+  (mode) => {
+    const { doc, w, find, media } = fixture();
+    const binding = bindStatus(doc, () => undefined, vi.fn(), vi.fn());
+    const b = find(".olv-status"),
+      more = find(".end button:last-child");
+    let active = b;
+    Object.defineProperty(doc, "activeElement", { get: () => active });
+    for (const el of [b, more])
+      Object.defineProperty(el, "focus", {
+        value: () => {
+          active = el;
+        },
+      });
+    const start = find(".start"),
+      prepend = start.prepend.bind(start);
+    start.prepend = (el: any) => {
+      active = doc.body;
+      prepend(el);
+    };
+    media.matches = true;
+    w.dispatchEvent(new w.Event("resize"));
+    expect(active).toBe(b);
+    if (mode === "panel") {
+      b.click();
+      active = find(".olv-status-panel");
+    }
+    doc.hasFocus = () => mode !== "inactive";
+    binding.clean();
+    expect(active === more).toBe(mode !== "inactive");
+    expect(find(".olv-status")).toBeNull();
+  },
+);
+
+test.each(["code", "link", "atom"])(
+  "a protected %s occupies its own model offsets and cannot reverse later formulas",
+  async (kind) => {
+    vi.useFakeTimers();
+    for (const label of ["$HOME", "[[x", "`$x", "💡$"]) {
+      for (const [prefix, allowed] of [
+        [" Let ", true],
+        [" Let $a + b ", false],
+        [" Let $a + b$ ", true],
+        [" Let $a + b$ then $x + y ", false],
+      ] as const) {
+        const e = liveInput();
+        const { selection } = e.view.state;
+        const start = label.length + prefix.length + 1;
+        const runs = [label, ...prefix.split(/(\+)/)].map((text, i) => ({
+          text,
+          nodeSize: text.length,
+          isText: i !== 0 || kind !== "atom",
+          marks:
+            i === 0
+              ? [{ type: { name: kind } }]
+              : text === "+"
+                ? [{ type: { name: "strong" } }]
+                : [],
+        }));
+        Object.assign(selection.$from.parent, {
+          childCount: runs.length,
+          child: (i: number) => runs[i],
+        });
+        const before = label + prefix;
+        e.setText(before);
+        e.emit("beforeinput", { inputType: "insertText", data: "/" });
+        e.setText(before + "/");
+        e.view.state.doc.textBetween = () => "/";
+        e.emit("input");
+        expect(!!e.menu()).toBe(allowed);
+        e.emit("focusout");
+        const query = "[[Evid";
+        runs.at(-1)!.text += query;
+        runs.at(-1)!.nodeSize += query.length;
+        e.setText(before + query);
+        const marked = vi.fn(() => false);
+        e.view.state.doc.rangeHasMark = marked;
+        e.emit("input");
+        await vi.runAllTimersAsync();
+        expect(e.catalog.entries).toHaveBeenCalledTimes(allowed ? 1 : 0);
+        if (allowed)
+          expect(marked).toHaveBeenCalledWith(
+            start,
+            start + query.length,
+            e.view.state.schema.marks.link,
+          );
+        e.unbind();
+      }
+    }
+  },
+);
+
+function liveInput() {
+  const e = editor();
+  const { doc, view, find } = e;
+  const w = doc.defaultView;
+  w.wrappedJSObject = { _currentEditorInstance: { _editorCore: { view } } };
+  Object.defineProperty(doc, "activeElement", { value: view.dom });
+  const selection = { focusNode: view.dom, focusOffset: 2 };
+  doc.getSelection = () => selection;
+  const frames: Function[] = [];
+  w.requestAnimationFrame = (fn: Function) => frames.push(fn);
+  const log = vi.fn();
+  const catalog = { configured: () => true, entries: vi.fn(async () => []) };
+  const unbind = bindInput(
+    doc,
+    catalog as any,
+    () => true,
+    () => undefined,
+    log,
+  );
+  function emit(type: string, properties = {}) {
+    const event = new w.Event(type, { bubbles: true, cancelable: true });
+    Object.assign(event, properties);
+    view.dom.dispatchEvent(event);
+    expect(log).not.toHaveBeenCalled();
+    return event.defaultPrevented;
+  }
+  return {
+    ...e,
+    selection,
+    emit,
+    catalog,
+    unbind,
+    frame: () => frames.splice(0).forEach((fn) => fn()),
+    menu: () => find(".olv-slash"),
+  };
+}
+
+test.each(["frame", "input", "focusout", "movement", "unbind"])(
+  "a delayed composition commit respects %s",
+  async (outcome) => {
+    const e = liveInput();
+    e.emit("beforeinput", { inputType: "insertText", data: "/" });
+    e.setText("/");
+    e.emit("input");
+    expect(e.menu()).toBeTruthy();
+    e.view.composing = true;
+    e.emit("compositionstart");
+    expect(e.emit("keydown", { key: "Enter", isComposing: true })).toBe(false);
+    e.setText("/wiki");
+    e.emit("compositionend");
+    await Promise.resolve();
+    expect(e.menu()).toBeNull();
+    if (outcome === "focusout") e.emit("focusout");
+    if (outcome === "movement") e.selection.focusOffset--;
+    if (outcome === "unbind") e.unbind();
+    e.view.composing = false;
+    if (outcome === "input") e.emit("input");
+    e.frame();
+    if (outcome === "frame" || outcome === "input")
+      expect(e.menu()?.textContent).toContain("Vault link");
+    else expect(e.menu()).toBeNull();
+    expect(e.view.dispatch).not.toHaveBeenCalled();
+    e.unbind();
+  },
+);
+
+test.each(["code", "link"] as const)(
+  "a wiki replacement cannot consume closing brackets marked as %s",
+  async (kind) => {
+    vi.useFakeTimers();
+    const e = liveInput();
+    e.setText("[[Evid");
+    const { doc, schema, selection } = e.view.state;
+    selection.$from.parent.textBetween = (a, b) => "[[Evid]]".slice(a, b);
+    doc.textBetween = () => "]]";
+    doc.rangeHasMark = vi.fn(
+      (...args: any[]) => args[2] === schema.marks[kind] && args[1] === 9,
+    );
+    e.emit("input");
+    await vi.runAllTimersAsync();
+    expect(e.catalog.entries).not.toHaveBeenCalled();
+    expect(e.emit("keydown", { key: "Enter" })).toBe(false);
+    e.unbind();
   },
 );

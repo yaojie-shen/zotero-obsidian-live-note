@@ -1,5 +1,9 @@
 import { slashMenu } from "./slash";
-import { inInlineSource } from "./slash-commands";
+import {
+  completionPrefix,
+  inInlineSource,
+  crossesPriceSentence,
+} from "./slash-commands";
 import { msg } from "./locale";
 import { type Catalog, suggest } from "./catalog";
 import {
@@ -58,9 +62,11 @@ export function bindInput(
   // The bundled ProseMirror editor owns the document, history and save
   // cycle. Only dispatch native transactions at the current text selection.
   // In math mode Zotero maps inner transactions into the outer document.
+  function editorView() {
+    return w.wrappedJSObject._currentEditorInstance?._editorCore?.view;
+  }
   function current() {
-    const core = w.wrappedJSObject._currentEditorInstance?._editorCore;
-    const outer = core?.view;
+    const outer = editorView();
     if (
       !outer?.editable ||
       outer.composing ||
@@ -124,8 +130,10 @@ export function bindInput(
     end: number,
     text: string,
     stops: Stop[] = [],
+    separateHistory = false,
   ) {
     const tr = p.view.state.tr.insertText(text, start, end);
+    if (separateHistory) tr.setMeta("closeHistory$", true);
     const targets = stops.map((s) => ({
       ...s,
       start: s.start + start,
@@ -174,8 +182,7 @@ export function bindInput(
         p.selection.$from.parent.type.name !== "paragraph")
     )
       return false;
-    if (content && p.model.rangeHasMark(start, p.to, p.schema.marks.code))
-      return false;
+    if (content && protectedRange(p, start, p.to)) return false;
     const type = p.schema.nodes[block ? "math_display" : "math_inline"];
     const node = type.create(
       null,
@@ -197,7 +204,8 @@ export function bindInput(
   function markdown(p: Point, key: string) {
     if (p.from !== p.to) return false;
     if (!" $*_~=`".includes(key)) return false;
-    const input = p.before + key;
+    const input =
+      (key === "$" ? completionPrefix(p.selection.$from) : p.before) + key;
     const heading = /^(#{1,6}) $/.exec(input);
     if (heading && p.selection.$from.parent.type.name === "paragraph") {
       const a = p.from - heading[1].length;
@@ -214,7 +222,8 @@ export function bindInput(
     }
     if (key === "$") {
       const inline = /(?:^|[^\\$])\$([^$\n\uFFFC]+)\$$/.exec(input);
-      if (inline) return formula(p, inline[1].length + 1, false, inline[1]);
+      if (inline && !crossesPriceSentence(inline[1] + "$"))
+        return formula(p, inline[1].length + 1, false, inline[1]);
     }
     if (input === "$$ ") return formula(p, 2, true);
     const inline =
@@ -250,15 +259,38 @@ export function bindInput(
     p.view.dispatch(tr);
     return true;
   }
+  function protectedRange(p: Point, start: number, end: number) {
+    return (
+      p.model.rangeHasMark(start, end, p.schema.marks.link) ||
+      p.model.rangeHasMark(start, end, p.schema.marks.code)
+    );
+  }
   function wiki(p: Point) {
-    if (p.math || p.from !== p.to) return;
-    const m = wikiQuery(p.before);
+    if (p.math || p.from !== p.to || !p.before.includes("[[")) return;
+    if (
+      p.schema.marks.link.isInSet(
+        p.view.state.storedMarks || p.selection.$from.marks(),
+      )
+    )
+      return;
+    const m = wikiQuery(completionPrefix(p.selection.$from));
     if (!m) return;
     const paper = m[1].startsWith("@");
     if (!enabled(paper ? "papers" : "links")) return;
+    const start = p.from - m[0].length,
+      end = p.to + (/^\]{1,2}/.exec(p.after)?.[0].length || 0);
+    // textBetween may descend into an inline atom containing brackets.
+    // Only consume closing brackets that are real text at these offsets.
+    if (
+      protectedRange(p, start, end) ||
+      (end > p.to &&
+        p.model.textBetween(p.to, end, "\n", "\uFFFC") !==
+          p.after.slice(0, end - p.to))
+    )
+      return;
     return {
-      start: p.from - m[0].length,
-      end: p.to + (/^\]{1,2}/.exec(p.after)?.[0].length || 0),
+      start,
+      end,
       paper,
       q: m[1].slice(paper ? 1 : 0),
     };
@@ -269,7 +301,7 @@ export function bindInput(
       link = p && wiki(p),
       value = choices[i]?.value;
     if (p && link && value && signature === JSON.stringify(link))
-      replace(p, link.start, link.end, value);
+      replace(p, link.start, link.end, value, [], true);
     close();
   }
   function draw() {
@@ -545,7 +577,7 @@ export function bindInput(
     beforeinput: handle,
     keydown: handle,
     input: () => {
-      if (!composing) slash?.update();
+      if (!composing && !editorView()?.composing) slash?.update();
       changed();
     },
     selectionchange: () => slash?.reposition(),
@@ -557,7 +589,7 @@ export function bindInput(
     },
     compositionend: () => {
       composing = false;
-      if (slash) void Promise.resolve().then(slash.update);
+      slash?.resume(editorView());
       changed();
     },
     focusout: () => {

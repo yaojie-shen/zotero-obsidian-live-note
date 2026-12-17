@@ -1,6 +1,6 @@
 import { bindReading } from "./reading";
 import { localize, msg } from "./locale";
-import { catalog, config, safePath } from "./catalog";
+import { catalog, config, ExportPaused, safePath } from "./catalog";
 import { exporter, type Command } from "./export";
 import { bindStatus, type Status } from "./status";
 import { bindInput } from "./input";
@@ -31,7 +31,7 @@ const editors = new Map<
 >();
 const jobs = new Map<number, { owner: Window }>();
 let epoch = 0;
-const displays = new Set<() => void>();
+const displays = new Set<(retry?: ReadonlySet<number>) => void>();
 let exportContext: { root: string; active: boolean } | undefined;
 
 // Preferences notify each window separately. Only the first observer for
@@ -111,7 +111,9 @@ export function mount(
             (name) => (filename = name),
           );
           if (!text)
-            throw Error(msg("File or editor changed. Review and retry."));
+            throw new ExportPaused(
+              msg("File or editor changed. Review and retry."),
+            );
           if (valid())
             show(id, {
               kind: text.startsWith(msg("Exported · "))
@@ -122,7 +124,7 @@ export function mount(
             });
         } catch (e) {
           if (valid()) {
-            const failed = (e as Error)?.name !== "Error";
+            const failed = !(e instanceof ExportPaused);
             show(id, {
               kind: failed ? "failed" : "paused",
               text:
@@ -321,8 +323,12 @@ export function mount(
         views.delete(ed);
       }
   }
-  const paint = () => {
-    for (const v of views.values()) v.paint();
+  const paint = (retry?: ReadonlySet<number>) => {
+    for (const [editor, v] of views) {
+      const parent = retry && editor.item?.parentItem;
+      if (retry?.has(parent?.id)) schedule(parent);
+      else v.paint();
+    }
   };
   displays.add(paint);
   function sourceChanged() {
@@ -385,13 +391,21 @@ export function mount(
   }
   function detach() {
     disposed = true;
-    for (const [id, job] of jobs) if (job.owner === win) jobs.delete(id);
+    const abandoned = new Set<number>();
+    for (const [id, job] of jobs)
+      if (job.owner === win) {
+        jobs.delete(id);
+        abandoned.add(id);
+      }
     win.clearInterval(timer);
     win.removeEventListener("message", initialized, true);
     displays.delete(paint);
     for (const id of prefs) Zotero.Prefs.unregisterObserver(id);
     for (const v of views.values()) v.clean();
     Zotero.Notifier.unregisterObserver(observer);
+    // Only surviving editors for the same parent can take over. Always
+    // recheck read-only, even when a cancelled job was a save.
+    if (abandoned.size) for (const update of displays) update(abandoned);
     if (!displays.size) {
       exportContext = undefined;
       epoch++;

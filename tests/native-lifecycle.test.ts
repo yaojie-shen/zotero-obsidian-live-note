@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { afterEach, expect, test, vi } from "vitest";
+import { NoMatch } from "../src/native/catalog";
 import { mount } from "../src/native";
 import { bindStatus } from "../src/native/status";
 import { bindReading } from "../src/native/reading";
@@ -115,6 +116,8 @@ async function editor(missing = false, inherited = false) {
       },
     },
     textBetween: (from: number, to: number) => (text + suffix).slice(from, to),
+    childCount: 1,
+    child: () => ({ isText: true, text, marks: [], nodeSize: text.length }),
   };
   const point = {
     parent,
@@ -141,6 +144,7 @@ async function editor(missing = false, inherited = false) {
     dispatch: vi.fn(),
     state: {
       doc: {
+        rangeHasMark: () => false,
         textBetween: () => "",
         get textContent() {
           return text + suffix;
@@ -149,7 +153,11 @@ async function editor(missing = false, inherited = false) {
       selection,
       tr,
       schema: {
-        marks: { code: { isInSet: () => false } },
+        marks: {
+          code: { isInSet: () => false },
+          link: { isInSet: () => false },
+        },
+        text: (value: string) => value,
         nodes: { math_inline: { create: () => "math" } },
       },
     },
@@ -483,11 +491,12 @@ test("a newer inherited suite enables input after an unfinished first read", asy
 });
 
 test.each([
-  { idle: true, parents: [2] },
-  { idle: false, parents: [2, 4] },
+  { idle: true, parents: [2], shared: false },
+  { idle: false, parents: [2], shared: true },
+  { idle: false, parents: [2, 4], shared: false },
 ])(
-  "vault changes and export re-enable keep checks in both mounts (second idle=$idle)",
-  async ({ idle, parents }) => {
+  "vault changes and export re-enable keep checks in both mounts (second idle=$idle, shared parent=$shared)",
+  async ({ idle, parents, shared }) => {
     const first = await editor(true, true);
     const second = createWindow(
       '<div id="zotero-item-pane-content"><note-editor id="zotero-note-editor"></note-editor></div>',
@@ -504,7 +513,7 @@ test.each([
         item: {
           id: 3,
           isNote: () => true,
-          parentItem: { id: 4, isRegularItem: () => true },
+          parentItem: { id: shared ? 2 : 4, isRegularItem: () => true },
         },
         getCurrentInstance: () => instance,
         _iframe: { contentDocument: frame.document },
@@ -536,6 +545,12 @@ test.each([
       first.setExport(true);
       await check();
       first.setSource("/other", true);
+      if (shared) {
+        first.host.detach();
+        detach = undefined;
+        await check();
+        return;
+      }
       await check();
       first.setExport(false);
       first.setExport(true);
@@ -546,3 +561,48 @@ test.each([
     }
   },
 );
+
+test.each([
+  "$25 each + tax. Let ",
+  "$25 pre-tax. Let ",
+  "$1,250.50 fees + delivery。设",
+])(
+  "Markdown does not turn the price sentence %j into a native formula",
+  async (price) => {
+    const { type, view, tr } = await editor(true);
+    expect(type(price + "$a + b")).toBe(price + "$a + b");
+    expect(view.dispatch).not.toHaveBeenCalled();
+    type("$");
+    expect(tr.replaceWith).toHaveBeenCalledWith(
+      price.length + 1,
+      price.length + 7,
+      "math",
+    );
+  },
+);
+
+test("plain operational errors fail instead of pausing a native check", async () => {
+  const first = await editor(true);
+  run.mockRejectedValueOnce(new Error("Backup verification failed."));
+  first.setExport(true);
+  await new Promise((ok) => setTimeout(ok, 0));
+  await first.queue[0]();
+  expect(vi.mocked(bindStatus).mock.calls.at(-1)![1]()).toMatchObject({
+    kind: "failed",
+    text: "Export failed · Backup verification failed.",
+  });
+});
+
+test("a declared safety stop pauses and preserves its recovery message", async () => {
+  const first = await editor(true);
+  run.mockRejectedValueOnce(
+    new NoMatch("No match. Check Open in Zotero and MarkDB."),
+  );
+  first.setExport(true);
+  await new Promise((ok) => setTimeout(ok, 0));
+  await first.queue[0]();
+  expect(vi.mocked(bindStatus).mock.calls.at(-1)![1]()).toMatchObject({
+    kind: "paused",
+    text: "Paused · No match. Check Open in Zotero and MarkDB.",
+  });
+});
