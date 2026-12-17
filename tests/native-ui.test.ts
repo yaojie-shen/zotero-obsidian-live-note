@@ -5,6 +5,7 @@ import {
   inInlineSource,
   slashBoundary,
 } from "../src/native/slash-commands";
+import { wikiQuery } from "../src/native/input";
 import { slashMenu } from "../src/native/slash";
 import { bindStatus, type Status } from "../src/native/status";
 
@@ -313,6 +314,7 @@ test("a hard break ends unfinished markup even after a price", () => {
 
 test.each([
   "Cost $25, ratio $x ",
+  "价格 $25，公式（$\\frac{1}{2} + x ",
   "$2+3 ",
   "before\uFFFC`source ",
   "Cost $25 [[folder ",
@@ -353,6 +355,7 @@ test.each([
 
 test.each([
   "$2 + x$ ",
+  "价格 $25，公式（$\\frac{1}{2} + x$） ",
   "$2 x$ ",
   "Price $25 then $ 2 + x $ ",
   "$2 x$。Next ",
@@ -373,6 +376,56 @@ test.each([
   (prefix) => {
     expect(slashBoundary(prefix, false)).toBe(true);
     expect(inInlineSource(prefix)).toBe(false);
+  },
+);
+
+// Use both production trigger checks on exactly the same editor prefix.
+function expectCompletions(prefix: string, allowed: boolean) {
+  expect(slashBoundary(prefix, false), prefix + "/").toBe(allowed);
+  expect(!!wikiQuery(prefix + "[[Evid"), prefix + "[[Evid").toBe(allowed);
+}
+
+const pricePrefixes = ["", "Cost $25 ", "Cost $25 each ", "价格 $25， "];
+const linkPrefixes = ["", "[[Evidence]] ", "[[Evidence|Proof]] "];
+
+test.each(pricePrefixes)(
+  "completed links allow another trigger after %j",
+  (price) => {
+    for (const link of linkPrefixes) expectCompletions(price + link, true);
+    // Delimiters inside a completed label belong to the label.
+    expectCompletions(price + "[[Evidence|Value $x]] ", true);
+  },
+);
+
+test.each(pricePrefixes)(
+  "only the current expression controls completion after %j",
+  (price) => {
+    for (const link of linkPrefixes)
+      for (const [left, right] of [
+        ["(", ")"],
+        ["（", "）"],
+        ["“", "”"],
+        ["", ""],
+      ])
+        for (const expression of [
+          "\\frac{1}{2} + x",
+          "x + y",
+          "2 + x",
+          "2.5+x",
+          "1,200.5x",
+        ]) {
+          const source = price + link + left + "$" + expression;
+          expectCompletions(source + " ", false);
+          expectCompletions(source + "$" + right + " ", true);
+        }
+  },
+);
+
+test.each(["$2 [x + y] ", "$2 (x + y) ", "$2 \\sqrt{x} "])(
+  "single math groups still suppress completion after %j",
+  (source) => {
+    expectCompletions(source, false);
+    expectCompletions(source.trimEnd() + "$ ", true);
   },
 );
 

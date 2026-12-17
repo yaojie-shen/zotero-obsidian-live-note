@@ -22,6 +22,13 @@ type SuiteOptions = {
 };
 declare function into(value: object, w: any): any;
 
+export function wikiQuery(before: string) {
+  const m = /\[\[([^\[\]\n|\uFFFC]*)$/.exec(before);
+  // Evaluate the same prefix as slash commands. The opening brackets
+  // and the search string are not part of a preceding expression.
+  return m && !inInlineSource(before.slice(0, m.index)) ? m : undefined;
+}
+
 export function bindInput(
   doc: Document,
   catalog: Catalog,
@@ -245,10 +252,8 @@ export function bindInput(
   }
   function wiki(p: Point) {
     if (p.math || p.from !== p.to) return;
-    const m = /\[\[([^\[\]\n|\uFFFC]*)$/.exec(p.before);
-    // Evaluate the same prefix as slash commands. The opening brackets
-    // and the search string are not part of a preceding expression.
-    if (!m || inInlineSource(p.before.slice(0, m.index))) return;
+    const m = wikiQuery(p.before);
+    if (!m) return;
     const paper = m[1].startsWith("@");
     if (!enabled(paper ? "papers" : "links")) return;
     return {

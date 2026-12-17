@@ -45,14 +45,35 @@ export function filterCommands(query: string) {
   );
 }
 
-// A bare amount followed by prose is a price. A spaced operator, grouping
-// symbol or TeX command continues an expression even after a numeric start.
+// Decide from the amount and its immediate continuation only. A price
+// never carries delimiter state into later prose or another formula.
 function startsPrice(text: string) {
-  const amount = /^\d+(?:,\d{3})*(?:\.\d+)?[.,;:!?]?(?:\s+|$)/.exec(text);
+  const amount = /^\d+(?:,\d{3})*(?:\.\d+)?/.exec(text);
   if (!amount) return false;
-  return !/^(?:[\p{Sm}·*\/^_({\[-]|\\[a-z])/iu.test(
-    text.slice(amount[0].length),
-  );
+  // Consume the whole numeral before checking its boundary. A decimal
+  // point in "$2.5x" must not be reinterpreted as trailing punctuation.
+  const tail = text.slice(amount[0].length);
+  if (tail && !/^[\s\p{P}]/u.test(tail)) return false;
+  const next = tail.trimStart();
+  if (next.startsWith("[[")) return true;
+  if (/^[({\[]/.test(next)) {
+    // "$2 (x + y)" continues the expression. In "$25 ($x$)" the
+    // group starts a new, independently delimited span.
+    return /^(?:\$|`|\[\[)/.test(next.slice(1).trimStart());
+  }
+  return !/^(?:[\p{Sm}·*\/^_-]|\\[a-z])/iu.test(next);
+}
+
+function opensInlineMath(line: string, index: number) {
+  const after = line.slice(index + 1);
+  // A dollar attached to the end of a value, as in "$2 x$", cannot
+  // start math. TeX commands and opening punctuation can start math.
+  if (
+    /[\p{L}\p{N}\p{Pe}]/u.test(line[index - 1] ?? "") &&
+    /^(?:$|[\s\p{Pe}\p{Pf}.,;:!?，。；：！？、])/u.test(after)
+  )
+    return false;
+  return !startsPrice(after);
 }
 
 // The editor represents hard breaks and other inline leaves with U+FFFC.
@@ -62,29 +83,16 @@ export function inInlineSource(before: string) {
     Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\uFFFC")) + 1,
   );
   let open = "";
-  let possiblePrice = false;
-  for (const { 0: token, index } of line.matchAll(/\\.|`+|\$\$?/g)) {
-    if (token.startsWith("\\")) continue;
+  // Consume escapes and complete wikilinks whole, including their labels.
+  for (const { 0: token, index } of line.matchAll(
+    /\\.|\[\[[^\[\]]*\]\]|`+|\$\$?/g,
+  )) {
+    if (token.startsWith("\\") || token.startsWith("[[")) continue;
     if (open) {
       if (token === open) open = "";
-      continue;
+    } else if (token !== "$" || opensInlineMath(line, index)) {
+      open = token;
     }
-    if (token === "$") {
-      const rest = line.slice(index + 1);
-      // A trailing dollar can close an ambiguous span such as "$2 x$".
-      // A new opener in "$25 and $x" must still start its own formula.
-      if (
-        possiblePrice &&
-        /\S/.test(line[index - 1]) &&
-        /^(?:$|[\s\p{P}])/u.test(rest)
-      ) {
-        possiblePrice = false;
-        continue;
-      }
-      possiblePrice = startsPrice(rest);
-      if (possiblePrice) continue;
-    }
-    open = token;
   }
   return !!open;
 }

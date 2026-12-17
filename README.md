@@ -52,7 +52,7 @@ The menu omits incompatible conversions, such as turning a paragraph with an ima
 
 The menu ignores slashes inside words, native links, code and formulas, as well as pasted triggers. An absolute path beginning with `/` can initially open the menu. Continue typing a path separator or press Esc to keep it literal. Filters are single words of up to 32 English letters or digits. In **Settings → Obsidian Live Note → Native child notes**, turn off **Slash command menu** independently of Markdown shortcuts, LaTeX snippets and export.
 
-In plain text, both slash and wiki completion treat a standalone amount such as `$25` as a price. An operator, grouping symbol or TeX command after the number can signal math. For example, `$2 + x ` keeps both menus closed until you type the closing `$`. A bare `$2 ` is ambiguous, so completion stays available there. Use Zotero’s native math editor for an expression that starts like a price.
+In plain text, both slash and wiki completion treat a standalone amount such as `$25` as a price. An operator, grouping symbol or TeX command after the number can signal math. For example, `$2 + x ` keeps both menus closed until you type the closing `$`. A completed wikilink after a price, as in `Cost $25 [[Evidence]] `, leaves both menus available. A new formula such as `($\frac{1}{2} + x` starts its own math context. A bare `$2 ` is ambiguous, so completion stays available there. Use Zotero’s native math editor for an expression that starts like a price.
 
 ### LaTeX Suite snippets
 
