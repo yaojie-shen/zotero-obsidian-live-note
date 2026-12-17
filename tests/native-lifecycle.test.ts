@@ -3,6 +3,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { mount } from "../src/native";
 import { bindReading } from "../src/native/reading";
 
+const run = vi.hoisted(() =>
+  vi.fn(async (_item: unknown, _action: string, _valid: () => boolean) => ""),
+);
+vi.mock("../src/native/export", () => ({ exporter: () => run }));
 vi.mock("../src/native/reading", () => ({ bindReading: vi.fn(() => vi.fn()) }));
 
 const { createWindow } = createRequire(import.meta.url)("@mixmark-io/domino");
@@ -32,9 +36,14 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-async function editor(missing = false) {
+async function editor(missing = false, inherited = false) {
+  let local = inherited ? undefined : "/vault",
+    markDB = "/vault";
+  let exporting = false;
+  const debounce = deferred();
+  const queue: (() => Promise<void>)[] = [];
   const first = deferred();
-  const readUTF8 = vi.fn(() => first.promise);
+  const readUTF8 = vi.fn((_path: string) => first.promise);
   const observers = new Map<string, () => void>();
   const z = {
     Profile: { dir: "/profile" },
@@ -46,14 +55,23 @@ async function editor(missing = false) {
     Prefs: {
       get: (key: string) =>
         key === "obsidianlive.sourcedir"
-          ? "/vault"
-          : key !== "obsidianlive.export",
+          ? local
+          : key === "mdbc.sourcedir"
+            ? markDB
+            : key === "obsidianlive.export"
+              ? exporting
+              : true,
       registerObserver: (key: string, callback: () => void) =>
         observers.set(key, callback),
       unregisterObserver: vi.fn(),
     },
     Notifier: { registerObserver: vi.fn(), unregisterObserver: vi.fn() },
-    Promise: { delay: async () => {} },
+    Promise: {
+      delay: async (ms: number) => {
+        if (ms === 850) await debounce.promise;
+      },
+    },
+    Items: { get: () => editor.item },
     debug: vi.fn(),
   };
   vi.stubGlobal("Zotero", z);
@@ -147,23 +165,34 @@ async function editor(missing = false) {
     item: {
       id: 1,
       isNote: () => true,
+      parentID: 2,
       parentItem: { id: 2, isRegularItem: () => true },
     },
     getCurrentInstance: () => instance,
-    _iframe: { contentDocument: d },
+    _iframe: { contentDocument: d, after: vi.fn() },
   };
   Object.assign(w.document.querySelector("note-editor"), editor);
   w.setInterval = vi.fn();
   w.clearInterval = vi.fn();
   w.cancelAnimationFrame = vi.fn();
-  const host = mount(w, (fn) => fn());
+  const host = mount(w, async (fn) => {
+    queue.push(fn);
+  });
   detach = host.detach;
   await vi.waitFor(() => expect(bindReading).toHaveBeenCalledOnce());
   if (!missing) expect(readUTF8).toHaveBeenCalledOnce();
-  const reload = async () => {
+  const setSource = (dir: string, inherited = false) => {
+    if (inherited) markDB = dir;
+    else local = dir;
+    observers.get(inherited ? "mdbc.sourcedir" : "obsidianlive.sourcedir")?.();
+  };
+  const reload = async (
+    dir = "/vault" + readUTF8.mock.calls.length,
+    inherited = false,
+  ) => {
     const read = deferred();
     readUTF8.mockReturnValueOnce(read.promise);
-    observers.get("obsidianlive.sourcedir")!();
+    setSource(dir, inherited);
     await Promise.resolve();
     return read;
   };
@@ -182,7 +211,29 @@ async function editor(missing = false) {
     expect(z.debug.mock.calls.flat().join(" ")).not.toContain("input:");
     return e.defaultPrevented;
   };
-  return { d, first, view, type, reload, tr, math, key };
+  const save = () => {
+    exporting = true;
+    z.Notifier.registerObserver.mock.calls[0][0].notify("modify", "item", [1], {
+      1: { noteEditorID: "test" },
+    });
+  };
+  return {
+    d,
+    first,
+    view,
+    type,
+    reload,
+    tr,
+    math,
+    key,
+    setSource,
+    readUTF8,
+    save,
+    debounce,
+    queue,
+    host,
+    parent: editor.item.parentItem,
+  };
 }
 
 test("typing mk while disabled settings load stays literal without rebinding the reader", async () => {
@@ -288,4 +339,133 @@ test("late settings cannot replace a newer, settled disabled suite", async () =>
   await first.promise;
   expect(type("mk")).toBe("mk");
   expect(view.dispatch).not.toHaveBeenCalled();
+});
+
+test.each(["settled", "pending"])(
+  "inherited MarkDB switch replaces a %s suite and blocks old input",
+  async (phase) => {
+    const { first, type, reload, readUTF8 } = await editor(false, true);
+    if (phase === "settled") {
+      first.resolve(enabled);
+      await first.promise;
+    }
+    const next = await reload("/other", true);
+    expect(readUTF8).toHaveBeenLastCalledWith(
+      "/other/.obsidian/plugins/obsidian-latex-suite/data.json",
+    );
+    first.resolve(enabled);
+    await first.promise;
+    expect(type("mk ")).toBe("mk ");
+    next.resolve(disabled);
+    await next.promise;
+    expect(type("mk")).toBe("mk mk");
+    expect(bindReading).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("a local override insulates active input and bindings from MarkDB", async () => {
+  const { first, readUTF8, setSource, type, view } = await editor();
+  first.resolve(enabled);
+  await first.promise;
+  setSource("/other", true);
+  await Promise.resolve();
+  type("mk");
+  expect(view.dispatch).toHaveBeenCalledOnce();
+  expect(readUTF8).toHaveBeenCalledOnce();
+  expect(bindReading).toHaveBeenCalledOnce();
+});
+
+test.each(["debounce", "serial", "in-flight"])(
+  "inherited switch cancels a save at the %s boundary",
+  async (phase) => {
+    const { save, debounce, queue, setSource } = await editor(false, true);
+    save();
+    if (phase === "debounce") setSource("/other", true);
+    debounce.resolve("");
+    await new Promise((ok) => setTimeout(ok, 0));
+    if (phase === "in-flight") {
+      const finish = deferred();
+      run.mockReturnValueOnce(finish.promise);
+      const work = queue.shift()!();
+      const [_, action, valid] = run.mock.calls[0];
+      expect(action).toBe("save");
+      expect(valid()).toBe(true);
+      setSource("/other", true);
+      const stillValid = valid();
+      finish.resolve("");
+      await work;
+      expect(stillValid).toBe(false);
+    } else {
+      if (phase === "serial") {
+        expect(queue).toHaveLength(1);
+        setSource("/other", true);
+      }
+      for (const job of queue) await job();
+      expect(run.mock.calls.map((c) => c[1])).not.toContain("save");
+    }
+  },
+);
+
+test.each(["open", "create", "refresh"] as const)(
+  "a queued manual %s cannot retarget after switching away and back",
+  async (action) => {
+    const { host, parent, queue, setSource } = await editor(false, true);
+    host.command(parent, action);
+    setSource("/other", true);
+    setSource("/vault", true);
+    await queue[0]();
+    expect(run).not.toHaveBeenCalled();
+  },
+);
+
+test("an ignored MarkDB switch preserves queued manual and save operations", async () => {
+  const { host, parent, queue, setSource, save, debounce } = await editor();
+  host.command(parent, "open");
+  save();
+  setSource("/other", true);
+  debounce.resolve("");
+  await new Promise((ok) => setTimeout(ok, 0));
+  for (const job of queue) await job();
+  expect(run.mock.calls.map((c) => c[1])).toEqual(["open", "save"]);
+});
+
+test("detaching with a pending inherited read removes styles and prevents late preview", async () => {
+  const { first, d, reload } = await editor(false, true);
+  first.resolve(enabled);
+  await first.promise;
+  expect(d.documentElement.classList.contains("olv-preview")).toBe(true);
+  const next = await reload("/other", true);
+  expect(d.querySelector("#olv-native")).toBeTruthy();
+  detach!();
+  detach = undefined;
+  next.resolve(enabled);
+  await next.promise;
+  expect(d.querySelector("#olv-native")).toBeNull();
+  expect(d.documentElement.classList.contains("olv-preview")).toBe(false);
+  expect(d.documentElement.classList.contains("olv-style")).toBe(false);
+});
+
+test("detaching removes the active preview and native stylesheet", async () => {
+  const { first, d } = await editor();
+  first.resolve(enabled);
+  await first.promise;
+  expect(d.documentElement.classList.contains("olv-preview")).toBe(true);
+  expect(d.querySelector("#olv-native")).toBeTruthy();
+  detach!();
+  detach = undefined;
+  expect(d.documentElement.classList.contains("olv-preview")).toBe(false);
+  expect(d.documentElement.classList.contains("olv-style")).toBe(false);
+  expect(d.querySelector("#olv-native")).toBeNull();
+});
+
+test("a newer inherited suite enables input after an unfinished first read", async () => {
+  const { first, reload, type, view } = await editor(false, true);
+  const next = await reload("/other", true);
+  first.resolve(disabled);
+  await first.promise;
+  expect(type("mk ")).toBe("mk ");
+  next.resolve(enabled);
+  await next.promise;
+  type("mk");
+  expect(view.dispatch).toHaveBeenCalledOnce();
 });

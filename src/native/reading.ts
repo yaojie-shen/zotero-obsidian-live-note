@@ -268,6 +268,35 @@ export function bindReading(
     timer?: number;
   };
   let current: NativePopup | undefined;
+  // Zotero positions a reused popup in its layout effect, while the old
+  // card still controls its size. Measure again in native coordinates when
+  // returning the controls to Zotero, before the next paint.
+  function positionNative(card: HTMLElement, node?: HTMLElement) {
+    const container = card.parentElement;
+    if (
+      !node?.isConnected ||
+      !card.isConnected ||
+      !container?.classList.contains("popup-container")
+    )
+      return;
+    const scroller = view.dom.closest(".editor-core");
+    const area = scroller.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    const height = card.offsetHeight,
+      width = card.offsetWidth;
+    const above = box.top - area.top - height - 10;
+    const top = above >= 0 ? above : box.bottom - area.top + 10;
+    const left = (box.left + box.right - width) / 2 + 1;
+    card.classList.toggle("popup-top", above >= 0);
+    card.classList.toggle("popup-bottom", above < 0);
+    card.style.top =
+      Math.round(
+        scroller.scrollTop + Math.max(0, Math.min(top, area.height - height)),
+      ) + "px";
+    card.style.left =
+      Math.round(Math.max(2, Math.min(left, container.offsetWidth - width))) +
+      "px";
+  }
   function clearPresentation({ card, anchor }: NativePopup) {
     card.classList.remove("olv-pending");
     if (!card.classList.contains("olv-native-link")) return;
@@ -276,6 +305,7 @@ export function bindReading(
       anchor?.removeAttribute(attr);
     for (const key of ["width", "height", "x", "y"])
       card.style.removeProperty("--olv-" + key);
+    positionNative(card, view.state.link$?.popup?.node);
   }
   function reset() {
     if (!current) return;
@@ -322,6 +352,9 @@ export function bindReading(
     )
       return reset();
     item.outcome = nativeLink(href, label, config(Zotero), rows) ?? "native";
+    // A transient input can also be narrower than the fallback buttons.
+    if (item.outcome === "native" && item.anchor)
+      positionNative(item.card, node);
     present(item);
   }
   function update(inherited = false) {
@@ -415,7 +448,12 @@ export function bindReading(
       (current.card.classList.contains("olv-pending") ||
         current.card.classList.contains("olv-native-link"))
     ) {
-      view.state.link$?.popup?.cancel?.();
+      const state = view.state.link$?.popup;
+      if (typeof state?.cancel !== "function") return;
+      // Some hosts defer both the state update and DOM removal.
+      w.clearTimeout(current.timer);
+      current.outcome = "native";
+      state.cancel();
       view.focus();
     } else if (e.key === "Escape" && (frame || popup.isConnected)) {
       close();

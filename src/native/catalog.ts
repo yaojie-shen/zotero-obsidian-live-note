@@ -223,12 +223,29 @@ export function catalog(z: any, io: CatalogIO) {
   // names collected by export checks, never the best-effort search index.
   let display: { root: string; rows: Reference[]; expires: number } | undefined;
   let pending: { root: string; task: Promise<Reference[]> } | undefined;
+  let vaultVersion = 0;
   let generation = 0,
     published = 0;
   function invalidateLinks() {
     published = ++generation;
     display = pending = undefined;
   }
+  function clearSearch() {
+    root = "";
+    current = [];
+    updated = 0;
+    scanning = undefined;
+    cache.clear();
+  }
+  function invalidateVault() {
+    vaultVersion++;
+    invalidateLinks();
+    clearSearch();
+  }
+  const cachedNames = (dir: string) =>
+    display?.root === dir && Date.now() < display.expires
+      ? display.rows
+      : undefined;
   function remember(c: Config, rows: Reference[], id: number) {
     // An older display walk can finish before an overlapping export check,
     // but must never replace a newer result or undo invalidation.
@@ -240,27 +257,33 @@ export function catalog(z: any, io: CatalogIO) {
   async function references() {
     const c = config(z);
     if (!c.root) return [];
+    const version = vaultVersion;
     const names: Reference[] = [];
     const id = ++generation;
     await scan(c, "names", names);
     remember(c, names, id);
-    return c.root === config(z).root ? names : [];
+    return version === vaultVersion && c.root === config(z).root ? names : [];
   }
   return {
     symlink,
     configured: () => !!config(z).root,
     invalidateLinks,
+    invalidateVault,
     // Opening and exporting always recheck the filesystem. Only display
     // can use the synchronous snapshot or join an in-flight display lookup.
     references,
     displayReferences() {
       const { root } = config(z);
       if (!root) return [];
-      if (display?.root === root && Date.now() < display.expires)
-        return display.rows;
+      const rows = cachedNames(root);
+      if (rows) return rows;
       if (pending?.root === root) return pending.task;
-      const task = references()
-        .then(() => (display?.root === root ? display.rows : []))
+      const task: Promise<Reference[]> = references()
+        .then(() =>
+          pending?.task === task && config(z).root === root
+            ? (cachedNames(root) ?? [])
+            : [],
+        )
         .finally(() => {
           if (pending?.task === task) pending = undefined;
         });
@@ -274,7 +297,10 @@ export function catalog(z: any, io: CatalogIO) {
       names?: Reference[],
     ) {
       const id = ++generation;
+      const version = vaultVersion;
       const fresh = await scan(c, "match", names);
+      if (version !== vaultVersion || c.root !== config(z).root)
+        throw Error(msg("Export cancelled."));
       if (names) remember(c, names, id);
       for (const [path, row] of fresh) cache.set(path, row);
       return choose(
@@ -287,30 +313,33 @@ export function catalog(z: any, io: CatalogIO) {
       const c = config(z);
       if (!c.root) return [];
       if (root !== c.root) {
+        clearSearch();
         root = c.root;
-        current = [];
-        updated = 0;
-        scanning = undefined;
-        cache.clear();
       }
+      const version = vaultVersion;
+      const live = () =>
+        version === vaultVersion &&
+        root === c.root &&
+        config(z).root === c.root;
       if (Date.now() - updated > 20000 && !scanning) {
         scanning = scan(c, "search")
           .then((result) => {
-            if (root !== c.root) return;
+            if (!live()) return;
             cache = result;
             current = Array.from(cache.values(), (v) => v.entry);
             updated = Date.now();
           })
           .catch((e) => {
-            if (root === c.root) updated = Date.now();
+            if (live()) updated = Date.now();
             z.debug("[ObsidianLiveNote] index: " + e);
           })
           .finally(() => {
-            if (root === c.root) scanning = undefined;
+            if (version === vaultVersion && root === c.root)
+              scanning = undefined;
           });
       }
       if (!current.length) await scanning;
-      return root === c.root ? current : [];
+      return live() ? current : [];
     },
   };
 }

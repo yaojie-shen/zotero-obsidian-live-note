@@ -71,7 +71,7 @@ Place the generated child notes between two distinct, named persist blocks in yo
 
 ## Vault options
 
-Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an absolute vault path using Zotero’s Config Editor. The plugin reads each option first under `extensions.zotero.obsidianlive.`, then under `extensions.zotero.mdbc.`. Manual commands scan the vault on each invocation.
+Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an absolute vault path using Zotero’s Config Editor. The plugin reads each option first under `extensions.zotero.obsidianlive.`, then under `extensions.zotero.mdbc.`. With **Use MarkDB** active, changing the inherited directory reloads the vault index and LaTeX settings. Queued exports and manual commands for the previous directory are cancelled. A local directory override takes precedence. Manual commands scan the vault on each invocation.
 
 | Option | Behavior |
 | --- | --- |

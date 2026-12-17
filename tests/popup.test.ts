@@ -25,7 +25,7 @@ function deferred<T>() {
 function fixture() {
   const z = {
     Prefs: {
-      get: (key: string) =>
+      get: (key: string): string | undefined =>
         key === "obsidianlive.sourcedir" ? "/vault" : undefined,
     },
     File: { pathToFile: () => ({ isSymlink: () => false }) },
@@ -98,7 +98,7 @@ function editor(
   });
   const popup = { node, href: existing ? name : "", edit: false };
   if (existing) anchor.setAttribute("href", name);
-  const view = { dom: node, state: { link$: { popup } } };
+  const view = { dom: node, focus: vi.fn(), state: { link$: { popup } } };
   w.wrappedJSObject = { _currentEditorInstance: { _editorCore: { view } } };
   w.cancelAnimationFrame = vi.fn();
   w.setTimeout = setTimeout;
@@ -127,7 +127,14 @@ function editor(
     update();
     return next;
   };
+  const escape = () => {
+    const e = new w.Event("keydown", { bubbles: true, cancelable: true });
+    Object.assign(e, { key: "Escape" });
+    doc.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
   return {
+    escape,
     card,
     anchor,
     getNames,
@@ -311,5 +318,102 @@ test("an explicit Edit on a new selection bypasses pending treatment", () => {
   select(name);
   expect(card.className).toBe("link-popup");
   expect(getNames).not.toHaveBeenCalled();
+  dispose();
+});
+
+test("an expired scan cannot return A after the effective root becomes B", async () => {
+  vi.useFakeTimers();
+  const { files, io, z } = fixture();
+  expect(await files.displayReferences()).toEqual(rows);
+  vi.advanceTimersByTime(20001);
+  const walk = deferred<string[]>();
+  io.getChildren.mockReturnValueOnce(walk.promise);
+  const pending = files.displayReferences();
+  z.Prefs.get = (key) =>
+    key === "obsidianlive.sourcedir" ? "/other" : undefined;
+  walk.resolve([path]);
+  expect(await pending).toEqual([]);
+});
+
+test("a completion scan cannot return stale rows across a vault switch", async () => {
+  const { files, io, z } = fixture();
+  const walk = deferred<string[]>();
+  io.getChildren.mockReturnValueOnce(walk.promise);
+  const pending = files.entries();
+  z.Prefs.get = (key) =>
+    key === "obsidianlive.sourcedir" ? "/other" : undefined;
+  walk.resolve([path]);
+  expect(await pending).toEqual([]);
+});
+
+test("Escape retires a pending lookup before a delayed native cancellation", async () => {
+  const task = deferred<Reference[]>();
+  const { card, popup, select, escape, update, dispose } = editor(
+    () => task.promise,
+  );
+  const cancel = vi.fn();
+  Object.assign(popup, { cancel });
+  select(name);
+  expect(escape()).toBe(true);
+  expect(cancel).toHaveBeenCalledOnce();
+  task.resolve(rows);
+  await task.promise;
+  update();
+  expect(card.className).not.toContain("olv-native-link");
+  card.remove();
+  update();
+  dispose();
+});
+
+test("Escape stays native when the host has no cancel method", () => {
+  const { select, escape, dispose } = editor(() => rows);
+  select(name);
+  expect(escape()).toBe(false);
+  dispose();
+});
+
+test.each([
+  "https://example.org",
+  "zotero://select/library/items/ABCD1234",
+  "Missing",
+])("a reused tall card hands off native bounds for %s", (href) => {
+  const { card, popup, select, dispose } = editor(() => rows);
+  const doc = card.ownerDocument,
+    container = doc.createElement("div");
+  container.className = "popup-container";
+  doc.body.appendChild(container);
+  container.appendChild(card);
+  Object.defineProperty(container, "offsetWidth", { value: 305 });
+  container.getBoundingClientRect = () => ({ left: 0, top: -550, width: 305 });
+  const scroller = popup.node.parentNode;
+  scroller.scrollTop = 591;
+  scroller.getBoundingClientRect = () => ({
+    left: 0,
+    top: 41,
+    bottom: 320,
+    height: 279,
+    width: 320,
+  });
+  popup.node.getBoundingClientRect = () => ({
+    top: 96,
+    bottom: 113,
+    left: 120,
+    right: 170,
+  });
+  Object.defineProperties(card, {
+    offsetWidth: {
+      get: () => (card.classList.contains("olv-native-link") ? 304 : 270),
+    },
+    offsetHeight: {
+      get: () => (card.classList.contains("olv-native-link") ? 124 : 36),
+    },
+  });
+  select(name);
+  card.style.top = "512px";
+  card.style.left = "2px";
+  select(href);
+  expect(card.style.top).toBe("600px");
+  expect(card.style.left).toBe("11px");
+  expect(card.classList.contains("olv-native-link")).toBe(false);
   dispose();
 });

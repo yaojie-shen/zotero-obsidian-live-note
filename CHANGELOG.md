@@ -4,7 +4,8 @@
 
 - Show the localized Obsidian title and alias on the first visible frame of a recognized native link. Keep Zotero’s Edit and Unlink controls and the original note HTML.
 - Reuse verified filenames for display and check the vault again before opening or exporting. Leave ordinary URLs alone and keep Zotero’s popup for ambiguous, missing or slow lookups.
-- Track the selected label when Zotero reuses a popup. Keep the card aligned while scrolling and discard pending results on dismissal or editor teardown.
+- Reload rules and discard pending work when the effective vault changes, including directories inherited from MarkDB.
+- Track the selected label when Zotero reuses a popup. Restore visible native controls when switching to an ordinary link. Keep the card aligned while scrolling and discard pending results on dismissal or editor teardown.
 
 ## 1.1.1
 

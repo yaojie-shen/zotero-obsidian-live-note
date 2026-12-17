@@ -33,6 +33,8 @@ Open a native child note containing `<a href="Sample Topic">Demo</a>` and a lite
 
 Hold the optional LaTeX settings read while clicking a link. Verify that releasing the read preserves the existing card. Type `mk` during the wait and check that the text stays literal. Test disabled and enabled snippets, a missing file and a superseded read. Switch between links while reusing a popup that briefly shows a URL input. Replace the anchor before and after the 120 ms deadline and verify that the selection keeps its original deadline and outcome.
 
+In a scrolled narrow pane, switch directly from a tall alias card to HTTPS, Zotero and unresolved links. Compare each popup with a click from plain text. Hit-test Edit and Unlink and verify native routing. Repeat with a slow lookup. With MarkDB inheritance active, change vaults during settings reads, expired lookups and queued saves. Verify that neither vault receives a pending write and that old rules and rows are discarded. Repeat with a local override and confirm that the active binding is unchanged.
+
 Exercise a second alias with the same destination, a missing or duplicate name and a slow directory walk. Switch to a web link, press Escape, change selection or disable the add-on during a pending lookup. A late result must never replace the next popup or change a native fallback. The display cache can only come from a complete filename scan. Search tolerates partial results and cannot verify uniqueness. Always recheck local destinations before opening and exporting.
 
 The build collects upstream license texts in `THIRD-PARTY-NOTICES.txt` from the bundled dependency graph. Those notices cover dependencies only. Confirm the project’s distribution terms with the maintainer before publication.

@@ -21,7 +21,6 @@ const features = [
   "links",
   "papers",
   "export",
-  "sourcedir",
 ];
 type Status = { text: string; preview?: string; warning?: boolean };
 const status = new Map<number, Status>();
@@ -53,17 +52,28 @@ export function mount(
     render: renderTemplate,
   });
   let disposed = false;
+  let activeRoot = config(Zotero).root;
+  let vaultVersion = 0;
+  // Check both boundaries of the serial queue. A change away and back
+  // must not revive an action intended for the previous binding.
+  function vaultGuard() {
+    const version = vaultVersion,
+      root = activeRoot;
+    return () =>
+      !disposed && version === vaultVersion && config(Zotero).root === root;
+  }
   function schedule(parent: any, save = false) {
     if (!enabled("export") || !parent?.isRegularItem() || !config(Zotero).root)
       return;
     const id = parent.id,
       token = { owner: win },
-      start = epoch;
+      start = epoch,
+      sameVault = vaultGuard();
     // A read-only check must never displace a pending native save.
     if (!save && jobs.has(id)) return;
     jobs.set(id, token);
     const valid = () =>
-      !disposed &&
+      sameVault() &&
       start === epoch &&
       jobs.get(id) === token &&
       enabled("export");
@@ -345,18 +355,30 @@ export function mount(
     for (const v of views.values()) v.paint();
   };
   displays.add(paint);
+  function cancelExports() {
+    epoch++;
+    jobs.clear();
+    status.clear();
+  }
+  function sourceChanged() {
+    const next = config(Zotero).root;
+    if (next === activeRoot) return;
+    activeRoot = next;
+    vaultVersion++;
+    files.invalidateVault();
+    cancelExports();
+    void settings();
+    refresh(true);
+  }
   const prefs = features.map((key) =>
     Zotero.Prefs.registerObserver("obsidianlive." + key, () => {
-      if (key === "sourcedir") files.invalidateLinks();
-      if (key === "sourcedir" || key === "export") {
-        epoch++;
-        jobs.clear();
-        status.clear();
-      }
-      if (key === "sourcedir" || key === "latex") void settings();
+      if (key === "export") cancelExports();
+      if (key === "latex") void settings();
       refresh(true);
     }),
   );
+  for (const pref of ["obsidianlive.sourcedir", "mdbc.sourcedir"])
+    prefs.push(Zotero.Prefs.registerObserver(pref, sourceChanged));
   void settings();
   void Promise.all([
     Zotero.File.getResourceAsync(
@@ -383,7 +405,8 @@ export function mount(
   const timer = win.setInterval(() => refresh(), 250);
   function command(parent: any, action: Command) {
     const title = "Obsidian Live Note";
-    const valid = () => !disposed && !win.closed;
+    const sameVault = vaultGuard();
+    const valid = () => sameVault() && !win.closed;
     void serial(async () => {
       if (!valid()) return;
       try {
