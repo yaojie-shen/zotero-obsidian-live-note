@@ -222,8 +222,12 @@ export function bindInput(
     }
     if (key === "$") {
       const inline = /(?:^|[^\\$])\$([^$\n\uFFFC]+)\$$/.exec(input);
-      if (inline && !crossesPriceSentence(inline[1] + "$"))
-        return formula(p, inline[1].length + 1, false, inline[1]);
+      if (inline) {
+        const body = inline[1];
+        const before = input.slice(0, -body.length - 2);
+        if (!crossesPriceSentence(body + "$", before))
+          return formula(p, body.length + 1, false, body);
+      }
     }
     if (input === "$$ ") return formula(p, 2, true);
     const inline =

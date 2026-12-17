@@ -82,34 +82,91 @@ function startsExpression(text: string) {
 // Only an amount followed by prose-like text needs this disambiguation.
 // Look no farther than its first unescaped dollar. Ignore punctuation in
 // groups, wiki labels and code, and keep punctuation attached to a closer.
-export function crossesPriceSentence(text: string) {
+export function crossesPriceSentence(text: string, before = "") {
   const amount = numeral.exec(text);
   if (!amount) return false;
   const tail = text.slice(amount[0].length);
-  return /^[\s\p{P}]/u.test(tail) && !continuesMath(tail) && sentenceEnds(tail);
+  return (
+    /^[\s\p{P}]/u.test(tail) &&
+    !continuesMath(tail) &&
+    sentenceEnds(tail, before)
+  );
 }
 
-function sentenceEnds(tail: string) {
-  let code = "",
-    depth = 0;
-  for (const { 0: token, index } of tail.matchAll(
-    /\\.|\[\[[^\[\]]*\]\]|`+|[$(){}[\].!?。！？]/g,
+// Skip code, wiki labels, escapes and apostrophes within Latin words.
+function* sentenceTokens(text: string) {
+  let code = "";
+  for (const match of text.matchAll(
+    /\\.|\[\[[^\[\]]*\]\]|`+|\p{Script=Latin}['’](?=\p{Script=Latin})|\$\$?|[(){}[\].!?。！？"'「」『』“”‘’«»‹›]/gu,
   )) {
+    const token = match[0];
     if (token.startsWith("`")) {
       if (!code) code = token;
       else if (token === code) code = "";
-      continue;
+    } else if (!code && (token.length === 1 || token === "$$")) yield match;
+  }
+}
+
+const quotePairs: Record<string, string> = {
+  "「": "」",
+  "『": "』",
+  "“": "”",
+  "‘": "’",
+  '"': '"',
+  "'": "'",
+  "«": "»",
+  "‹": "›",
+};
+
+// A quote opened in "$2 xy + 「z。」$" belongs to the formula. Only a
+// matching quote from before the amount can introduce a new adjacent span.
+function closesOuterQuote(before: string, body: string, marks: string) {
+  const left = sourceLine(before);
+  const text = left + "$" + body + marks;
+  const stack: { close: string; index: number }[] = [];
+  let math = "";
+  for (const { 0: token, index } of sentenceTokens(text)) {
+    // Ignore quote marks in earlier paired math without losing outer prose.
+    if (index < left.length && token.startsWith("$")) {
+      if (math === token) math = "";
+      else if (!math && left.includes(token, index + token.length))
+        math = token;
     }
-    if (code || token.length > 1) continue;
-    if (token === "$") break;
+    if (math && index < left.length) continue;
+    const opener = stack.at(-1);
+    if (opener?.close === token) {
+      stack.pop();
+      if (index >= text.length - marks.length && opener.index < left.length)
+        return true;
+    } else if (quotePairs[token])
+      stack.push({ close: quotePairs[token], index });
+  }
+  return false;
+}
+
+function sentenceEnds(tail: string, before: string) {
+  let depth = 0;
+  for (const { 0: token, index } of sentenceTokens(tail)) {
+    if (token.startsWith("$")) break;
     if ("([{".includes(token)) depth++;
     else if (")]}".includes(token)) depth = Math.max(0, depth - 1);
-    else if (!depth) {
+    else if (!depth && /[.!?。！？]/.test(token)) {
       // In (“Cost $25 each + tax.”) the gap follows the closing marks.
       // Check for an attached math closer after those marks too.
-      const rest = tail.slice(index + 1).replace(/^["'\p{Pf}\p{Pe}]+/u, "");
-      if (rest.startsWith("$")) continue;
-      if (/[。！？]/.test(token)) return true;
+      const after = tail.slice(index + 1);
+      const marks = /^["'\p{Pf}\p{Pe}]+/u.exec(after)?.[0] ?? "";
+      const rest = after.slice(marks.length);
+      const fullWidth = /[。！？]/.test(token);
+      if (rest.startsWith("$")) {
+        if (
+          fullWidth &&
+          marks &&
+          closesOuterQuote(before, tail.slice(0, index + 1), marks)
+        )
+          return true;
+        continue;
+      }
+      if (fullWidth) return true;
       if (rest && !/^\s/.test(rest)) continue;
       if (token === "!" && continuesMath(rest)) continue;
       return true;
@@ -137,7 +194,7 @@ export function completionPrefix({ parent, parentOffset }: any) {
   return text;
 }
 
-function startsPrice(text: string) {
+function startsPrice(text: string, before: string) {
   const amount = numeral.exec(text);
   if (!amount) return false;
   // Consume the whole numeral before checking its boundary. A decimal
@@ -145,7 +202,7 @@ function startsPrice(text: string) {
   const tail = text.slice(amount[0].length);
   if (tail && !/^[\s\p{P}]/u.test(tail)) return false;
   if (continuesMath(tail)) return false;
-  if (startsExpression(tail)) return sentenceEnds(tail);
+  if (startsExpression(tail)) return sentenceEnds(tail, before);
 
   // A closing dollar on a single adjacent term disambiguates "$2 x$".
   // Keep the exception local to this amount. In "$25 each$ x + y" the
@@ -160,10 +217,14 @@ function startsPrice(text: string) {
 
 // The editor represents hard breaks and other inline leaves with U+FFFC.
 // A source delimiter on the far side of one cannot enclose this query.
-export function inInlineSource(before: string) {
-  const line = before.slice(
+function sourceLine(before: string) {
+  return before.slice(
     Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\uFFFC")) + 1,
   );
+}
+
+export function inInlineSource(before: string) {
+  const line = sourceLine(before);
   let open = "";
   // Consume escapes and complete wikilinks whole, including their labels.
   for (const { 0: token, index } of line.matchAll(
@@ -172,7 +233,10 @@ export function inInlineSource(before: string) {
     if (token.startsWith("\\") || token.startsWith("[[")) continue;
     if (open) {
       if (token === open) open = "";
-    } else if (token !== "$" || !startsPrice(line.slice(index + 1))) {
+    } else if (
+      token !== "$" ||
+      !startsPrice(line.slice(index + 1), line.slice(0, index))
+    ) {
       open = token;
     }
   }

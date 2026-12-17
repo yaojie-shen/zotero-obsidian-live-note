@@ -616,6 +616,18 @@ test.each([
   "‘Price $3.50 per-day.’ Then ",
   "（“总计 $300 服务费 + 运费。”）设",
   "「费用 $10 保费 + 其他?」 设",
+  "「总计 $300 服务费 + 运费。」",
+  "「总计 $300 服务费 + 运费。」 ",
+  "此前：“价格 $25 每件 + 运费！”",
+  "此前：“价格 $25 每件 + 运费！” ",
+  "他说：「『总计 $300 服务费 + 运费？』」",
+  "参考（‘费用 $1,200.50 保费 + 其他。’）",
+  '报价 "总计 $300 服务费 + 运费。"',
+  "'费用 $10 保费 + 其他？'",
+  "他说'费用 $10 保费 + 其他？'",
+  "「先看 $x$，总计 $300 服务费 + 运费。」",
+  "此前 $9，参考「总计 $300 服务费 + 运费。」",
+  "‘Trader’s fee $25 per-item。’",
   "(“They said ‘From $12 per-item.’”) Then ",
 ])(
   "a complete price sentence is independent of later math after %j",
@@ -666,6 +678,24 @@ test("quoted punctuation attached to the math closer stays in the formula", () =
     expectCompletions("$" + body + "$ ", true);
     expectCompletions("$" + body + "$ and $a + b ", false);
   }
+});
+
+test.each([
+  "「前文」 $2 xy + z。」",
+  "It's $2 xy + z。'",
+  "$x + 「z$ then $2 xy + z。」",
+  "$$x + 「z$$ then $2 xy + z。」",
+  "前文 “$2 xy + z。」",
+  "「例子 $2 xy + 「z。」",
+  "这里是 $2 xy + 「z。」",
+  "这里是 $2 xy + z！”",
+  "\\「例子 $2 xy + z。」",
+  "`「` 例子 $2 xy + z。」",
+  "[[Example|「]] 例子 $2 xy + z。」",
+  "「opaque\uFFFC例子 $2 xy + z。」",
+])("only an outer matching quote can separate the dollars in %j", (math) => {
+  expectCompletions(math + "$ ", true);
+  expectCompletions(math + "$ then $a + b ", false);
 });
 
 test("a viewport shrink and flip reveal the keyboard row without cancelling list scrolling", () => {

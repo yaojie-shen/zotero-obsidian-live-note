@@ -572,6 +572,16 @@ test.each([
   "'Price $12 fees + delivery?' Now ",
   "（“总计 $300 服务费 + 运费。”）设",
   "「费用 $10 保费 + 其他?」 设",
+  "「总计 $300 服务费 + 运费。」",
+  "「总计 $300 服务费 + 运费。」 ",
+  "此前：“价格 $25 每件 + 运费！”",
+  "此前：“价格 $25 每件 + 运费！” ",
+  "他说：「『总计 $300 服务费 + 运费？』」",
+  "参考（‘费用 $1,200.50 保费 + 其他。’）",
+  '报价 "总计 $300 服务费 + 运费。"',
+  "'费用 $10 保费 + 其他？'",
+  "他说'费用 $10 保费 + 其他？'",
+  "‘Trader’s fee $25 per-item。’",
   "(“They said ‘From $12 per-item.’”) Then ",
 ])(
   "Markdown does not turn the price sentence %j into a native formula",
@@ -594,12 +604,35 @@ test.each([
   "2 xy + \\text{“a.” b}",
   "2 xy + z.”",
   "2 xy + z。」",
+  "2 xy + 「z。」",
+  "2 xy + z！”",
 ])(
   "Markdown keeps quoted or decimal punctuation in math for %j",
   async (body) => {
     const { type, tr } = await editor(true);
     type("$" + body + "$");
     expect(tr.replaceWith).toHaveBeenCalledWith(1, body.length + 2, "math");
+  },
+);
+
+test.each([
+  ["「前文」 ", "2 xy + z。」"],
+  ["前文 “", "2 xy + z。」"],
+  ["「例子 ", "2 xy + 「z。」"],
+  ["\\「例子 ", "2 xy + z。」"],
+  ["[[Example|「]] ", "2 xy + z。」"],
+  ["「opaque\uFFFC", "2 xy + z。」"],
+  ["It's ", "2 xy + z。'"],
+])(
+  "Markdown preserves an attached formula closer after %j",
+  async (prefix, body) => {
+    const { type, tr } = await editor(true);
+    type(prefix + "$" + body + "$");
+    expect(tr.replaceWith).toHaveBeenCalledWith(
+      prefix.length + 1,
+      prefix.length + body.length + 2,
+      "math",
+    );
   },
 );
 
