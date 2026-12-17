@@ -1,7 +1,47 @@
-var chromeHandle, host, hostURI;
+var chromeHandle, host;
 function install() {}
 function uninstall() {}
-async function startup({ rootURI }) {
+function debug(message) {
+  globalThis.Zotero?.debug?.("[ObsidianLiveNote] " + message);
+}
+async function startup({ rootURI, version }, reason) {
+  try {
+    const { Zotero } = globalThis;
+    if (!Zotero) throw Error("Missing Zotero bootstrap global");
+    const event =
+      reason === globalThis.APP_STARTUP
+        ? "APP_STARTUP"
+        : reason === globalThis.ADDON_INSTALL
+          ? "ADDON_INSTALL"
+          : reason;
+    debug(`startup ${version} (${event})`);
+    await Zotero.initializationPromise;
+    await loadHost(rootURI, Zotero);
+  } catch (error) {
+    debug("startup failed: " + error);
+    chromeHandle?.destruct();
+    chromeHandle = null;
+    throw error;
+  }
+}
+async function loadHost(rootURI, Zotero) {
+  // Zotero injects these into the bootstrap sandbox even before a window exists.
+  const { Components, Services, IOUtils } = globalThis;
+  if (!Components?.classes || !Components.interfaces || !Components.utils)
+    throw Error("Missing bootstrap Components");
+  if (
+    !Services?.io ||
+    !Services.scriptloader ||
+    !Services.scriptSecurityManager
+  )
+    throw Error("Missing bootstrap Services");
+  if (
+    !IOUtils?.getChildren ||
+    !IOUtils.stat ||
+    !IOUtils.readUTF8 ||
+    !IOUtils.writeUTF8
+  )
+    throw Error("Missing bootstrap IOUtils");
   const name = "obsidianlivenote";
   chromeHandle = Components.classes[
     "@mozilla.org/addons/addon-manager-startup;1"
@@ -16,7 +56,7 @@ async function startup({ rootURI }) {
         rootURI + "chrome/locale/" + locale + "/",
       ]),
     ]);
-  await Zotero.initializationPromise;
+  debug("chrome registered");
   // Nunjucks compiles templates as JavaScript. Give each invocation an
   // isolated, unprivileged global with neither Zotero nor the vault IO bridge.
   const script = await Zotero.File.getResourceAsync(
@@ -45,34 +85,38 @@ async function startup({ rootURI }) {
     }
   }
   const scope = { Zotero, IOUtils, Services, renderTemplate };
-  hostURI = rootURI + "chrome/content/scripts/host.js";
-  Services.scriptloader.loadSubScriptWithOptions(hostURI, {
-    target: scope,
-    ignoreCache: true,
-  });
-  host = scope.LiveHost;
+  Services.scriptloader.loadSubScriptWithOptions(
+    rootURI + "chrome/content/scripts/host.js",
+    {
+      target: scope,
+      ignoreCache: true,
+    },
+  );
   for (const window of Zotero.getMainWindows()) onMainWindowLoad({ window });
-  host.start();
+  scope.LiveHost.start();
+  host = scope.LiveHost;
 }
 function onMainWindowLoad({ window }) {
-  window.MozXULElement.insertFTLIfNeeded("obsidianlivenote.ftl");
+  if (window.closed) return;
+  if (!window.MozXULElement && window.document?.readyState === "loading") {
+    window.addEventListener(
+      "load",
+      () => {
+        if (chromeHandle) onMainWindowLoad({ window });
+      },
+      { once: true },
+    );
+    return;
+  }
+  window.MozXULElement?.insertFTLIfNeeded?.("obsidianlivenote.ftl");
 }
 function onMainWindowUnload({ window }) {
   host?.unload(window);
 }
-async function shutdown(_data, reason) {
+async function shutdown() {
   try {
     await host?.shutdown();
   } finally {
-    // Subscripts bypass the module cache. Some Gecko versions also expose Cu.unload.
-    if (reason !== APP_SHUTDOWN && hostURI) {
-      try {
-        const Cu = Components.utils;
-        Cu.unload?.(hostURI);
-      } catch (e) {
-        Zotero.debug(String(e));
-      }
-    }
     chromeHandle?.destruct();
     host = chromeHandle = null;
   }

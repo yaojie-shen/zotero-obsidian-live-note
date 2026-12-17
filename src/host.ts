@@ -17,6 +17,9 @@ let vault: Vault | undefined,
   scanning: Promise<Vault> | undefined,
   section: string;
 let nextAutomaticScan = 0;
+function debug(message: string) {
+  Zotero.debug("[ObsidianLiveNote] " + message);
+}
 export function existingTab(
   panes: Iterable<{ tab?: string; win: unknown; paths: string[] }>,
   win: unknown,
@@ -37,7 +40,14 @@ function index(force = false) {
   const next = new Vault(settings((k) => Zotero.Prefs.get(k)));
   return (scanning = next
     .scan(IOUtils)
-    .then(() => (vault = next))
+    .then(() => {
+      debug(
+        next.config.root
+          ? `vault indexed: ${next.paths.size} files, ${next.cite.size} citation keys, ${next.items.size} item keys`
+          : "vault not configured",
+      );
+      return (vault = next);
+    })
     .finally(() => (scanning = undefined)));
 }
 function launch(value: string) {
@@ -88,24 +98,28 @@ class Pane {
       (tab
         ? "height:100%;flex:1"
         : "height:clamp(360px,70vh,1200px);resize:vertical;overflow:auto");
-    frame.addEventListener(
-      "load",
-      () => {
+    const onLoad = () => {
+      if (this.closed || frame.contentDocument?.URL === "about:blank") return;
+      frame.removeEventListener("load", onLoad);
+      try {
         const ui = (frame.contentWindow as any)?.editor;
-        if (!ui || this.closed) return;
+        if (!ui) throw Error("Editor failed to load");
         this.ui = ui;
         ui.connect({ action: this.action, asset: this.asset });
         if (this.tab) ui.tab();
         this.theme();
+        debug(this.tab ? "tab mounted" : "pane mounted");
         this.poll = w.setInterval(() => {
           if (!doc.hidden && frame.getClientRects().length)
             this.sync("poll")?.then(() => this.inspect());
         }, 3000);
         w.addEventListener("focus", this.check);
         this.show(this.item, true);
-      },
-      { once: true },
-    );
+      } catch (error) {
+        this.error(error);
+      }
+    };
+    frame.addEventListener("load", onLoad);
     this.observer = new w.MutationObserver(this.theme);
     this.observer.observe(doc.documentElement, {
       attributes: true,
@@ -243,6 +257,7 @@ class Pane {
     }
   }
   error = (e: unknown) => {
+    debug("pane error: " + e);
     Zotero.logError(e);
     if (!this.closed) this.ui?.status(String(e), this.note?.conflict);
   };
@@ -384,10 +399,12 @@ class Pane {
       this.note = n;
       this.ui.load(paths, file || "", n?.text || "");
       if (n) {
+        debug(`note loaded for item ${item.id} (${paths.length} matches)`);
         this.status();
         if (created) this.ui.writeHere();
         void this.inspect();
       } else {
+        if (!rescan) debug(`no note for item ${item.id}`);
         this.ui.status(v.config.root ? "No match" : "Setup");
         this.ui.empty(key, v.config.root, summary(children));
         if (!rescan && v.config.root && !this.busy)
@@ -453,6 +470,8 @@ export function start() {
     onAsyncRender: async (args: any) => mount(args),
     onDestroy: ({ body }: any) => frames.get(body)?.dispose(),
   });
+  if (!section) throw Error("Zotero rejected the Obsidian Live Note section");
+  debug("section registered: " + section);
 }
 export function unload(w: any) {
   for (const p of frames.values()) if (p.win === w) p.dispose();

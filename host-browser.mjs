@@ -73,7 +73,9 @@ export async function hostTest(browser) {
           disk[p] = text;
         },
       };
+      window.messages = [];
       window.Zotero = {
+        debug: (message) => messages.push(message),
         launchURL: (url) => {
           window.launched = url;
         },
@@ -179,6 +181,12 @@ export async function hostTest(browser) {
   });
   const frame = page.frameLocator("#body iframe");
   await frame.locator("h1").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.messages), [
+    "[ObsidianLiveNote] section registered: registered",
+    "[ObsidianLiveNote] pane mounted",
+    "[ObsidianLiveNote] vault indexed: 4 files, 2 citation keys, 0 item keys",
+    "[ObsidianLiveNote] note loaded for item one (1 matches)",
+  ]);
   await page.evaluate(() => {
     window.original = document.querySelector("iframe");
     window.ui = original.contentWindow.editor;

@@ -2,15 +2,21 @@
   "manifest_version": 2,
   "name": "Obsidian Live Note",
   "version": "1.0.0",
+  "description": "Edit linked Obsidian notes in Zotero’s item pane or a full-width tab.",
+  "author": "Yaojie Shen",
+  "homepage_url": "https://github.com/Yaojie-Shen/zotero-obsidian-live",
   "applications": {
     "zotero": {
       "id": "obsidian-live-note@yaojie.local",
+      "update_url": "https://github.com/Yaojie-Shen/zotero-obsidian-live/releases/latest/download/update.json",
       "strict_min_version": "7.0",
       "strict_max_version": "10.*"
     }
   },
   "icons": {
     "16": "chrome/content/icons/obsidian-16.svg",
-    "20": "chrome/content/icons/obsidian-20.svg"
+    "20": "chrome/content/icons/obsidian-20.svg",
+    "48": "chrome/content/icons/obsidian-20.svg",
+    "96": "chrome/content/icons/obsidian-20.svg"
   }
 }

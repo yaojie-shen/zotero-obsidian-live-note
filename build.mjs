@@ -52,18 +52,33 @@ for (const path of fs.readdirSync(root, { recursive: true }))
   if (fs.statSync(root + path).isFile())
     files[path] = fs.readFileSync(root + path);
 const dest = "dist/zotero-obsidian-live.xpi";
-fs.writeFileSync(dest, zipSync(files));
-const data = unzipSync(fs.readFileSync(dest));
-assert.equal(
-  JSON.parse(Buffer.from(data["manifest.json"])).applications.zotero
-    .strict_max_version,
-  "10.*",
+const xpi = zipSync(files);
+const data = unzipSync(xpi);
+const manifest = JSON.parse(Buffer.from(data["manifest.json"]).toString());
+const zotero = manifest.applications?.zotero;
+assert(zotero, "Missing applications.zotero");
+assert.equal(zotero.id, "obsidian-live-note@yaojie.local");
+assert.equal(zotero.strict_min_version, "7.0");
+assert.equal(zotero.strict_max_version, "10.*");
+assert(
+  typeof zotero.update_url === "string" &&
+    URL.canParse(zotero.update_url) &&
+    new URL(zotero.update_url).protocol === "https:",
+  "applications.zotero.update_url must be a valid HTTPS URL",
 );
+for (const size of [16, 20, 48, 96])
+  assert(manifest.icons?.[size], "Missing manifest icon size " + size);
+for (const path of Object.values(manifest.icons))
+  assert(
+    typeof path === "string" && Object.hasOwn(data, path) && data[path].length,
+    "Missing icon " + path,
+  );
 for (const path of [
   "bootstrap.js",
-  ...["en-US", "zh-CN"].map(
-    (l) => "chrome/locale/" + l + "/obsidianlivenote.ftl",
-  ),
+  ...["en-US", "zh-CN"].flatMap((l) => [
+    "chrome/locale/" + l + "/obsidianlivenote.ftl",
+    "locale/" + l + "/obsidianlivenote.ftl",
+  ]),
   ...[
     "editor.html",
     "scripts/host.js",
@@ -90,6 +105,7 @@ assert.equal(
   vm.runInNewContext(template + "\nTemplate.render(json)", { json }),
   "%% begin x %%2021-10-01%% end x %%",
 );
+fs.writeFileSync(dest, xpi);
 console.log(
   dest,
   Object.keys(data).length,
