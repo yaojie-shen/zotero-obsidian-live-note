@@ -117,12 +117,18 @@ export function mount(
     ["item"],
     "ObsidianNativeNotes",
   );
-  let suite = { ...fallback, options: {} as { mathPreviewEnabled?: boolean } };
+  const defaults = {
+    ...fallback,
+    options: {} as { mathPreviewEnabled?: boolean },
+  };
+  // An unresolved preference must not authorize a document edit.
+  let suite: typeof defaults | undefined;
   let settingsVersion = 0;
   function updatePreview(d: Document) {
     d.documentElement.classList.toggle(
       "olv-preview",
-      enabled("latex") &&
+      !!suite &&
+        enabled("latex") &&
         enabled("preview") &&
         suite.options.mathPreviewEnabled !== false,
     );
@@ -130,42 +136,43 @@ export function mount(
   async function settings() {
     const version = ++settingsVersion;
     const root = config(Zotero).root;
-    suite = { ...fallback, options: {} };
-    if (!root || !enabled("latex")) return;
+    suite = undefined;
+    let next = defaults;
+    const current = () =>
+      !disposed && version === settingsVersion && root === config(Zotero).root;
     try {
+      if (!root || !enabled("latex")) return;
       const path = safePath(
         root,
         root + "/.obsidian/plugins/obsidian-latex-suite/data.json",
         files.symlink,
         true,
       );
-      if (!(await IOUtils.exists(path))) return;
-      const data = JSON.parse(await IOUtils.readUTF8(path));
-      const parsed = snippets(data.snippets, data.snippetVariables);
-      if (
-        version !== settingsVersion ||
-        root !== config(Zotero).root ||
-        disposed
-      )
-        return;
-      suite = {
-        ...parsed,
-        identity: parsed.identity && data.snippetsEnabled !== false,
-        rules: data.snippetsEnabled === false ? [] : parsed.rules,
-        options: data,
-      };
-      // Input reads the current suite on demand. Update only the preview
-      // class so a late settings read cannot tear down an active popup.
-      for (const view of views.values()) updatePreview(view.doc);
+      if (!(await IOUtils.exists(path)) || !current()) return;
+      const text = await IOUtils.readUTF8(path);
+      if (!current()) return;
+      const data = JSON.parse(text);
+      const parsed =
+        data.snippetsEnabled === false
+          ? snippets("[]")
+          : snippets(data.snippets, data.snippetVariables);
+      next = { ...parsed, options: data };
       log(
         "LaTeX Suite " +
-          suite.rules.length +
+          next.rules.length +
           "/" +
-          suite.total +
+          next.total +
           " literal snippets",
       );
     } catch (e) {
-      log("LaTeX Suite: " + e);
+      if (current()) log("LaTeX Suite: " + e);
+    } finally {
+      // Only this read may publish its rules or the missing/error defaults.
+      // Keep the reader and input handlers bound without replaying input.
+      if (current()) {
+        suite = next;
+        for (const view of views.values()) updatePreview(view.doc);
+      }
     }
   }
   let css = "";

@@ -24,7 +24,8 @@ export function bindInput(
   doc: Document,
   catalog: Catalog,
   enabled: Enabled,
-  latex: () => { rules: Snippet[]; options: SuiteOptions; identity: boolean },
+  latex: () =>
+    { rules: Snippet[]; options: SuiteOptions; identity: boolean } | undefined,
   log: (s: string) => void,
 ) {
   const w: any = doc.defaultView;
@@ -321,12 +322,14 @@ export function bindInput(
     }
   }
   function preview() {
-    const p = current();
+    const p = current(),
+      suite = latex();
     if (
       p?.math &&
       enabled("latex") &&
       enabled("preview") &&
-      latex().options.mathPreviewEnabled !== false
+      suite &&
+      suite.options.mathPreviewEnabled !== false
     )
       p.math.wrappedJSObject.pmViewDesc.spec.renderMath();
   }
@@ -371,7 +374,9 @@ export function bindInput(
       }
     }
     if (!p.math || !enabled("latex")) return;
-    const { rules, options } = latex();
+    const suite = latex();
+    if (!suite) return;
+    const { rules, options } = suite;
     if (k === "Tab" && !event.shiftKey) {
       const manual = expansion(rules, p.before, p.mode, true);
       if (manual) {
@@ -441,7 +446,6 @@ export function bindInput(
       if (enabled("markdown") && markdown(p, k)) return true;
     }
     if (!enabled("latex") || (p.visual && !p.math)) return;
-    const { rules, options } = latex();
     if (!p.math && p.before.split("$").length % 2 === 0) return;
     if (
       p.math &&
@@ -453,9 +457,12 @@ export function bindInput(
       return true;
     }
     if (p.math && !enabled("brackets") && "([{".includes(k)) return;
+    const suite = latex();
+    if (!suite) return;
+    const { rules, options, identity } = suite;
     if (
       p.math &&
-      latex().identity &&
+      identity &&
       enabled("matrix") &&
       p.before.endsWith("iden") &&
       /^[1-9]$/.test(k)
