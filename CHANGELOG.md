@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2
+
+- Show the localized Obsidian title and alias on the first visible frame of a recognized native link. Keep Zotero’s Edit and Unlink controls and the original note HTML.
+- Reuse verified filenames for display and check the vault again before opening or exporting. Leave ordinary URLs alone and keep Zotero’s popup for ambiguous, missing or slow lookups.
+- Track the selected label when Zotero reuses a popup. Keep the card aligned while scrolling and discard pending results on dismissal or editor teardown.
+
 ## 1.1.1
 
 - Use yellow Notes as the sole editor in the library and PDF reader. Remove the purple navigation button, overlay, standalone Markdown tab, frame messaging and editor-only dependencies. Settings and plugin branding remain.

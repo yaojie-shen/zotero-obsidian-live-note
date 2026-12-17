@@ -42,12 +42,7 @@ export function resolveNote(entries: Reference[], target: string) {
   if (matches.length === 1) return matches[0];
 }
 
-export function nativeLink(
-  href: string,
-  label: string,
-  c: Config,
-  entries: Reference[],
-) {
+export function nativeTarget(href: string, label: string, c: Config) {
   if (!localLink(href) || !label || /[\[\]|\r\n]/.test(label)) return;
   let target: string;
   if (/^obsidian:/i.test(href)) {
@@ -68,6 +63,17 @@ export function nativeLink(
     } else target = params.get("file") || "";
   } else target = decode(href);
   target = target.replace(/^\.\//, "").replace(/\.md$/i, "");
+  if (target.trim() && !/[\[\]|#^\r\n]/.test(target)) return target;
+}
+
+export function nativeLink(
+  href: string,
+  label: string,
+  c: Config,
+  entries: Reference[],
+) {
+  const target = nativeTarget(href, label, c);
+  if (!target) return;
   const entry = resolveNote(entries, target);
   if (!entry) return;
   return {

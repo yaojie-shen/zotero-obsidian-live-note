@@ -2,14 +2,14 @@
 
 Write in Zotero’s yellow **Notes** editor. On native save, the plugin can update the child-note section of a matching Obsidian note. Zotero remains the source of the child notes. No Markdown or vault metadata is written back into Zotero.
 
-In 1.1.1 the library and PDF reader use only the native Notes editor. The separate purple sidebar button and full-width Markdown tab have been removed. For manual commands, right-click one library item and choose **Obsidian Live Note**. Edit the Markdown file itself in Obsidian.
+The library and PDF reader use only the native Notes editor. In 1.1.2, recognized links show their Obsidian title and alias as soon as the popup appears. For manual commands, right-click one library item and choose **Obsidian Live Note**. Edit the Markdown file itself in Obsidian.
 
-## Install or upgrade from 1.1.0
+## Install or upgrade
 
-Before updating, save pending edits in the old sidebar or tabs. Resolve external-change warnings and keep a separate copy of conflicting text. The old version handles shutdown. Once it closes, the new version cannot recover a discarded buffer.
+If upgrading from 1.1.0 or earlier, save pending edits in the old sidebar or tabs first. Resolve external-change warnings and keep a separate copy of conflicting text. The old version handles shutdown. Once it closes, the new version cannot recover a discarded buffer.
 
 1. Download the XPI from [Releases](https://github.com/Yaojie-Shen/zotero-obsidian-live/releases), or [build it locally](DEVELOPING.md).
-2. In **Tools → Plugins**, use the gear menu and choose **Install Plugin From File**. Select `zotero-obsidian-live.xpi`. Install over 1.1.0 to keep preferences. The plugin ID and update URL are unchanged.
+2. In **Tools → Plugins**, use the gear menu and choose **Install Plugin From File**. Select `zotero-obsidian-live.xpi`. Install over the previous version to keep preferences. The plugin ID and update URL are unchanged.
 3. In **Settings → Obsidian Live Note**, choose the vault root containing `.obsidian`, or use **Use MarkDB** to inherit its directory. Select the root even if the papers live in a subfolder. If you only want native editing, turn off **One-way export**. Features are initially enabled and can be switched independently.
 4. In the library, select a child note in the Notes section, or open a PDF and select a child note in the yellow Notes panel. For automatic export, wait for **Verified** before editing for the first time.
 
@@ -43,6 +43,8 @@ The native editor displays `[[Sample Topic|Demo]]` as **Demo**. Click it to see 
 - For literal wikilinks, **Edit** selects the target and alias inside the brackets. **Unlink** leaves the visible text. Use Zotero undo to reverse it. With the caret in the label, Shift+Tab focuses the controls, Esc dismisses them and Cmd/Ctrl+Enter opens the note. Cmd/Ctrl-click also opens it.
 - Existing Zotero hyperlinks keep their native popup and edit and unlink buttons. Supported targets include a unique vault filename, a vault-relative note path and `obsidian://open` links to that vault. A recognized hyperlink exports as a wikilink using its target and displayed text. Opening a note does not rewrite its HTML. Bare mentions stay plain text. Web and Zotero links retain their normal behavior.
 - Use vault-relative paths for duplicate names. The plugin checks filenames again before opening a local note. Embeds, heading and block references, links split across formatting runs and links inside code or equations are outside the inline display feature. If an existing export uses a different representation, reconcile it as described below.
+
+The card uses a list of filenames cached for up to 20 seconds. An external rename can take that long to appear on the next click. If the list is unavailable, only a possible local link waits for a lookup, for up to 120 ms. If the lookup fails, takes longer or finds no unique target, the native popup stays in place for that selection. Click away and select the link again to retry. Web and Zotero links skip the lookup.
 
 ## Configure export
 

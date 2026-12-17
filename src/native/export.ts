@@ -385,6 +385,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         create ? { noOverwrite: true } : undefined,
       );
       moved = true;
+      if (create) catalog.invalidateLinks();
       if (verified) {
         memory.set(key, verified);
         if (!create)

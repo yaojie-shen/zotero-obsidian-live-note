@@ -219,17 +219,53 @@ export function catalog(z: any, io: CatalogIO) {
     await visit(c.root);
     return next;
   }
+  // Only a complete, strict walk can prove a name is unique. Reuse the
+  // names collected by export checks, never the best-effort search index.
+  let display: { root: string; rows: Reference[]; expires: number } | undefined;
+  let pending: { root: string; task: Promise<Reference[]> } | undefined;
+  let generation = 0,
+    published = 0;
+  function invalidateLinks() {
+    published = ++generation;
+    display = pending = undefined;
+  }
+  function remember(c: Config, rows: Reference[], id: number) {
+    // An older display walk can finish before an overlapping export check,
+    // but must never replace a newer result or undo invalidation.
+    if (id > published && c.root === config(z).root) {
+      published = id;
+      display = { root: c.root, rows, expires: Date.now() + 20000 };
+    }
+  }
+  async function references() {
+    const c = config(z);
+    if (!c.root) return [];
+    const names: Reference[] = [];
+    const id = ++generation;
+    await scan(c, "names", names);
+    remember(c, names, id);
+    return c.root === config(z).root ? names : [];
+  }
   return {
     symlink,
     configured: () => !!config(z).root,
-    // Opening a link must not rely on a cached uniqueness decision. The
-    // export scan collects the same names without a second directory walk.
-    async references() {
-      const c = config(z);
-      if (!c.root) return [];
-      const names: Reference[] = [];
-      await scan(c, "names", names);
-      return c.root === config(z).root ? names : [];
+    invalidateLinks,
+    // Opening and exporting always recheck the filesystem. Only display
+    // can use the synchronous snapshot or join an in-flight display lookup.
+    references,
+    displayReferences() {
+      const { root } = config(z);
+      if (!root) return [];
+      if (display?.root === root && Date.now() < display.expires)
+        return display.rows;
+      if (pending?.root === root) return pending.task;
+      const task = references()
+        .then(() => (display?.root === root ? display.rows : []))
+        .finally(() => {
+          if (pending?.task === task) pending = undefined;
+        });
+      pending = { root, task };
+      return task;
     },
     async match(
       c: Config,
@@ -237,7 +273,9 @@ export function catalog(z: any, io: CatalogIO) {
       cite: string,
       names?: Reference[],
     ) {
+      const id = ++generation;
       const fresh = await scan(c, "match", names);
+      if (names) remember(c, names, id);
       for (const [path, row] of fresh) cache.set(path, row);
       return choose(
         Array.from(fresh.values(), (v) => v.entry),

@@ -327,6 +327,7 @@ export function mount(
   displays.add(paint);
   const prefs = features.map((key) =>
     Zotero.Prefs.registerObserver("obsidianlive." + key, () => {
+      if (key === "sourcedir") files.invalidateLinks();
       if (key === "sourcedir" || key === "export") {
         epoch++;
         jobs.clear();
@@ -347,8 +348,19 @@ export function mount(
     css = s;
     refresh();
   });
-  // The library reuses its iframe across items. Neither a DOM insertion nor
-  // an iframe load alone signals all editor-instance changes in Zotero 10.
+  // A reused iframe can already accept clicks before the next lifecycle
+  // poll. Bind on the editor's own ready message. Keep polling for removal
+  // and for hosts that don't forward subframe events to the chrome window.
+  function initialized(e: MessageEvent) {
+    if (
+      e.source === e.target &&
+      (e.target as Window)?.document?.URL ===
+        "resource://zotero/note-editor/editor.html" &&
+      e.data?.message?.action === "initialized"
+    )
+      refresh();
+  }
+  win.addEventListener("message", initialized, true);
   const timer = win.setInterval(() => refresh(), 250);
   function command(parent: any, action: Command) {
     const title = "Obsidian Live Note";
@@ -368,6 +380,7 @@ export function mount(
     disposed = true;
     for (const [id, job] of jobs) if (job.owner === win) jobs.delete(id);
     win.clearInterval(timer);
+    win.removeEventListener("message", initialized, true);
     displays.delete(paint);
     for (const id of prefs) Zotero.Prefs.unregisterObserver(id);
     for (const v of views.values()) v.clean();

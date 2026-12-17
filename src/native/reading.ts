@@ -3,6 +3,7 @@ import {
   literals,
   localLink,
   nativeLink,
+  nativeTarget,
   resolveNote,
   type Wiki,
 } from "./links";
@@ -98,8 +99,7 @@ export function bindReading(
   popup.className = "olv-card";
   popup.setAttribute("role", "group");
   let disposed = false,
-    frame = 0,
-    ticket = 0;
+    frame = 0;
   let active: HTMLElement | undefined;
   const source = doc.createElement("style");
   doc.head.append(source);
@@ -126,12 +126,18 @@ export function bindReading(
     Zotero.launchURL(obsidianURI(c, file));
   }
   function close() {
+    w.cancelAnimationFrame(frame);
+    frame = 0;
     active = undefined;
     popup.remove();
   }
   function position(card: HTMLElement, anchor: HTMLElement) {
     const box = anchor.getBoundingClientRect();
     const area = view.dom.closest(".editor-core").getBoundingClientRect();
+    card.classList.toggle(
+      "olv-outside",
+      box.bottom <= area.top || box.top >= area.bottom,
+    );
     const width = Math.min(
       area.width,
       doc.documentElement.clientWidth,
@@ -250,52 +256,113 @@ export function bindReading(
       undefined
     );
   }
+  type NativePopup = {
+    card: HTMLElement;
+    anchor: HTMLAnchorElement | null;
+    node: HTMLElement;
+    href: string;
+    label: string;
+    timer?: number;
+  };
+  let current: NativePopup | undefined;
+  function reset() {
+    if (!current) return;
+    const { card, anchor, timer } = current;
+    current = undefined;
+    w.clearTimeout(timer);
+    card.classList.remove("olv-pending");
+    if (!card.classList.contains("olv-native-link")) return;
+    card.classList.remove("olv-native-link", "olv-outside");
+    for (const attr of ["data-title", "data-alias", "aria-label", "title"])
+      anchor?.removeAttribute(attr);
+    for (const key of ["width", "height", "x", "y"])
+      card.style.removeProperty("--olv-" + key);
+  }
+  function finish(item: NativePopup, rows: Reference[]) {
+    const { card, anchor, node, href, label, timer } = item;
+    item.timer = undefined;
+    w.clearTimeout(timer);
+    card.classList.remove("olv-pending");
+    if (
+      !anchor?.isConnected ||
+      !node.isConnected ||
+      view.state.link$?.popup?.node !== node ||
+      anchor.getAttribute("href") !== href ||
+      node.textContent !== label
+    )
+      return;
+    const link = nativeLink(href, label, config(Zotero), rows);
+    if (!link) return;
+    card.classList.add("olv-native-link");
+    anchor.dataset.title = title(link);
+    anchor.dataset.alias = alias(link);
+    anchor.title = msg("Open in Obsidian");
+    anchor.setAttribute(
+      "aria-label",
+      [anchor.title, title(link), alias(link)].filter(Boolean).join(" · "),
+    );
+    position(card, node);
+  }
+  // Zotero may briefly mount the URL input before the link buttons. Give
+  // that transition and a cold lookup one shared deadline. Never re-style
+  // a native fallback after the deadline, even if the lookup succeeds.
+  function resolvePopup(item: NativePopup) {
+    const rows = item.anchor && files.displayReferences();
+    if (Array.isArray(rows)) return finish(item, rows);
+    const settle = (entries: Reference[]) => {
+      if (current === item && item.timer !== undefined) finish(item, entries);
+    };
+    if (item.timer === undefined) {
+      item.card.classList.add("olv-pending");
+      item.timer = w.setTimeout(() => settle([]), 120);
+    }
+    void rows?.then(settle, (e) => {
+      settle([]);
+      log("link lookup: " + e);
+    });
+  }
   function update() {
     if (disposed) return;
-    const anchor = doc.querySelector<HTMLAnchorElement>(".link-popup .link a");
-    if (!anchor) {
-      doc
-        .querySelector(".olv-native-link")
-        ?.classList.remove("olv-native-link");
-      return;
+    const card = doc.querySelector<HTMLElement>(".link-popup");
+    if (!card) return reset();
+    const state = view.state.link$?.popup;
+    const node = state?.node as HTMLElement | undefined;
+    const anchor = card.querySelector<HTMLAnchorElement>(".link a");
+    const href = state?.href || "";
+    if (!node || state.edit || (anchor && anchor.getAttribute("href") !== href))
+      return reset();
+    const label = node.textContent || "";
+    if (
+      current?.card === card &&
+      current.node === node &&
+      current.href === href &&
+      current.label === label
+    ) {
+      if (current.anchor === anchor) return;
+      if (!current.anchor) {
+        current.anchor = anchor;
+        if (current.timer !== undefined) resolvePopup(current);
+        return;
+      }
     }
+    // Switching from the buttons to an input is a deliberate Edit.
+    const editing = !anchor && current?.card === card;
+    reset();
     close();
-    const card = anchor.closest<HTMLElement>(".link-popup")!;
-    const href = anchor.getAttribute("href") || "";
-    const node = view.state.link$?.popup?.node as HTMLElement;
-    const label = node?.textContent || "";
-    const id = ++ticket;
-    const reset = () => {
-      if (!card.classList.contains("olv-native-link")) return;
-      card.classList.remove("olv-native-link");
-      anchor.removeAttribute("data-title");
-      anchor.removeAttribute("data-alias");
-      anchor.removeAttribute("aria-label");
-      anchor.removeAttribute("title");
-    };
-    if (!node || !localLink(href)) return reset();
-    void files
-      .entries()
-      .then((entries) => {
-        if (disposed || ticket !== id || !anchor.isConnected) return;
-        const link = nativeLink(href, label, config(Zotero), entries);
-        if (!link || !allowed(link.target)) return reset();
-        card.classList.add("olv-native-link");
-        anchor.dataset.title = title(link);
-        anchor.dataset.alias = alias(link);
-        anchor.title = msg("Open in Obsidian");
-        anchor.setAttribute(
-          "aria-label",
-          [anchor.title, title(link), alias(link)].filter(Boolean).join(" · "),
-        );
-        position(card, node);
-      })
-      .catch((e) => log(String(e)));
+    const target = nativeTarget(href, label, config(Zotero));
+    if (!target || !allowed(target)) return;
+    current = { card, anchor, node, href, label };
+    // React may only reposition the existing popup when selecting a
+    // different label with the same href. Observe that card alone.
+    observer.observe(card, {
+      attributes: true,
+      attributeFilter: ["style", "class"],
+    });
+    if (!editing) resolvePopup(current);
   }
-  const observer = new w.MutationObserver(() => {
-    w.cancelAnimationFrame(frame);
-    frame = w.requestAnimationFrame(update);
-  });
+  // Mutation observers run before paint. Waiting for another animation
+  // frame here allows Gecko to draw the unstyled native link first.
+  const observer = new w.MutationObserver(update);
   observer.observe(doc.body, {
     childList: true,
     subtree: true,
@@ -307,15 +374,26 @@ export function bindReading(
     if (el && !e.shiftKey && doc.getSelection()?.isCollapsed) {
       if (e.ctrlKey || e.metaKey) {
         openLiteral(el);
-      } else
-        w.requestAnimationFrame(() => {
-          if (!disposed && el.isConnected) show(el);
+      } else {
+        close();
+        frame = w.requestAnimationFrame(() => {
+          frame = 0;
+          if (!disposed && literalAtSelection() === el) show(el);
         });
+      }
     } else if (!popup.contains(e.target as Node)) close();
   };
   const key = (e: KeyboardEvent) => {
     if (e.isComposing) return;
-    if (e.key === "Escape" && popup.isConnected) {
+    if (
+      e.key === "Escape" &&
+      current &&
+      (current.card.classList.contains("olv-pending") ||
+        current.card.classList.contains("olv-native-link"))
+    ) {
+      view.state.link$?.popup?.cancel?.();
+      view.focus();
+    } else if (e.key === "Escape" && (frame || popup.isConnected)) {
       close();
       view.focus();
     } else if (
@@ -360,8 +438,9 @@ export function bindReading(
       .catch((err) => log(String(err)));
   };
   const scroll = () => {
-    if (active) close();
-    update();
+    if (active) position(popup, active);
+    if (current?.card.classList.contains("olv-native-link"))
+      position(current.card, current.node);
   };
   const input = () => {
     close();
@@ -375,11 +454,27 @@ export function bindReading(
   doc.addEventListener("scroll", scroll, true);
   w.addEventListener("resize", scroll);
   w.addEventListener("message", route, true);
+  // With export enabled the read-only parent check already collects names.
+  if (!enabled("export")) {
+    const c = config(Zotero);
+    for (const anchor of doc.querySelectorAll(".primary-editor a[href]")) {
+      const target = nativeTarget(
+        anchor.getAttribute("href")!,
+        anchor.textContent || "",
+        c,
+      );
+      if (!target || !allowed(target)) continue;
+      void Promise.resolve(files.displayReferences()).catch((e) =>
+        log("link lookup: " + e),
+      );
+      break;
+    }
+  }
   update();
   return () => {
     disposed = true;
     observer.disconnect();
-    w.cancelAnimationFrame(frame);
+    reset();
     close();
     source.remove();
     doc.removeEventListener("selectionchange", selectionChanged);
@@ -389,10 +484,6 @@ export function bindReading(
     doc.removeEventListener("scroll", scroll, true);
     w.removeEventListener("resize", scroll);
     w.removeEventListener("message", route, true);
-    const anchor = doc.querySelector(".olv-native-link .link a");
-    for (const attr of ["data-title", "data-alias", "aria-label", "title"])
-      anchor?.removeAttribute(attr);
-    doc.querySelector(".olv-native-link")?.classList.remove("olv-native-link");
     clean();
   };
 }
