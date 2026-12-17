@@ -9,7 +9,14 @@ import {
 } from "@codemirror/commands";
 import { toMarkdown } from "../core/markdown";
 import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
-import { blocks, render, math, inlineRanges, type Block } from "./render";
+import {
+  blocks,
+  render,
+  math,
+  inlineRanges,
+  noteOptions,
+  type Block,
+} from "./render";
 const el = (q: string) => document.querySelector<HTMLElement>(q)!;
 const select = document.querySelector("select")!,
   dialog = document.querySelector("dialog")!;
@@ -79,7 +86,8 @@ class Preview extends WidgetType {
     const edit = document.createElement("button");
     edit.className = "edit";
     edit.textContent = kind === "yaml" ? "Edit YAML" : "Edit";
-    if (details || box.querySelector("img,pre,table")) box.append(edit);
+    if (kind === "callout" || details || box.querySelector("img,pre,table"))
+      box.append(edit);
     if (kind === "code") {
       const copy = document.createElement("button");
       copy.textContent = "Copy";
@@ -438,11 +446,14 @@ Object.assign(window, {
       assets.clear();
       path = file;
       select.replaceChildren(
-        ...paths.map(
-          (p) => new Option(p.split("/").pop(), p, false, p === file),
+        ...noteOptions(paths, file).map(
+          ({ label, value, selected, disabled }) =>
+            Object.assign(new Option(label, value, false, selected), {
+              disabled,
+            }),
         ),
       );
-      select.title = file || "Matching notes";
+      select.title = file || select.options[0].text;
       notice("");
       el("#refresh").hidden = !file;
       el("#empty").hidden = true;

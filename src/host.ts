@@ -2,7 +2,13 @@ import { Vault, citation, settings } from "./core/locator";
 import { Note } from "./core/save";
 import { Integration } from "./core/integration";
 import { checkSync, outsideNotes } from "./core/persist";
-import { childNotes, context, stale, summary } from "./core/zotero-data";
+import {
+  childNotes,
+  context,
+  loadItem,
+  stale,
+  summary,
+} from "./core/zotero-data";
 declare function renderTemplate(json: string): string;
 declare const Zotero: any, IOUtils: any, Services: any;
 const base = "chrome://obsidianlivenote/content/";
@@ -361,6 +367,8 @@ class Pane {
       await this.sync("save");
       if (this.note?.dirty || this.closed || ticket !== this.generation) return;
       const v = await index(rescan);
+      if (this.closed || ticket !== this.generation) return;
+      await loadItem(item, "itemData");
       if (this.closed || ticket !== this.generation) return;
       const key = citation(item, Zotero.BetterBibTeX);
       const paths = this.tab ? this.paths : v.find(key, item.key);

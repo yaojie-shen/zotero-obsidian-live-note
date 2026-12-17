@@ -1,5 +1,6 @@
 import nunjucks from "nunjucks";
 import moment from "moment";
+import { multipartDate } from "./date";
 import { retained } from "./persist";
 
 export type Request = {
@@ -38,16 +39,20 @@ function filterby(
 }
 function format(value: string, pattern: string) {
   if (!value) return "";
+  const raw = String(value).trim();
   const date = moment.utc(
-    value,
+    multipartDate(raw) ?? raw,
     [
       moment.ISO_8601,
       "YYYY-M-D",
+      "YYYY/M/D",
       "YYYY-M",
       "YYYY",
       "MMMM YYYY",
       "MMM YYYY",
       "MMMM D, YYYY",
+      "MMMM Do, YYYY",
+      "MMM. D, YYYY",
       "D MMMM YYYY",
       "MMM D, YYYY",
       "D MMM YYYY",

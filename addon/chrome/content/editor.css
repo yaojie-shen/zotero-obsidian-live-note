@@ -62,6 +62,11 @@ select {
   font-size: 12px;
   text-overflow: ellipsis;
 }
+select:disabled {
+  cursor: default;
+  color: var(--faint);
+  appearance: none;
+}
 button:hover,
 code,
 pre,
@@ -164,6 +169,7 @@ a {
   text-underline-offset: 2px;
 }
 details,
+.preview > div.callout,
 pre {
   padding: 9px 11px;
   border-radius: 7px;
@@ -174,6 +180,9 @@ pre {
 }
 summary {
   cursor: pointer;
+}
+summary,
+.callout-title {
   font-weight: 600;
   padding-right: 32px;
 }
@@ -184,11 +193,12 @@ details.props,
 .muted {
   color: var(--faint);
 }
-details.callout {
+.preview > .callout {
   background: color-mix(in srgb, var(--tone) 11%, transparent);
   border-left: 3px solid var(--tone);
 }
-.callout summary {
+.callout summary,
+.callout-title {
   color: color-mix(in srgb, var(--tone) 70%, var(--ink));
 }
 blockquote {

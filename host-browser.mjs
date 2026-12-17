@@ -74,6 +74,9 @@ export async function hostTest(browser) {
         },
       };
       window.Zotero = {
+        launchURL: (url) => {
+          window.launched = url;
+        },
         File: {
           pathToFile: (path) => ({
             exists: () => path in disk,
@@ -111,12 +114,19 @@ export async function hostTest(browser) {
         },
       };
       window.selectItem = (id) => {
+        let loaded = false;
         const parentItem = {
           id,
           key: id,
           isRegularItem: () => true,
-          getField: (key) =>
-            key === "citationKey"
+          loadAllData: async () => {
+            await Promise.resolve();
+            loaded = true;
+          },
+          getField: (key) => {
+            if (!loaded)
+              throw Error("Item data missing before citation lookup");
+            return key === "citationKey"
               ? id === "another"
                 ? ""
                 : id
@@ -124,7 +134,8 @@ export async function hostTest(browser) {
                 ? "Paper title"
                 : key === "abstractNote"
                   ? "Abstract text"
-                  : "",
+                  : "";
+          },
           getTags: () => [],
           getNotes: () => (id === "demo" ? [1, 2] : []),
           getAttachments: () => [],
@@ -235,9 +246,20 @@ export async function hostTest(browser) {
   await frame.locator("#empty").waitFor();
   assert.equal(await frame.locator("#cite").textContent(), "new");
   assert.equal(await frame.locator("#vault").textContent(), "/v");
-  await frame.locator("#empty").screenshot({ path: ".tmp/empty.png" });
+  assert(await frame.locator("select").isDisabled());
+  assert.equal(
+    await frame.locator("select option:checked").textContent(),
+    "No linked note",
+  );
+  assert(await frame.locator("select option:checked").isDisabled());
+  await page.locator("#body iframe").screenshot({ path: ".tmp/empty.png" });
   await page.evaluate(() => (disk["/v/@new.md"] = "newly imported"));
   await page.waitForFunction(() => ui.text() === "newly imported");
+  assert.equal(
+    await frame.locator("select option:checked").textContent(),
+    "@new.md",
+  );
+  assert(await frame.locator("select").isEnabled());
   await page.evaluate(() => selectItem("another"));
   await frame.locator("#empty").waitFor();
   assert.equal(await frame.locator("#cite").textContent(), "(no citation key)");
@@ -373,6 +395,30 @@ export async function hostTest(browser) {
   assert(await page.evaluate(() => ui.text().includes("- item\n- next")));
   console.log(
     "Live Preview: heading, table, link and Markdown list continuation OK",
+  );
+  await page.evaluate(() =>
+    ui.load(
+      ["callouts.md"],
+      "callouts.md",
+      "> [!tip] Read [[DemoTopic]]\n> - [ ] check this\n\nafter",
+    ),
+  );
+  const callout = frame.locator(".preview.callout");
+  assert.equal(await callout.locator("summary,details").count(), 0);
+  await callout.locator(".callout-title a").click();
+  assert.match(
+    await page.evaluate(() => window.launched),
+    /obsidian:.*file=DemoTopic/,
+  );
+  await callout.locator("input").click();
+  assert(await page.evaluate(() => ui.text().includes("- [x] check this")));
+  await callout.locator(".edit").click();
+  await frame.locator(".cm-line").filter({ hasText: "[!tip]" }).waitFor();
+  await page.evaluate(() => ui.focus(ui.text().length));
+  await callout.locator(".callout-title").click({ position: { x: 5, y: 8 } });
+  await frame.locator(".cm-line").filter({ hasText: "[!tip]" }).waitFor();
+  console.log(
+    "Toolbar placeholder and static callout links, checkbox, Edit and click-to-edit OK",
   );
   await page.evaluate(() => LiveHost.shutdown());
   assert(

@@ -1,5 +1,5 @@
 import { test, expect } from "vitest";
-import { blocks, render } from "../src/editor/render";
+import { blocks, render, noteOptions } from "../src/editor/render";
 function html(s: string) {
   return blocks(s).map(render).join("");
 }
@@ -94,4 +94,38 @@ test.each([
   const out = html(indent + "- item");
   expect(out).toContain("min(" + n + "ch");
   expect(out).toContain("<li>item");
+});
+
+test("plain callouts have a title, optional body and interactive content without disclosures", () => {
+  const single = html("> [!tip] Read [[DemoTopic]]");
+  expect(single).toContain('<div class="callout"');
+  expect(single).toContain(
+    '<div class="callout-title">Read <a data-wiki="DemoTopic">',
+  );
+  expect(single).not.toMatch(/details|summary/);
+  const body = html("> [!question] 何为*样例*？\n> - [ ] read **this**");
+  expect(body).toContain("<em>样例</em>");
+  expect(body).toContain('type="checkbox"');
+  expect(body).toContain("<strong>this</strong>");
+  expect(body).not.toMatch(/details|summary/);
+  expect(html("> [!info]- Metadata")).toMatch(
+    /^<details[^>]*><summary>Metadata/,
+  );
+  expect(html("> [!tip]+ Expanded")).toMatch(
+    /^<details[^>]* open><summary>Expanded/,
+  );
+});
+
+test("empty note selector has one disabled placeholder that disappears on load", () => {
+  expect(noteOptions([], "")).toEqual([
+    { label: "No linked note", value: "", disabled: true, selected: true },
+  ]);
+  expect(noteOptions(["/v/@paper.md"], "/v/@paper.md")).toEqual([
+    {
+      label: "@paper.md",
+      value: "/v/@paper.md",
+      disabled: false,
+      selected: true,
+    },
+  ]);
 });

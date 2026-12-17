@@ -113,6 +113,18 @@ export function blocks(text: string) {
   }
   return out;
 }
+export function noteOptions(paths: string[], file: string) {
+  if (!paths.length)
+    return [
+      { label: "No linked note", value: "", selected: true, disabled: true },
+    ];
+  return paths.map((value) => ({
+    label: value.split("/").pop()!,
+    value,
+    selected: value === file,
+    disabled: false,
+  }));
+}
 export function render({ kind, raw }: Block) {
   if (kind === "comment") return "";
   if (kind === "yaml") {
@@ -147,15 +159,28 @@ export function render({ kind, raw }: Block) {
     const m = /^\[!([\w-]+)(?:\|(#[\da-f]{6}))?\]([+-]?)\s*(.*)/i.exec(head);
     if (m) {
       const [, type, color, fold, title] = m;
+      const tone = color || colors[type.toLowerCase()] || colors.note;
+      const attrs = 'class="callout" style="--tone:' + tone + '"';
+      const label = md.renderInline(title || type),
+        content = md.render(body.join("\n"));
+      if (!fold)
+        return (
+          "<div " +
+          attrs +
+          '><div class="callout-title">' +
+          label +
+          "</div>" +
+          content +
+          "</div>"
+        );
       return (
-        '<details class="callout" style="--tone:' +
-        (color || colors[type.toLowerCase()] || colors.note) +
-        '" ' +
-        (fold === "-" ? "" : "open") +
+        "<details " +
+        attrs +
+        (fold === "+" ? " open" : "") +
         "><summary>" +
-        md.renderInline(title || type) +
+        label +
         "</summary>" +
-        md.render(body.join("\n")) +
+        content +
         "</details>"
       );
     }
