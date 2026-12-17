@@ -273,6 +273,7 @@ el("#mode").onclick = () => {
   el("#mode").textContent = live ? "Live" : "Source";
   view.dispatch({ effects: refresh.of() });
 };
+el("#rescan").onclick = () => bridge.action("scan");
 Object.assign(window, {
   editor: {
     connect(b: Bridge) {
@@ -283,6 +284,12 @@ Object.assign(window, {
     },
     theme(value: string) {
       document.documentElement.dataset.theme = value;
+    },
+    empty(key: string, root: string) {
+      el("#cite").textContent = key || "(no citation key)";
+      el("#vault").textContent =
+        root || "Set the vault folder in MarkDB-Connect, then rescan.";
+      el("#empty").hidden = false;
     },
     load(paths: string[], file: string, text: string) {
       const same = file === path && !!file,
@@ -297,6 +304,12 @@ Object.assign(window, {
         ),
       );
       select.title = file || "Matching notes";
+      el("#empty").hidden = true;
+      for (const control of document.querySelectorAll<HTMLButtonElement>(
+        "#tab,#open,#mode",
+      ))
+        control.disabled = !file;
+      select.disabled = !file;
       el("main").hidden = !file;
       view.setState(
         state(

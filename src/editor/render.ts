@@ -90,7 +90,10 @@ export function blocks(text: string) {
       if (s.match(/%%/g)?.length === 1) i = end(/%%\s*$/);
     } else if (/^\s*>\s*\[!/.test(s)) {
       kind = "callout";
-      while (/^\s*>/.test(lines[i + 1] || "")) i++;
+      while (/^\s*>(?!\s*\[!)/.test(lines[i + 1] || "")) i++;
+    } else if (/^\s*>/.test(s)) {
+      kind = "quote";
+      while (/^\s*>(?!\s*\[!)/.test(lines[i + 1] || "")) i++;
     } else if (
       /^\s*\$\$/.test(s) &&
       (/\$\$.+\$\$\s*$/.test(s) || end(/\$\$\s*$/) > 0)
@@ -114,14 +117,22 @@ export function render({ kind, raw }: Block) {
   if (kind === "comment") return "";
   if (kind === "yaml") {
     const p = properties(raw);
+    const format = (value: unknown): string =>
+      Array.isArray(value)
+        ? value.map(format).filter(Boolean).join(", ")
+        : String(value ?? "").trim();
+    const label = format(p.title) || format(p.citekey);
+    const rows = ["title", "tags", "citekey", "date", "aliases"]
+      .map((k) => {
+        const value = format(p[k]);
+        return value ? "<div><b>" + k + "</b> " + esc(value) + "</div>" : "";
+      })
+      .join("");
     return (
-      '<details class="props"><summary>Properties · ' +
-      esc(String(p.title || p.citekey || "")) +
+      '<details class="props"><summary>Properties' +
+      (label ? " · " + esc(label) : "") +
       "</summary>" +
-      ["title", "tags", "citekey", "date", "aliases"]
-        .filter((k) => p[k])
-        .map((k) => "<div><b>" + k + "</b> " + esc(String(p[k])) + "</div>")
-        .join("") +
+      rows +
       "</details>"
     );
   }
@@ -146,6 +157,19 @@ export function render({ kind, raw }: Block) {
         "</summary>" +
         md.render(body.join("\n")) +
         "</details>"
+      );
+    }
+  }
+  if (kind === "line") {
+    const indent = /^([ \t]+)(?:[-+*]|\d+[.)])\s/.exec(raw);
+    if (indent) {
+      const depth = indent[1].replace(/\t/g, "    ").length;
+      return (
+        '<div style="padding-inline-start:min(' +
+        depth +
+        'ch,40%)">' +
+        md.render(raw.trimStart()) +
+        "</div>"
       );
     }
   }

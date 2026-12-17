@@ -25,7 +25,10 @@ export async function hostTest(browser) {
       "/v/@two.md": "# Two\n",
     };
     window.writes = [];
+    window.scans = 0;
+    window.root = "/v";
     window.Zotero_Tabs = {
+      select: (id) => (window.selectedTab = id),
       add: ({ onClose, data }) => {
         if (!data?.itemID) throw Error("Missing tab data");
         const container = document.createElement("section");
@@ -39,7 +42,10 @@ export async function hostTest(browser) {
       close: () => closeTab(),
     };
     window.IOUtils = {
-      getChildren: async () => Object.keys(disk),
+      getChildren: async () => {
+        window.scans++;
+        return Object.keys(disk);
+      },
       stat: async () => ({ type: "regular", lastModified: 1 }),
       readUTF8: async (p) => disk[p],
       writeUTF8: async (p, text, opts) => {
@@ -48,7 +54,7 @@ export async function hostTest(browser) {
       },
     };
     window.Zotero = {
-      Prefs: { get: (k) => (k === "mdbc.sourcedir" ? "/v" : undefined) },
+      Prefs: { get: (k) => (k === "mdbc.sourcedir" ? window.root : undefined) },
       logError: (e) => {
         throw e;
       },
@@ -67,7 +73,7 @@ export async function hostTest(browser) {
         id,
         key: id,
         isRegularItem: () => true,
-        getField: () => id,
+        getField: () => (id === "another" ? "" : id),
       };
       const args = {
         item: { isAttachment: () => true, parentItem },
@@ -90,7 +96,7 @@ export async function hostTest(browser) {
     LiveHost.start();
     selectItem("one");
   });
-  const frame = page.frameLocator("iframe");
+  const frame = page.frameLocator("#body iframe");
   await frame.locator("h1").waitFor();
   await page.evaluate(() => {
     window.original = document.querySelector("iframe");
@@ -149,11 +155,38 @@ export async function hostTest(browser) {
         "external\nmine",
     ),
   );
+  assert.equal(await page.locator("section iframe").getAttribute("flex"), "1");
+  await frame.locator("#tab").click();
+  await page.waitForFunction(() => window.selectedTab === "tab");
+  assert.equal(await page.locator("section iframe").count(), 1);
   await page.evaluate(() => closeTab());
   await page.evaluate(() => selectItem("new"));
   await page.waitForFunction(() => !ui.text());
+  await frame.locator("#empty").waitFor();
+  assert.equal(await frame.locator("#cite").textContent(), "new");
+  assert.equal(await frame.locator("#vault").textContent(), "/v");
+  await frame.locator("#empty").screenshot({ path: ".tmp/empty.png" });
   await page.evaluate(() => (disk["/v/@new.md"] = "newly imported"));
   await page.waitForFunction(() => ui.text() === "newly imported");
+  await page.evaluate(() => selectItem("another"));
+  await frame.locator("#empty").waitFor();
+  assert.equal(await frame.locator("#cite").textContent(), "(no citation key)");
+  await page.waitForTimeout(1100);
+  assert.equal(await page.evaluate(() => window.scans), 2);
+  await page.evaluate(() => (window.root = ""));
+  await frame.locator("#rescan").click();
+  await frame
+    .locator("#vault")
+    .filter({ hasText: "Set the vault folder" })
+    .waitFor();
+  await page.evaluate(() => {
+    window.root = "/v";
+    disk["/v/@manual.md"] = "manual";
+  });
+  await frame.locator("#rescan").click();
+  await page.waitForFunction(() => window.scans === 3);
+  await page.evaluate(() => selectItem("manual"));
+  await page.waitForFunction(() => ui.text() === "manual");
   await page.evaluate(() =>
     ui.load(["/v/@new.md"], "/v/@new.md", "before $x$ after\n\nnext"),
   );
@@ -177,7 +210,7 @@ export async function hostTest(browser) {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Host: PDF parent, iframe reuse, keyboard, checkbox, debounce, switch flush, hot reload, conflict, overwrite, tab, miss rescan, shutdown OK",
+    "Host: PDF parent, iframe reuse, keyboard, checkbox, debounce, switch flush, hot reload, conflict, overwrite, tab dedup, XUL flex, empty state, cooldown, manual rescan, shutdown OK",
   );
   await page.close();
 }

@@ -6,6 +6,15 @@ const frames = new Map<HTMLElement, Pane>();
 let vault: Vault | undefined,
   scanning: Promise<Vault> | undefined,
   section: string;
+let nextAutomaticScan = 0;
+export function existingTab(
+  panes: Iterable<{ tab?: string; win: unknown; paths: string[] }>,
+  win: unknown,
+  path: string,
+) {
+  for (const pane of panes)
+    if (pane.tab && pane.win === win && pane.paths[0] === path) return pane.tab;
+}
 let queue = Promise.resolve();
 function serial(f: () => Promise<void>) {
   const task = queue.then(f);
@@ -60,6 +69,7 @@ class Pane {
       "http://www.w3.org/1999/xhtml",
       "iframe",
     ) as HTMLIFrameElement);
+    if (tab) frame.setAttribute("flex", "1");
     frame.style.cssText =
       "border:0;width:100%;display:block;min-width:0;" +
       (tab
@@ -183,6 +193,8 @@ class Pane {
         return this.sync("save")?.then(() => {
           if (this.closed || this.note !== n || n.dirty) return;
           const tabs = this.win.Zotero_Tabs;
+          const id = existingTab(frames.values(), this.win, n.path);
+          if (id) return tabs.select(id);
           const t = tabs.add({
             type: "obsidianlivenote",
             data: { itemID: this.item.id },
@@ -210,14 +222,8 @@ class Pane {
       if (this.note?.dirty || this.closed || ticket !== this.generation) return;
       const v = await index(rescan);
       if (this.closed || ticket !== this.generation) return;
-      const paths = this.tab
-        ? this.paths
-        : v.find(
-            v.config.strategy === "zotitemkey"
-              ? ""
-              : citation(item, Zotero.BetterBibTeX),
-            item.key,
-          );
+      const key = citation(item, Zotero.BetterBibTeX);
+      const paths = this.tab ? this.paths : v.find(key, item.key);
       const file =
         preferred && paths.includes(preferred) ? preferred : paths[0];
       const n = file ? new Note(file, IOUtils) : undefined;
@@ -229,12 +235,19 @@ class Pane {
       this.ui.load(paths, file || "", n?.text || "");
       if (n) this.status();
       else {
-        this.ui.status("No matching note");
-        if (!rescan)
-          this.retry = this.win.setTimeout(
-            () => this.show(item, true, true),
-            850,
-          );
+        this.ui.status(v.config.root ? "No match" : "Setup");
+        this.ui.empty(key, v.config.root);
+        if (!rescan && v.config.root)
+          this.retry = this.win.setTimeout(() => {
+            if (
+              this.closed ||
+              ticket !== this.generation ||
+              Date.now() < nextAutomaticScan
+            )
+              return;
+            nextAutomaticScan = Date.now() + 30_000;
+            this.show(item, true, true);
+          }, 850);
       }
     })().catch(this.error);
   }

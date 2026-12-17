@@ -1,4 +1,4 @@
-var chromeHandle, host;
+var chromeHandle, host, hostURI;
 function install() {}
 function uninstall() {}
 async function startup({ rootURI }) {
@@ -18,10 +18,11 @@ async function startup({ rootURI }) {
     ]);
   await Zotero.initializationPromise;
   const scope = { Zotero, IOUtils, Services, PathUtils };
-  Services.scriptloader.loadSubScript(
-    rootURI + "chrome/content/scripts/host.js",
-    scope,
-  );
+  hostURI = rootURI + "chrome/content/scripts/host.js";
+  Services.scriptloader.loadSubScriptWithOptions(hostURI, {
+    target: scope,
+    ignoreCache: true,
+  });
   host = scope.LiveHost;
   for (const window of Zotero.getMainWindows()) onMainWindowLoad({ window });
   host.start();
@@ -32,10 +33,19 @@ function onMainWindowLoad({ window }) {
 function onMainWindowUnload({ window }) {
   host?.unload(window);
 }
-async function shutdown() {
+async function shutdown(_data, reason) {
   try {
     await host?.shutdown();
   } finally {
+    // Subscripts bypass the module cache. Some Gecko versions also expose Cu.unload.
+    if (reason !== APP_SHUTDOWN && hostURI) {
+      try {
+        const Cu = Components.utils;
+        Cu.unload?.(hostURI);
+      } catch (e) {
+        Zotero.debug(String(e));
+      }
+    }
     chromeHandle?.destruct();
     host = chromeHandle = null;
   }

@@ -103,6 +103,14 @@ try {
             path: ".tmp/" + key.slice(0, 2) + width + colorScheme + s + ".png",
           });
         await shot("");
+        if (key.startsWith("alpha")) {
+          const quote = page
+            .locator(".quote blockquote")
+            .filter({ hasText: "Sample observation" });
+          await quote.waitFor();
+          assert((await quote.innerText()).includes("Example prediction"));
+          assert.equal(await quote.count(), 1);
+        }
         // Inspect the full document, including blocks virtualized out of the initial viewport.
         const counts = await page.evaluate(async () => {
           const scroll = document.querySelector(".cm-scroller");

@@ -73,3 +73,25 @@ test("display matrices, accents, text and math alphabets", () => {
   expect(out).toContain("katex-display");
   expect(out).not.toContain("katex-error");
 });
+test("Properties skip blank strings and arrays, separating values with spaces", () => {
+  const out = html(
+    "---\ntitle: Paper\ndate: '  '\naliases: []\ntags: [one, two]\n---",
+  );
+  expect(out).toContain("one, two");
+  expect(out).toContain("Properties · Paper");
+  expect(out).not.toMatch(/aliases|date/);
+});
+test("plain quotes share one block and stop before a callout", () => {
+  const text = "> one\n> two\n> [!tip] Title\n> body";
+  expect(blocks(text).map((b) => b.kind)).toEqual(["quote", "callout"]);
+  expect(html(text).match(/<blockquote>/g)).toHaveLength(1);
+  expect(html(text)).toContain("two");
+});
+test.each([
+  ["\t", 4],
+  ["  ", 2],
+])("nested list indentation %j", (indent, n) => {
+  const out = html(indent + "- item");
+  expect(out).toContain("min(" + n + "ch");
+  expect(out).toContain("<li>item");
+});

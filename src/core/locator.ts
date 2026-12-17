@@ -11,20 +11,31 @@ export function settings(get: (key: string) => any) {
   function pref<T>(name: string, d: T): T {
     return get("obsidianlive." + name) ?? get("mdbc." + name) ?? d;
   }
+  function pattern(value: string, fallback: string, flags: string) {
+    try {
+      const re = new RegExp(value || fallback, flags);
+      if (!re.test("")) return re;
+    } catch {
+      /* Ignore malformed custom expressions. */
+    }
+    return new RegExp(fallback, flags);
+  }
   const root = pref<string>("sourcedir", "").replace(/\/+$/, "");
   return {
     root,
-    filter: new RegExp(
+    filter: pattern(
       pref<string>("filefilterstrategy", "default") === "customfileregexp"
-        ? pref<string>("filepattern", "^@.+\\.md$")
-        : "^@.+\\.md$",
+        ? pref<string>("filepattern", "")
+        : "",
+      "^@.+\\.md$",
       "i",
     ),
     strategy: pref<string>("matchstrategy", "citekeyregexp"),
     keyword:
-      pref<string>("yamlkeyword", pref<string>("bbtyamlkeyword", "citekey")) ||
+      pref<string>("yamlkeyword", "") ||
+      pref<string>("bbtyamlkeyword", "") ||
       "citekey",
-    zot: new RegExp(pref<string>("zotkeyregexp", "/items/(\\w+)\\)"), "gi"),
+    zot: pattern(pref<string>("zotkeyregexp", ""), "/items/(\\w+)\\)", "gi"),
     vault: pref<string>("obsidianvaultname", "") || root.split("/").pop()!,
     file: pref<boolean>("obsidianresolvewithfile", false),
   };
@@ -62,12 +73,23 @@ export class Vault {
     },
     dir = this.config.root,
   ) {
-    if (!dir) throw Error("Set MarkDB sourcedir first");
+    if (!dir) return;
     const { root, filter, strategy, keyword, zot } = this.config;
-    for (const p of (await io.getChildren(dir)).sort()) {
+    let children: string[];
+    try {
+      children = await io.getChildren(dir);
+    } catch {
+      return;
+    }
+    for (const p of children.sort()) {
       const name = p.split("/").pop()!;
       if (name.startsWith(".") || name.includes(".zon-tmp-")) continue;
-      const { type } = await io.stat(p);
+      let type: string;
+      try {
+        type = (await io.stat(p)).type;
+      } catch {
+        continue;
+      }
       if (type === "directory") {
         await this.scan(io, p);
         continue;
@@ -77,22 +99,20 @@ export class Vault {
       add(this.names, name, p);
       const m = filter.exec(name);
       if (!m || !name.toLowerCase().endsWith(".md")) continue;
-      if (strategy === "zotitemkey") {
-        for (const match of (await io.readUTF8(p)).matchAll(zot))
-          add(this.items, match[1], p);
-      } else {
-        const key =
-          strategy === "citekeyyaml"
-            ? ""
-            : m[1] || name.replace(/^@|\.md$/gi, "");
+      if (strategy === "citekeyregexp") {
+        const key = m[1] || name.replace(/^@|\.md$/gi, "");
         if (key) add(this.cite, key, p);
-        if (!key || !m[1])
-          add(
-            this.cite,
-            String(properties(await io.readUTF8(p))[keyword] || ""),
-            p,
-          );
+        if (m[1]) continue;
       }
+      let text: string;
+      try {
+        text = await io.readUTF8(p);
+      } catch {
+        continue;
+      }
+      if (strategy === "zotitemkey") {
+        for (const match of text.matchAll(zot)) add(this.items, match[1], p);
+      } else add(this.cite, String(properties(text)[keyword] || ""), p);
     }
   }
   find(key: string, id: string) {

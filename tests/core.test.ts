@@ -154,3 +154,49 @@ test("edits during an asynchronous write remain dirty", async () => {
   await n.sync("save");
   expect(io.disk).toBe("second");
 });
+test.each(["", "[", "(?:)"])(
+  "fallback for unsafe custom patterns %j",
+  (pattern) => {
+    const config = settings(
+      (k) =>
+        (
+          ({
+            "mdbc.filepattern": pattern,
+            "mdbc.zotkeyregexp": pattern,
+            "mdbc.yamlkeyword": "",
+            "mdbc.filefilterstrategy": "customfileregexp",
+          }) as Record<string, string>
+        )[k],
+    );
+    expect(config.filter.test("@paper.md")).toBe(true);
+    expect(config.filter.test("unrelated.md")).toBe(false);
+    expect(config.zot.exec("/items/ABCD)")?.[1]).toBe("ABCD");
+    expect(config.keyword).toBe("citekey");
+  },
+);
+test("broken entries and inaccessible children do not interrupt indexing", async () => {
+  const v = new Vault(
+    settings((k) =>
+      k === "mdbc.sourcedir"
+        ? "/v"
+        : k === "mdbc.matchstrategy"
+          ? "citekeyyaml"
+          : undefined,
+    ),
+  );
+  await v.scan({
+    async getChildren(dir) {
+      if (dir !== "/v") throw Error("permission");
+      return ["/v/0folder", "/v/1broken", "/v/@bad.md", "/v/@good.md"];
+    },
+    async stat(p) {
+      if (p.endsWith("broken")) throw Error("symlink");
+      return { type: p.endsWith("folder") ? "directory" : "regular" };
+    },
+    async readUTF8(p) {
+      if (p.endsWith("bad.md")) throw Error("placeholder");
+      return "---\ncitekey: ok\n---";
+    },
+  });
+  expect(v.find("ok", "")).toEqual(["/v/@good.md"]);
+});
