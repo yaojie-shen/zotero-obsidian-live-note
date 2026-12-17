@@ -21,10 +21,17 @@
     "fflate": "^0.8.4",
     "katex": "^0.19.1",
     "markdown-it": "^15.1.0",
+    "moment": "^2.31.0",
+    "nunjucks": "^3.2.4",
     "playwright-core": "^1.66.0",
     "prettier": "^3.10.3",
+    "turndown": "^7.2.5",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/nunjucks": "^3.2.7",
+    "@types/turndown": "^5.0.6"
   }
 }

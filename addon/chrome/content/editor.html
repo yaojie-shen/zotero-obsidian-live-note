@@ -13,6 +13,25 @@
     <header>
       <select title="Matching notes"></select
       ><span id="status"></span
+      ><button
+        id="refresh"
+        hidden
+        title="Sync from Zotero"
+        aria-label="Sync from Zotero"
+      >
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.55"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path d="M10 2v10m-4-4 4 4 4-4M3 12v4h14v-4" /></svg
+        ><span>Sync from Zotero</span></button
       ><button id="tab" title="Open in Zotero Tab">
         <svg
           width="16"
@@ -62,10 +81,16 @@
       File changed externally <button id="reload">Reload from disk</button
       ><button id="overwrite">Overwrite with my edits</button>
     </aside>
+    <div hidden id="notice" role="status">
+      <span></span><button id="undo" hidden>Undo</button
+      ><button id="dismiss" aria-label="Dismiss">×</button>
+    </div>
     <section id="empty" hidden>
       <strong>No matching Obsidian note</strong>
       <div id="cite"></div>
       <p id="vault"></p>
+      <p id="children"></p>
+      <button id="create">Create Obsidian Note</button>
       <button id="rescan">Rescan Vault</button>
     </section>
     <main hidden></main>

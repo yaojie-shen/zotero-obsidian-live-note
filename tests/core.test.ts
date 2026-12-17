@@ -200,3 +200,17 @@ test("broken entries and inaccessible children do not interrupt indexing", async
   });
   expect(v.find("ok", "")).toEqual(["/v/@good.md"]);
 });
+test("edits preserve mixed line endings and undo restores the exact sync snapshot", async () => {
+  const { n } = await fixture();
+  const original =
+    "heading\r\n%% begin omega %%\nhello\n%% end omega %%\r\n";
+  n.text = original;
+  n.edit(original.replace(/\r/g, "").replace("hello", "edited"));
+  expect(n.text).toBe(original.replace("hello", "edited"));
+  const next = "new\r\n" + original;
+  n.refreshed(original, next);
+  n.edit(original.replace(/\r/g, ""));
+  expect(n.text).toBe(original);
+  n.edit(next.replace(/\r/g, ""));
+  expect(n.text).toBe(next);
+});

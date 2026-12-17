@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import vm from "node:vm";
 import { build } from "esbuild";
 import { zipSync, unzipSync } from "fflate";
 import assert from "node:assert/strict";
@@ -7,12 +8,25 @@ const root = "dist/package/",
 fs.rmSync(root, { recursive: true, force: true });
 fs.cpSync("addon", root, { recursive: true });
 fs.cpSync("addon/chrome/locale", root + "locale", { recursive: true });
-for (const name of ["host", "editor"])
+for (const name of ["host", "editor", "template"])
   await build({
-    entryPoints: [name === "host" ? "src/host.ts" : "src/editor/index.ts"],
+    entryPoints: [
+      name === "template"
+        ? "src/core/template.ts"
+        : name === "host"
+          ? "src/host.ts"
+          : "src/editor/index.ts",
+    ],
     outfile: content + "scripts/" + name + ".js",
     bundle: true,
-    globalName: name === "host" ? "LiveHost" : undefined,
+    globalName:
+      name === "template"
+        ? "Template"
+        : name === "host"
+          ? "LiveHost"
+          : undefined,
+    define:
+      name === "template" ? { self: "globalThis", global: "globalThis" } : {},
     target: "firefox115",
     minify: true,
     legalComments: "inline",
@@ -28,6 +42,11 @@ for (const [, path] of css.matchAll(/url\(([^)]+)\)/g)) {
 }
 fs.writeFileSync(content + "katex.css", css);
 fs.copyFileSync("node_modules/katex/LICENSE", content + "KaTeX-LICENSE");
+for (const library of ["nunjucks", "moment", "turndown"])
+  fs.copyFileSync(
+    "node_modules/" + library + "/LICENSE",
+    content + library + "-LICENSE",
+  );
 const files = {};
 for (const path of fs.readdirSync(root, { recursive: true }))
   if (fs.statSync(root + path).isFile())
@@ -48,6 +67,7 @@ for (const path of [
   ...[
     "editor.html",
     "scripts/host.js",
+    "scripts/template.js",
     "scripts/editor.js",
     "katex.css",
     "editor.css",
@@ -58,6 +78,18 @@ for (const path of [
   ].map((p) => "chrome/content/" + p),
 ])
   assert(data[path]?.length, path);
+// The renderer must work without Node, a DOM, or any Zotero globals.
+const template = Buffer.from(
+  data["chrome/content/scripts/template.js"],
+).toString();
+const json = JSON.stringify({
+  source: '{% persist "x" %}{{ date | format("YYYY-MM-DD") }}{% endpersist %}',
+  data: { date: "October 2021" },
+});
+assert.equal(
+  vm.runInNewContext(template + "\nTemplate.render(json)", { json }),
+  "%% begin x %%2021-10-01%% end x %%",
+);
 console.log(
   dest,
   Object.keys(data).length,

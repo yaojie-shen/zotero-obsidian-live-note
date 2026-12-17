@@ -19,74 +19,144 @@ export async function hostTest(browser) {
     return route.fulfill({ path: "dist/package/chrome/content" + path });
   });
   await page.goto("http://localhost/");
-  await page.evaluate(() => {
-    window.disk = {
-      "/v/@one.md": "# One\n\n- [ ] todo\n\n%% invisible %%\n\nlast",
-      "/v/@two.md": "# Two\n",
-    };
-    window.writes = [];
-    window.scans = 0;
-    window.root = "/v";
-    window.Zotero_Tabs = {
-      select: (id) => (window.selectedTab = id),
-      add: ({ onClose, data }) => {
-        if (!data?.itemID) throw Error("Missing tab data");
-        const container = document.createElement("section");
-        document.body.append(container);
-        window.closeTab = () => {
-          onClose();
-          container.remove();
-        };
-        return { container, id: "tab" };
-      },
-      close: () => closeTab(),
-    };
-    window.IOUtils = {
-      getChildren: async () => {
-        window.scans++;
-        return Object.keys(disk);
-      },
-      stat: async () => ({ type: "regular", lastModified: 1 }),
-      readUTF8: async (p) => disk[p],
-      writeUTF8: async (p, text, opts) => {
-        writes.push([p, opts.tmpPath]);
-        disk[p] = text;
-      },
-    };
-    window.Zotero = {
-      Prefs: { get: (k) => (k === "mdbc.sourcedir" ? window.root : undefined) },
-      logError: (e) => {
-        throw e;
-      },
-      ItemPaneManager: {
-        registerSection: (s) => {
-          window.section = s;
-          return "registered";
-        },
-        unregisterSection: (s) => {
-          window.unregistered = s;
-        },
-      },
-    };
-    window.selectItem = (id) => {
-      const parentItem = {
-        id,
-        key: id,
-        isRegularItem: () => true,
-        getField: () => (id === "another" ? "" : id),
-      };
-      const args = {
-        item: { isAttachment: () => true, parentItem },
-        body: document.querySelector("#body"),
-        setEnabled: (b) => {
-          if (!b) throw Error("Disabled");
-        },
-      };
-      section.onItemChange(args);
-      section.onRender(args);
-      section.onAsyncRender(args);
-    };
+  await page.addScriptTag({
+    path: "dist/package/chrome/content/scripts/template.js",
   });
+  await page.evaluate(
+    ({ config, source }) => {
+      window.renderTemplate = Template.render;
+      window.child = "Initial child";
+      window.modified = "2021-10-16 01:00:00";
+      window.disk = {
+        "/v/.obsidian/plugins/obsidian-zotero-desktop-connector/data.json":
+          config,
+        "/v/sample/layout.md": source,
+        "/v/@one.md": "# One\n\n- [ ] todo\n\n%% invisible %%\n\nlast",
+        "/v/@two.md": "# Two\n",
+      };
+      window.writes = [];
+      window.scans = 0;
+      window.root = "/v";
+      window.Zotero_Tabs = {
+        select: (id) => (window.selectedTab = id),
+        add: ({ onClose, data }) => {
+          if (!data?.itemID) throw Error("Missing tab data");
+          const container = document.createElement("section");
+          document.body.append(container);
+          window.closeTab = () => {
+            onClose();
+            container.remove();
+          };
+          return { container, id: "tab" };
+        },
+        close: () => closeTab(),
+      };
+      window.IOUtils = {
+        exists: async (p) => p in disk,
+        makeDirectory: async () => {},
+        move: async (from, to, opts) => {
+          if (!opts.noOverwrite || to in disk) throw Error("collision");
+          disk[to] = disk[from];
+          delete disk[from];
+        },
+        remove: async (path) => {
+          delete disk[path];
+        },
+        getChildren: async () => {
+          window.scans++;
+          return Object.keys(disk);
+        },
+        stat: async () => ({ type: "regular", lastModified: 1 }),
+        readUTF8: async (p) => disk[p],
+        writeUTF8: async (p, text, opts) => {
+          writes.push([p, opts.tmpPath]);
+          disk[p] = text;
+        },
+      };
+      window.Zotero = {
+        File: {
+          pathToFile: (path) => ({
+            exists: () => path in disk,
+            isSymlink: () => false,
+          }),
+        },
+        Libraries: { get: () => ({ libraryType: "user" }) },
+        Items: {
+          getAsync: async (ids) =>
+            ids.map((id) => ({
+              id,
+              key: "N" + id,
+              dateModified: modified,
+              getTags: () => (id === 2 ? [{ tag: "sample" }] : []),
+              getNote: () =>
+                id === 2
+                  ? "<p>Second entry</p>"
+                  : "<h3>" + child + "</h3><p><strong>Bold</strong></p>",
+            })),
+        },
+        Prefs: {
+          get: (k) => (k === "mdbc.sourcedir" ? window.root : undefined),
+        },
+        logError: (e) => {
+          throw e;
+        },
+        ItemPaneManager: {
+          registerSection: (s) => {
+            window.section = s;
+            return "registered";
+          },
+          unregisterSection: (s) => {
+            window.unregistered = s;
+          },
+        },
+      };
+      window.selectItem = (id) => {
+        const parentItem = {
+          id,
+          key: id,
+          isRegularItem: () => true,
+          getField: (key) =>
+            key === "citationKey"
+              ? id === "another"
+                ? ""
+                : id
+              : key === "title"
+                ? "Paper title"
+                : key === "abstractNote"
+                  ? "Abstract text"
+                  : "",
+          getTags: () => [],
+          getNotes: () => (id === "demo" ? [1, 2] : []),
+          getAttachments: () => [],
+          getCreatorsJSON: () => [],
+          relatedItems: [],
+          itemType: "preprint",
+          libraryID: 1,
+        };
+        const args = {
+          item: { isAttachment: () => true, parentItem },
+          body: document.querySelector("#body"),
+          setEnabled: (b) => {
+            if (!b) throw Error("Disabled");
+          },
+        };
+        section.onItemChange(args);
+        section.onRender(args);
+        section.onAsyncRender(args);
+      };
+    },
+    {
+      config: fs.readFileSync(
+        process.env.VAULT +
+          "/.obsidian/plugins/obsidian-zotero-desktop-connector/data.json",
+        "utf8",
+      ),
+      source: fs.readFileSync(
+        process.env.VAULT + "/sample/layout.md",
+        "utf8",
+      ),
+    },
+  );
   await page.addScriptTag({
     content: fs
       .readFileSync("dist/package/chrome/content/scripts/host.js", "utf8")
@@ -173,6 +243,7 @@ export async function hostTest(browser) {
   assert.equal(await frame.locator("#cite").textContent(), "(no citation key)");
   await page.waitForTimeout(1100);
   assert.equal(await page.evaluate(() => window.scans), 2);
+  assert(await frame.locator("#create").isDisabled());
   await page.evaluate(() => (window.root = ""));
   await frame.locator("#rescan").click();
   await frame
@@ -187,6 +258,84 @@ export async function hostTest(browser) {
   await page.waitForFunction(() => window.scans === 3);
   await page.evaluate(() => selectItem("manual"));
   await page.waitForFunction(() => ui.text() === "manual");
+  await frame.locator("#refresh").click();
+  await frame.locator("#notice").filter({ hasText: "Sync stopped" }).waitFor();
+  assert.equal(await page.evaluate(() => disk["/v/@manual.md"]), "manual");
+  await page.evaluate(() => selectItem("demo"));
+  await frame
+    .locator("#children")
+    .filter({ hasText: "2 available to the template" })
+    .waitFor();
+  const target = "/v/sample/out/@demo.md";
+  assert.equal(await page.evaluate((p) => disk[p], target), undefined);
+  await frame.locator("#create").click();
+  await page.waitForFunction(() => ui.text().includes("Initial child"));
+  assert(!(await page.evaluate(() => ui.text().includes("Second entry"))));
+  assert(await page.evaluate(() => ui.text().includes("**Bold**")));
+  await page.keyboard.insertText("my protected text");
+  await page.waitForFunction(() =>
+    ui
+      .text()
+      .includes(
+        "%% begin omega %%\nmy protected text\n%% end omega %%",
+      ),
+  );
+  const before = await page.evaluate(() => ui.text());
+  await page.evaluate(() => {
+    window.modified = "2099-01-01 00:00:00";
+    window.child = "Latest child";
+    window.dispatchEvent(new Event("focus"));
+  });
+  await frame.locator("#refresh.updated").waitFor();
+  await frame.locator("#refresh").click();
+  await page.waitForFunction((p) => disk[p]?.includes("Latest child"), target);
+  assert(
+    await page.evaluate(
+      () =>
+        ui.text().includes("my protected text") &&
+        !ui.text().includes("Initial child"),
+    ),
+  );
+  await page.keyboard.press(
+    process.platform === "darwin" ? "Meta+z" : "Control+z",
+  );
+  await page.waitForFunction(
+    ({ target, before }) => disk[target] === before && ui.text() === before,
+    { target, before },
+  );
+  await page.keyboard.press(
+    process.platform === "darwin" ? "Meta+Shift+z" : "Control+Shift+z",
+  );
+  await page.waitForFunction(() => ui.text().includes("Latest child"));
+  await page.evaluate(() => selectItem("manual"));
+  await page.waitForFunction(() => ui.text() === "manual");
+  await page.evaluate(() => selectItem("demo"));
+  await page.waitForFunction(() => ui.text().includes("my protected text"));
+  await page.evaluate((p) => {
+    disk[p] = "%% begin omega %%%% end omega %%";
+    window.dispatchEvent(new Event("focus"));
+  }, target);
+  await frame.locator(".writing").click();
+  await page.keyboard.insertText("inside");
+  await page.waitForFunction(
+    () =>
+      ui.text() ===
+      "%% begin omega %%\ninside\n%% end omega %%",
+  );
+  await page.evaluate((p) => {
+    disk[p] = "external conflict";
+  }, target);
+  await frame.locator("#refresh").click();
+  await frame.locator("aside").waitFor();
+  assert.equal(
+    await page.evaluate((p) => disk[p], target),
+    "external conflict",
+  );
+  await frame.locator("#reload").click();
+  await page.waitForFunction(() => ui.text() === "external conflict");
+  console.log(
+    "Markdown export: no auto-create, missing key, handwritten guard, create, initial cursor, child import, badge, sync, undo/redo, index, adjacent markers and conflict OK",
+  );
   await page.evaluate(() =>
     ui.load(["/v/@new.md"], "/v/@new.md", "before $x$ after\n\nnext"),
   );
@@ -201,6 +350,29 @@ export async function hostTest(browser) {
       .locator(".cm-content")
       .innerText()
       .then((t) => t.includes("$x$")),
+  );
+  await frame.locator("#mode").click();
+  await page.evaluate(() =>
+    ui.load(
+      ["scratch.md"],
+      "scratch.md",
+      "# Heading\n\n- item\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n[Example](https://example.org)",
+    ),
+  );
+  await frame.locator("h1").click();
+  await frame.locator(".cm-line").filter({ hasText: "# Heading" }).waitFor();
+  await frame.locator(".table .edit").click();
+  await frame.locator(".cm-content").filter({ hasText: "| A | B |" }).waitFor();
+  assert.equal(
+    await frame.locator("a").getAttribute("href"),
+    "https://example.org",
+  );
+  await page.evaluate(() => ui.focus(ui.text().indexOf("- item") + 6));
+  await page.keyboard.press("Enter");
+  await page.keyboard.insertText("next");
+  assert(await page.evaluate(() => ui.text().includes("- item\n- next")));
+  console.log(
+    "Live Preview: heading, table, link and Markdown list continuation OK",
   );
   await page.evaluate(() => LiveHost.shutdown());
   assert(

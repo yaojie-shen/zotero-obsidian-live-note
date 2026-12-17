@@ -1,5 +1,9 @@
 import { Vault, citation, settings } from "./core/locator";
 import { Note } from "./core/save";
+import { Integration } from "./core/integration";
+import { checkSync, outsideNotes } from "./core/persist";
+import { childNotes, context, stale, summary } from "./core/zotero-data";
+declare function renderTemplate(json: string): string;
 declare const Zotero: any, IOUtils: any, Services: any;
 const base = "chrome://obsidianlivenote/content/";
 const frames = new Map<HTMLElement, Pane>();
@@ -57,6 +61,9 @@ class Pane {
   observer: MutationObserver;
   closed = false;
   generation = 0;
+  busy = false;
+  inspected = "";
+  revision = 0;
   pending?: { path?: string };
   constructor(
     public body: HTMLElement,
@@ -85,7 +92,8 @@ class Pane {
         if (this.tab) ui.tab();
         this.theme();
         this.poll = w.setInterval(() => {
-          if (!doc.hidden && frame.getClientRects().length) this.sync("poll");
+          if (!doc.hidden && frame.getClientRects().length)
+            this.sync("poll")?.then(() => this.inspect());
         }, 3000);
         w.addEventListener("focus", this.check);
         this.show(this.item, true);
@@ -109,7 +117,125 @@ class Pane {
         (root.classList.contains("dark") ? "dark" : ""),
     );
   };
-  check = () => this.sync("poll");
+  check = () => this.sync("poll")?.then(() => this.inspect());
+  async inspect() {
+    const n = this.note,
+      item = this.item;
+    if (this.closed || this.pending || !n || this.busy) return;
+    try {
+      const children = await childNotes(item, Zotero);
+      const version = JSON.stringify([
+        item.dateModified,
+        children,
+        this.revision,
+      ]);
+      if (
+        version === this.inspected ||
+        this.closed ||
+        this.note !== n ||
+        this.pending
+      )
+        return;
+      const notes = await childNotes(item, Zotero, this.ui.markdown);
+      if (this.closed || this.note !== n || this.pending) return;
+      this.inspected = version;
+      this.ui.badge(stale(n.text, item.dateModified, notes));
+    } catch (e) {
+      this.error(e);
+    }
+  }
+  async importNote(create: boolean) {
+    const n = this.note,
+      item = this.item,
+      v = vault,
+      ticket = this.generation;
+    if (
+      this.busy ||
+      this.closed ||
+      this.pending ||
+      !v ||
+      !item ||
+      create === !!n
+    )
+      return;
+    const current = () =>
+      !this.closed &&
+      ticket === this.generation &&
+      this.note === n &&
+      vault === v;
+    this.busy = true;
+    this.win.clearTimeout(this.retry);
+    this.ui.busy(true);
+    this.ui.notice("");
+    try {
+      await this.sync("save");
+      if (!current() || n?.dirty || n?.conflict) return;
+      const previous = n?.base;
+      if (previous !== undefined) checkSync(previous);
+      const integration = new Integration(
+        v,
+        IOUtils,
+        renderTemplate,
+        (path) => {
+          const file = Zotero.File.pathToFile(path);
+          return file.exists() && file.isSymlink();
+        },
+      );
+      const input = await context(item, Zotero, this.ui.markdown);
+      if (!current()) return;
+      await serial(async () => {
+        if (!current()) return;
+        if (!n) {
+          const result = await integration.create(input, item.key);
+          if (current())
+            this.show(item, true, false, result.path, result.created);
+          return;
+        }
+        const result = await integration.prepare(input, previous);
+        if (result.text === undefined || !current()) return;
+        await result.exportImages();
+        const disk = await IOUtils.readUTF8(n.path);
+        if (!current()) return;
+        if (n.text !== previous || n.base !== previous || disk !== previous) {
+          await n.sync("poll");
+          if (current()) {
+            if (!n.dirty && n.text !== previous)
+              this.ui.load(this.paths, n.path, n.text);
+            this.status();
+            this.ui.notice(
+              "Note changed during sync. Review it and try again.",
+            );
+          }
+          return;
+        }
+        const changed = outsideNotes(n.text) !== outsideNotes(result.text);
+        this.ui.apply(result.text);
+        // CodeMirror presents LF. Keep the original bytes of retained blocks.
+        n.refreshed(previous!, result.text);
+        this.win.clearTimeout(this.timer);
+        await n.sync("save");
+        if (current()) {
+          this.status();
+          if (!n.conflict && !n.dirty && n.text === result.text)
+            this.ui.notice(
+              changed
+                ? "Updated text outside persist blocks. Undo to restore the previous note."
+                : "Synced from Zotero.",
+              true,
+            );
+        }
+      });
+    } catch (e) {
+      if (current()) this.ui.notice(String(e));
+    } finally {
+      this.busy = false;
+      if (!this.closed) {
+        this.ui.busy(false);
+        this.inspected = "";
+        void this.inspect();
+      }
+    }
+  }
   error = (e: unknown) => {
     Zotero.logError(e);
     if (!this.closed) this.ui?.status(String(e), this.note?.conflict);
@@ -133,8 +259,10 @@ class Pane {
           !n.dirty &&
           n.text !== previous &&
           this.ui.text() !== n.text.replace(/\r\n/g, "\n")
-        )
+        ) {
           this.ui.load(this.paths, n.path, n.text);
+          this.inspected = "";
+        }
         this.status();
       }
     }).catch(this.error);
@@ -161,11 +289,14 @@ class Pane {
   };
   action = (name: string, value = "") => {
     const n = this.note;
+    if (name === "create" || name === "refresh")
+      return this.importNote(name === "create");
     if (name === "scan") return this.show(this.item, true, true, n?.path);
     if (!n) return;
     switch (name) {
       case "edit":
-        n.text = n.base.includes("\r\n") ? value.replace(/\n/g, "\r\n") : value;
+        this.revision++;
+        n.edit(value);
         this.status();
         this.win.clearTimeout(this.timer);
         this.timer = this.win.setTimeout(() => this.sync("save"), 600);
@@ -209,13 +340,22 @@ class Pane {
       }
     }
   };
-  show(item: any, force = false, rescan = false, preferred?: string) {
+  show(
+    item: any,
+    force = false,
+    rescan = false,
+    preferred?: string,
+    created = false,
+  ) {
     if (!force && item?.id === this.item?.id) return;
     this.item = item;
     if (!this.ui || !item) return;
     const ticket = ++this.generation;
     this.pending = { path: preferred };
     this.win.clearTimeout(this.retry);
+    this.ui.notice("");
+    this.ui.badge(false);
+    this.inspected = "";
     if (!this.note) this.ui.status("Indexing…");
     void (async () => {
       await this.sync("save");
@@ -229,15 +369,20 @@ class Pane {
       const n = file ? new Note(file, IOUtils) : undefined;
       await n?.sync("reload");
       if (this.closed || ticket !== this.generation || this.note?.dirty) return;
+      const children = n ? [] : await childNotes(item, Zotero);
+      if (this.closed || ticket !== this.generation || this.note?.dirty) return;
       this.pending = undefined;
       this.paths = paths;
       this.note = n;
       this.ui.load(paths, file || "", n?.text || "");
-      if (n) this.status();
-      else {
+      if (n) {
+        this.status();
+        if (created) this.ui.writeHere();
+        void this.inspect();
+      } else {
         this.ui.status(v.config.root ? "No match" : "Setup");
-        this.ui.empty(key, v.config.root);
-        if (!rescan && v.config.root)
+        this.ui.empty(key, v.config.root, summary(children));
+        if (!rescan && v.config.root && !this.busy)
           this.retry = this.win.setTimeout(() => {
             if (
               this.closed ||

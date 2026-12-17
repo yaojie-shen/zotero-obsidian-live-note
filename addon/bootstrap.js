@@ -17,7 +17,34 @@ async function startup({ rootURI }) {
       ]),
     ]);
   await Zotero.initializationPromise;
-  const scope = { Zotero, IOUtils, Services, PathUtils };
+  // Nunjucks compiles templates as JavaScript. Give each invocation an
+  // isolated, unprivileged global with neither Zotero nor the vault IO bridge.
+  const script = await Zotero.File.getResourceAsync(
+    "chrome://obsidianlivenote/content/scripts/template.js",
+  );
+  const Cu = Components.utils;
+  function renderTemplate(json) {
+    const sandbox = Cu.Sandbox(
+      Services.scriptSecurityManager.createNullPrincipal({}),
+      {
+        wantComponents: false,
+        sandboxName: "Markdown export",
+      },
+    );
+    try {
+      const text = Cu.evalInSandbox(
+        script + "\nTemplate.render(" + JSON.stringify(json) + ")",
+        sandbox,
+      );
+      if (typeof text !== "string") throw Error("Invalid template result");
+      return text;
+    } catch (error) {
+      throw Error("Template rendering failed: " + String(error));
+    } finally {
+      Cu.nukeSandbox(sandbox);
+    }
+  }
+  const scope = { Zotero, IOUtils, Services, renderTemplate };
   hostURI = rootURI + "chrome/content/scripts/host.js";
   Services.scriptloader.loadSubScriptWithOptions(hostURI, {
     target: scope,

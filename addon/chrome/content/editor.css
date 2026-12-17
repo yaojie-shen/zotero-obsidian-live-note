@@ -329,3 +329,83 @@ header button:disabled {
   opacity: 0.45;
   cursor: default;
 }
+#refresh:not([hidden]),
+#notice:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+#refresh {
+  color: var(--accent);
+  position: relative;
+  font-size: 12px;
+}
+#refresh.updated::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  outline: 2px solid var(--bg);
+}
+@media (max-width: 540px) {
+  #refresh span {
+    display: none;
+  }
+}
+#notice {
+  padding: 6px 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  max-height: 35vh;
+  overflow: auto;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+#notice span {
+  flex: 1;
+}
+#notice button {
+  color: var(--accent);
+}
+#children {
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+#empty {
+  overflow: auto;
+}
+#empty button {
+  font-size: 13px;
+  margin-block: 3px;
+}
+#create {
+  color: var(--bg);
+  background: var(--accent);
+  padding: 6px 10px;
+}
+#create:hover {
+  filter: brightness(1.12);
+}
+#create:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.writing {
+  width: 100%;
+  padding: 10px;
+  text-align: left;
+  color: var(--faint);
+  border: 1px dashed var(--line);
+}
+.writing:hover {
+  color: var(--accent);
+}
+.protected-empty::after {
+  content: "Write personal notes…";
+  color: var(--faint);
+  pointer-events: none;
+  font: italic 13px/1.5 system-ui;
+}

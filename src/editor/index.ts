@@ -1,7 +1,14 @@
 import { EditorState, StateField, StateEffect } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { markdown } from "@codemirror/lang-markdown";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  isolateHistory,
+  undo,
+} from "@codemirror/commands";
+import { toMarkdown } from "../core/markdown";
+import { markdown, markdownKeymap } from "@codemirror/lang-markdown";
 import { blocks, render, math, inlineRanges, type Block } from "./render";
 const el = (q: string) => document.querySelector<HTMLElement>(q)!;
 const select = document.querySelector("select")!,
@@ -127,8 +134,15 @@ class Preview extends WidgetType {
           e.clientY,
         );
         if (caret && box.contains(caret.offsetNode)) {
+          const container = target.closest("li,h1,h2,h3,h4,h5,h6");
+          if (container && container.contains(caret.offsetNode))
+            range.selectNodeContents(container);
           range.setEnd(caret.offsetNode, caret.offset);
-          offset = Math.min(raw.length, range.toString().length);
+          const prefix = container
+            ? /^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/.exec(raw)?.[0]
+                .length || 0
+            : 0;
+          offset = Math.min(raw.length, prefix + range.toString().length);
         }
       }
       focus(from + offset);
@@ -153,11 +167,72 @@ class InlineFormula extends WidgetType {
     return box;
   }
 }
+function writingBlock(text: string) {
+  const name = [...text.matchAll(/%% begin (.+?) %%[\s\S]*?%% end \1 %%/g)].at(-1)?.[1];
+  return { begin: "%% begin " + name + " %%", end: "%% end " + name + " %%" };
+}
+function writeHere() {
+  const text = view.state.doc.toString(),
+    { begin, end } = writingBlock(text),
+    start = text.indexOf(begin);
+  if (start < 0) return;
+  const at = start + begin.length,
+    close = text.indexOf(end, at);
+  if (close < 0) return;
+  const space = text.slice(at, close);
+  if (!space.trim() && !space.includes("\n\n")) {
+    view.dispatch({
+      changes: { from: at, to: close, insert: "\n\n" },
+      annotations: isolateHistory.of("full"),
+    });
+  }
+  focus(at + (view.state.doc.sliceString(at, at + 1) === "\n" ? 1 : 0));
+}
+class WritingPrompt extends WidgetType {
+  toDOM() {
+    const button = document.createElement("button");
+    button.className = "writing";
+    button.textContent = "Write personal notes…";
+    button.onmousedown = (e) => e.preventDefault();
+    button.onclick = writeHere;
+    return button;
+  }
+}
 function decorate(s: EditorState) {
   if (!live) return Decoration.none;
   const ranges = [],
     sel = s.selection.main;
-  for (const b of blocks(s.doc.toString())) {
+  const text = s.doc.toString();
+  const { begin } = writingBlock(text);
+  const empty = [...text.matchAll(/%% begin (.+?) %%\s*%% end \1 %%/g)].find(m=>m[0].startsWith(begin));
+  if (
+    empty &&
+    active &&
+    sel.empty &&
+    sel.from === empty.index + begin.length + 1 &&
+    s.doc.lineAt(sel.from).length === 0
+  ) {
+    ranges.push(Decoration.line({ class: "protected-empty" }).range(sel.from));
+  }
+  for (const b of blocks(text)) {
+    if (
+      empty &&
+      b.from === empty.index &&
+      b.kind === "comment" &&
+      !(
+        active &&
+        sel.from <= empty.index + empty[0].length &&
+        sel.to >= empty.index
+      )
+    ) {
+      ranges.push(
+        Decoration.replace({ block: true, widget: new WritingPrompt() }).range(
+          b.from,
+          b.to,
+        ),
+      );
+      continue;
+    }
     if (active && sel.from <= b.to && sel.to >= b.from) {
       if (b.kind === "line")
         for (const span of inlineRanges(b)) {
@@ -240,14 +315,18 @@ function state(doc: string, anchor = 0) {
             return true;
           },
         },
+        ...markdownKeymap,
         ...defaultKeymap,
         ...historyKeymap,
       ]),
-      markdown(),
+      markdown({ addKeymap: false }),
       EditorView.lineWrapping,
       field,
       EditorView.updateListener.of((u) => {
-        if (u.docChanged) bridge.action("edit", u.state.doc.toString());
+        if (u.docChanged) {
+          notice("");
+          bridge.action("edit", u.state.doc.toString());
+        }
       }),
       EditorView.domEventHandlers({
         blur: () => {
@@ -266,7 +345,15 @@ function state(doc: string, anchor = 0) {
 view = new EditorView({ parent: el("main"), state: state("") });
 dialog.onclick = () => dialog.close();
 select.onchange = () => bridge.action("choose", select.value);
-for (const id of ["open", "tab", "scan", "reload", "overwrite"])
+for (const id of [
+  "open",
+  "tab",
+  "scan",
+  "reload",
+  "overwrite",
+  "create",
+  "refresh",
+])
   el("#" + id).onclick = () => bridge.action(id);
 el("#mode").onclick = () => {
   live = !live;
@@ -274,6 +361,22 @@ el("#mode").onclick = () => {
   view.dispatch({ effects: refresh.of() });
 };
 el("#rescan").onclick = () => bridge.action("scan");
+function notice(message: string, canUndo = false) {
+  el("#notice span").textContent = message;
+  el("#undo").hidden = !canUndo;
+  el("#notice").hidden = !message;
+}
+el("#dismiss").onclick = () => notice("");
+el("#undo").onclick = () => {
+  undo(view);
+  view.focus();
+};
+let enabled = false,
+  busy = false;
+function controls() {
+  (el("#create") as HTMLButtonElement).disabled = busy || !enabled;
+  (el("#refresh") as HTMLButtonElement).disabled = busy;
+}
 Object.assign(window, {
   editor: {
     connect(b: Bridge) {
@@ -285,7 +388,43 @@ Object.assign(window, {
     theme(value: string) {
       document.documentElement.dataset.theme = value;
     },
-    empty(key: string, root: string) {
+    markdown: toMarkdown,
+    notice,
+    writeHere,
+    busy(value: boolean) {
+      busy = value;
+      controls();
+    },
+    badge(value: boolean) {
+      el("#refresh").classList.toggle("updated", value);
+      el("#refresh").title =
+        "Sync from Zotero" + (value ? " · Updates available" : "");
+    },
+    apply(text: string) {
+      const old = view.state.doc.toString(),
+        next = text.replace(/\r\n/g, "\n");
+      const pos = view.state.selection.main.head;
+      const { begin, end } = writingBlock(old);
+    const start = old.indexOf(begin),
+        dest = next.indexOf(begin);
+      const inside =
+        start >= 0 && dest >= 0 &&
+        pos >= start + begin.length &&
+        pos <= old.indexOf(end, start);
+      const anchor = inside ? dest + (pos - start) : Math.min(pos, next.length);
+      assets.clear();
+      view.dispatch({
+        changes: { from: 0, to: old.length, insert: next },
+        selection: { anchor },
+        annotations: isolateHistory.of("full"),
+        scrollIntoView: true,
+      });
+      view.focus();
+    },
+    empty(key: string, root: string, summary: string) {
+      el("#children").textContent = summary;
+      enabled = !!key && !!root;
+      controls();
       el("#cite").textContent = key || "(no citation key)";
       el("#vault").textContent =
         root || "Set the vault folder in MarkDB-Connect, then rescan.";
@@ -304,6 +443,8 @@ Object.assign(window, {
         ),
       );
       select.title = file || "Matching notes";
+      notice("");
+      el("#refresh").hidden = !file;
       el("#empty").hidden = true;
       for (const control of document.querySelectorAll<HTMLButtonElement>(
         "#tab,#open,#mode",
@@ -314,7 +455,12 @@ Object.assign(window, {
       view.setState(
         state(
           text,
-          same ? Math.min(view.state.selection.main.head, text.length) : 0,
+          same
+            ? Math.min(
+                view.state.selection.main.head,
+                text.replace(/\r\n/g, "\n").length,
+              )
+            : 0,
         ),
       );
       view.scrollDOM.scrollTop = same ? top : 0;

@@ -19,6 +19,18 @@ Select a regular item or open its PDF. Use the filename menu to switch matches. 
 
 Edits save after 600 ms, on blur, on item change, or with Cmd/Ctrl+S. Saves compare the complete on-disk text with the loaded snapshot and use an adjacent temporary file for atomic replacement. If the file changes externally while dirty, resolve the banner before closing. Reload discards local edits. Overwrite replaces the external version. An atomic rename cannot prevent a separate writer from racing between the final read and replacement. The pane and tab synchronize through disk.
 
+## Create and refresh Markdown files
+
+Selecting an unmatched item only shows its citation key, vault folder and child-note counts. **Create Obsidian Note** requires a citation key and a configured vault. It opens an existing target without replacing it. A new note opens with the insertion point inside `exampleBlock`. Click **Write personal notes…** to enter an empty block, including notes imported with adjacent markers.
+
+The plugin reads the first export format from `.obsidian/plugins/obsidian-zotero-desktop-connector/data.json` and loads its Nunjucks template from the vault on each import. Provide a template and the path settings needed for the operation. The template must exist. Use vault-relative paths without traversal or symlinks.
+
+**Sync from Zotero** saves pending edits and refreshes the current Markdown file. A dot indicates newer item or child-note timestamps or unreflected child text. PDF image annotations use cached PNGs named by annotation key and never replace existing files. The plugin never writes the Markdown document to Zotero.
+
+Keep personal writing inside `%% begin exampleBlock %%` and `%% end exampleBlock %%`. A refresh replaces generated text, including edits outside persist blocks. Click **Undo** or press Cmd/Ctrl+Z immediately to reverse it in the open editor. Missing, duplicate or incomplete required markers stop sync. Existing named blocks survive refresh byte-for-byte. For subsequent imports in Obsidian, keep the matching persist tags in the Zotero Integration template.
+
+Nunjucks, Moment, Turndown, KaTeX and its fonts are bundled offline. Templates execute in a separate unprivileged Gecko sandbox with serialized data. This supports the single-file Markdown export workflow. External template loaders, PDF extraction and OCR are unavailable.
+
 ## Verification
 
 Run `npm run typecheck && npm test && npm run build`. Use only an isolated synthetic vault for browser checks. Set `VAULT` explicitly and keep screenshots and test data outside the repository.

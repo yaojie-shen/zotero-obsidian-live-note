@@ -65,6 +65,12 @@ export class Vault {
   cite: Index = new Map();
   items: Index = new Map();
   constructor(public config: ReturnType<typeof settings>) {}
+  register(path: string, key = "", itemKey = "") {
+    this.paths.set(path.slice(this.config.root.length + 1).toLowerCase(), path);
+    add(this.names, path.split("/").pop()!, path);
+    add(this.cite, key, path);
+    add(this.items, itemKey, path);
+  }
   async scan(
     io: {
       getChildren: (dir: string) => Promise<string[]>;
@@ -74,7 +80,7 @@ export class Vault {
     dir = this.config.root,
   ) {
     if (!dir) return;
-    const { root, filter, strategy, keyword, zot } = this.config;
+    const { filter, strategy, keyword, zot } = this.config;
     let children: string[];
     try {
       children = await io.getChildren(dir);
@@ -95,8 +101,7 @@ export class Vault {
         continue;
       }
       if (type !== "regular") continue;
-      this.paths.set(p.slice(root.length + 1).toLowerCase(), p);
-      add(this.names, name, p);
+      this.register(p);
       const m = filter.exec(name);
       if (!m || !name.toLowerCase().endsWith(".md")) continue;
       if (strategy === "citekeyregexp") {
