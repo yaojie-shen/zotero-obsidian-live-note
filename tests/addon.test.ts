@@ -74,8 +74,7 @@ function bootstrap(windows: object[] = []) {
 test.each([1, 5])(
   "bootstrap waits for initialization and mounts windows (reason %i)",
   async (reason) => {
-    const insertFTLIfNeeded = vi.fn();
-    const window = { MozXULElement: { insertFTLIfNeeded } };
+    const window = { MozXULElement: {} };
     const { api, globals, host, registerChrome, destruct, debug } = bootstrap(
       reason === 1 ? [] : [window],
     );
@@ -103,7 +102,6 @@ test.each([1, 5])(
       api.onMainWindowLoad({ window });
     }
     expect(host.start).toHaveBeenCalledExactlyOnceWith(window);
-    expect(insertFTLIfNeeded).toHaveBeenCalledWith("obsidianlivenote.ftl");
     await api.shutdown();
     expect(host.shutdown).toHaveBeenCalledOnce();
     expect(destruct).toHaveBeenCalledOnce();
@@ -137,27 +135,26 @@ test("a failed host startup reports the error and releases chrome once", async (
   expect(destruct).toHaveBeenCalledOnce();
 });
 
-test("the editor CSP allows bundled resources from Gecko chrome and the browser origin", () => {
-  const html = readFileSync("addon/chrome/content/editor.html", "utf8");
-  const directives = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/
-    .exec(html)![1]
-    .split(";")
-    .map((rule) => rule.trim().split(/\s+/));
-  expect(directives).toContainEqual(["default-src", "'none'"]);
-  expect(directives).toContainEqual(["script-src", "'self'", "chrome:"]);
-  expect(directives).toContainEqual([
-    "style-src",
-    "'self'",
-    "chrome:",
-    "'unsafe-inline'",
-  ]);
-  expect(directives).toContainEqual(["font-src", "'self'", "chrome:"]);
-  expect(directives).toContainEqual([
-    "img-src",
-    "'self'",
-    "chrome:",
-    "data:",
-    "blob:",
-  ]);
-  expect(html).toMatch(/scripts\/errors\.js[\s\S]+scripts\/editor\.js/);
+test("release host never registers a sidebar, iframe editor or custom tab", () => {
+  const host = readFileSync("src/host.ts", "utf8");
+  expect(host).not.toMatch(
+    /sidenav|Zotero_Tabs|iframe|ResizeObserver|MutationObserver|addEventListener/,
+  );
+  expect(host).toContain('target: "main/library/item"');
+  const prefs = readFileSync("addon/chrome/content/preferences.xhtml", "utf8");
+  const zh = JSON.parse(
+    readFileSync("addon/chrome/locale/zh-CN/native.json", "utf8"),
+  );
+  for (const label of prefs.matchAll(/(?:label|placeholder)="([^"]+)"/g))
+    expect(zh[label[1]]).toBeTruthy();
+  for (const label of [
+    "Open in Obsidian",
+    "Create Obsidian Note…",
+    "Refresh Entire Note from Zotero…",
+    "Obsidian note · ",
+    "Shown as ",
+    "Edit",
+    "Unlink",
+  ])
+    expect(zh[label]).toBeTruthy();
 });

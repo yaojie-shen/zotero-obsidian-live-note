@@ -1,7 +1,10 @@
 
 import { expect, test, vi } from "vitest";
-import { Integration, configFile } from "../src/core/integration";
-import { Vault, settings } from "../src/core/locator";
+import { configFile, fullNote } from "../src/core/integration";
+import { createRequire } from "node:module";
+import { exporter, type Command } from "../src/native/export";
+import { catalog } from "../src/native/catalog";
+const { createDocument } = createRequire(import.meta.url)("@mixmark-io/domino");
 import { toMarkdown } from "../src/core/markdown";
 import {
   checkSync,
@@ -10,7 +13,7 @@ import {
   importPattern,
 } from "../src/core/persist";
 import { render } from "../src/core/template";
-import { context, stale, summary } from "../src/core/zotero-data";
+import { context } from "../src/core/zotero-data";
 
 const template = "blue/layout.md";
 const format = {
@@ -41,6 +44,8 @@ function mock(group = false) {
     DOI: "10.1/abc",
   };
   const item = {
+    id: 100,
+    isRegularItem: () => true,
     libraryID: 1,
     key: "AB123456",
     itemType: "preprint",
@@ -83,7 +88,15 @@ function mock(group = false) {
     },
   };
   const z = {
+    Profile: { dir: "/profile" },
+    Prefs: {
+      get: (name: string) => (name === "mdbc.sourcedir" ? "/v" : undefined),
+    },
+    launchURL: vi.fn(),
+    File: { pathToFile: (p: string) => ({ isSymlink: () => p === "/v/link" }) },
+    Prompt: { confirm: vi.fn(() => 0), BUTTON_TITLE_CANCEL: 1 },
     Libraries: {
+      getAll: () => [],
       get: () =>
         group
           ? { libraryType: "group", groupID: 222 }
@@ -97,21 +110,30 @@ function mock(group = false) {
     },
     Annotations: { getCacheImagePath: () => "/cache/library/ANN12345.png" },
   };
-  return context(item, z, toMarkdown);
+  return { item, z, fields, children };
 }
-function fixture() {
+function fixture(group = false) {
+  const { item, z, fields, children } = mock(group);
   const disk = new Map<string, string>([
     [
       "/v/" + template,
-      '{% persist "omega" %}{% endpersist %}',
+      '{{title}} [Open in Zotero]({{desktopURI}}) {% persist "alpha" %}{% endpersist %}{% for n in notes %}{{n.note}}{% endfor %}{% for a in annotations %}![[{{a.imageRelativePath}}]]{% endfor %}{% persist "omega" %}{% endpersist %}',
     ],
     ["/cache/library/ANN12345.png", "image"],
   ]);
   disk.set("/v/" + configFile, JSON.stringify({exportFormats: [format]}));
-  const vault = new Vault(
-    settings((k) => (k === "mdbc.sourcedir" ? "/v" : undefined)),
-  );
   const io = {
+    getChildren: async () =>
+      [...disk.keys()].filter((k) => k.startsWith("/v/") && k.endsWith(".md")),
+    stat: async (p: string) => ({
+      type: "regular",
+      lastModified: 1,
+      size: disk.get(p)?.length ?? 0,
+    }),
+    read: async (p: string) => new TextEncoder().encode(disk.get(p)),
+    write: vi.fn(async (p: string, bytes: Uint8Array) => {
+      disk.set(p, new TextDecoder().decode(bytes));
+    }),
     exists: async (p: string) => disk.has(p),
     readUTF8: async (p: string) => disk.get(p)!,
     makeDirectory: vi.fn(async () => {}),
@@ -119,8 +141,8 @@ function fixture() {
       disk.set(p, text);
     }),
     move: vi.fn(
-      async (from: string, to: string, opts: { noOverwrite: true }) => {
-        if (opts.noOverwrite && disk.has(to)) throw Error("exists");
+      async (from: string, to: string, opts?: { noOverwrite: true }) => {
+        if (opts?.noOverwrite && disk.has(to)) throw Error("exists");
         disk.set(to, disk.get(from)!);
         disk.delete(from);
       },
@@ -135,15 +157,17 @@ function fixture() {
       disk.delete(p);
     },
   };
-  const integration = new Integration(vault, io, render, () => false);
-  return { disk, io, vault, integration };
+  const win = { document: createDocument(), TextEncoder, TextDecoder, crypto };
+  const execute = exporter({ io, z, render, win, catalog: catalog(z, io) });
+  const run = (action: Command | "check" | "save") =>
+    execute(item, action, () => true);
+  return { disk, io, run, z, fields, children };
 }
-test("child HTML, metadata, stale indicator", async () => {
-  const { data } = await mock();
+const path = "/v/blue/out/paper.md";
+test("child HTML and metadata conversion", async () => {
+  const { item, z } = mock();
+  const { data } = await context(item, z, toMarkdown);
   expect(data.notes).toHaveLength(2);
-  expect(summary(data.notes)).toBe(
-    "2 Zotero notes (2 available to the template)",
-  );
   const md = data.notes[0].note;
   for (const fragment of [
     "## Sample",
@@ -157,10 +181,6 @@ test("child HTML, metadata, stale indicator", async () => {
     "[Go to annotation](zotero://open-pdf/library/items/PDF12345?page=3&annotation=ANN12345)",
   ])
     expect(md).toContain(fragment);
-  const stamp = "%% Import Date: 2026-01-01T00:00:00Z %%\n";
-  expect(stale(md + data.notes[1].note + stamp, "", data.notes)).toBe(false);
-  expect(stale(stamp, "", data.notes)).toBe(true);
-  expect(stale(md + data.notes[1].note + stamp, "2026-01-02 00:00:00", data.notes)).toBe(true);
 });
 test("retains custom blocks, mixed line endings and literal replacement tokens", () => {
   const src = '{% persist "omega" %}default{% endpersist %}';
@@ -180,32 +200,110 @@ test("retains custom blocks, mixed line endings and literal replacement tokens",
     "Incomplete",
   );
 });
-test("default paths, collision, symlink and traversal safety", async () => {
-  const { disk, io, integration } = fixture();
-  const path = "/v/blue/out/paper.md";
-  disk.set(path, "original");
-  expect((await integration.create(await mock(), "key")).created).toBe(false);
+test("manual commands require explicit intent and never create on a read or save", async () => {
+  const { disk, run, z, io } = fixture();
+  for (const action of ["check", "open", "save", "refresh"] as const)
+    await expect(run(action)).rejects.toThrow("No match");
+  z.Prompt.confirm.mockReturnValueOnce(1);
+  await run("create");
+  expect(io.copy).not.toHaveBeenCalled();
   expect(io.writeUTF8).not.toHaveBeenCalled();
-  disk.delete(path);
-  io.move.mockImplementationOnce(async () => {
-    disk.set(path, "raced");
+  await run("create");
+  expect(disk.has(path)).toBe(true);
+  await run("open");
+  expect(z.launchURL).toHaveBeenCalledWith(
+    "obsidian://open?path=" + encodeURIComponent(path),
+  );
+  await expect(run("create")).rejects.toThrow("already exists");
+  expect(io.move).toHaveBeenCalledTimes(1);
+  expect(z.Prompt.confirm).toHaveBeenCalledWith(
+    expect.objectContaining({ defaultButton: 1 }),
+  );
+});
+test("a racing creator wins without leaving staged notes or images", async () => {
+  const { disk, run, io } = fixture();
+  io.move.mockImplementationOnce(async (_, file, opts) => {
+    expect(opts?.noOverwrite).toBe(true);
+    disk.set(file, "other");
     throw Error("exists");
   });
-  expect((await integration.create(await mock(), "key")).created).toBe(false);
-  expect(disk.get(path)).toBe("raced");
-  expect([...disk.keys()].some((k) => k.includes(".zon-tmp-"))).toBe(false);
-  const input = await mock();
-  input.data.citekey = "../other";
-  await expect(integration.create(input, "key")).rejects.toThrow(
-    "citation key",
-  );
-  disk.set(
-    "/v/" + configFile,
-    JSON.stringify({ exportFormats: [{ ...format, outputPathTemplate: "../escape.md" }] }),
-  );
-  await expect(integration.create(await mock(), "key")).rejects.toThrow(
-    "Unsafe",
-  );
+  await expect(run("create")).rejects.toThrow("exists");
+  expect(disk.get(path)).toBe("other");
+  expect(
+    [...disk.keys()].filter(
+      (k) => k.includes(".zon-tmp-") || k.startsWith("/v/blue/media"),
+    ),
+  ).toEqual([]);
+});
+test("full refresh verifies a backup, keeps mixed persist bytes and rejects external changes", async () => {
+  const { disk, run, fields, z, io } = fixture();
+  await run("create");
+  const previous = disk
+    .get(path)!
+    .replace(
+      "%% begin omega %%",
+      "%% begin omega %%private\r\n$1",
+    );
+  disk.set(path, previous);
+  fields.title = "Revised";
+  z.Prompt.confirm.mockReturnValueOnce(1);
+  await run("refresh");
+  expect(io.write).not.toHaveBeenCalled();
+  await run("refresh");
+  expect(io.write).toHaveBeenCalledTimes(1);
+  expect(
+    [...disk.entries()].find(
+      ([k]) => k.startsWith("/profile") && k.endsWith(".md"),
+    )?.[1],
+  ).toBe(previous);
+  const updated = disk.get(path)!;
+  expect(updated).toContain("Revised");
+  expect(retained(updated)).toEqual(retained(previous));
+  await run("refresh");
+  expect(io.move).toHaveBeenCalledTimes(2);
+  disk.set(path, updated.replace("Sample", "Other"));
+  await expect(run("refresh")).rejects.toThrow("External edit");
+});
+test("cancel refresh if file changes while confirmation is open", async () => {
+  const { disk, run, fields, z } = fixture();
+  await run("create");
+  fields.title = "Revised";
+  z.Prompt.confirm.mockImplementationOnce(() => {
+    disk.set(path, "external");
+    return 0;
+  });
+  await expect(run("refresh")).rejects.toThrow("File or editor changed");
+  expect(disk.get(path)).toBe("external");
+});
+test("bad backup prevents replacement", async () => {
+  const { disk, run, fields, io } = fixture();
+  await run("create");
+  const old = disk.get(path);
+  fields.title = "Revised";
+  io.write.mockImplementationOnce(async (p) => {
+    disk.set(p, "bad");
+  });
+  await expect(run("refresh")).rejects.toThrow("Backup verification");
+  expect(disk.get(path)).toBe(old);
+});
+test("symlink, path and citation safety", async () => {
+  const { disk, run, fields } = fixture();
+  for (const dir of ["../other", "link", "/abs", ".hidden"]) {
+    disk.set(
+      "/v/" + configFile,
+      JSON.stringify({
+        exportFormats: [{ ...format, outputPathTemplate: dir + "/paper.md" }],
+      }),
+    );
+    await expect(run("create")).rejects.toThrow(/Unsafe|Symlink/);
+  }
+  fields.citationKey = "../other";
+  await expect(run("create")).rejects.toThrow("citation key");
+});
+test("an import timestamp alone never causes replacement", () => {
+  const raw = "%% begin omega %%test%% end omega %%";
+  const file = finish(raw, undefined, new Date(0));
+  expect(fullNote(raw, file)).toBe(file);
 });
 test("date precision, case-insensitive filters, exact equality and regex", () => {
   const source = String.raw`{{ "2021" | format("YYYY-MM-DD") }} {{ "2021-10-16" | format("YYYY-MM-DD") }} {{ "bad" | format("YYYY") }} {{ ["AB","bc"] | filterby("", "startswith", "a") | join }} {{ ["one","other"] | filterby("", "equals", "one") | join }} {{ "a1" | replace(r/\d/,"x") }}`;
@@ -218,38 +316,22 @@ test("display math and fenced code survive child HTML conversion", () => {
   expect(md).toContain("$$\nx_i\n$$");
   expect(md).toContain("```\nlet x = 1;\n```");
 });
-test("custom configured paths, group URIs, missing PNG and symlink guards", async () => {
-  const { io, disk, vault, integration } = fixture();
+test("custom output, group URI and missing annotation safety", async () => {
+  const { disk, run, io } = fixture(true);
   disk.set(
     "/v/" + configFile,
     JSON.stringify({
-      exportFormats: [
-        {
-          outputPathTemplate: "Notes/{{citekey}}",
-          templatePath: "custom.md",
-          imageOutputPathTemplate: "assets/{{citekey}}",
-        },
-      ],
+      exportFormats: [{ ...format, outputPathTemplate: "Notes/{{citekey}}" }],
     }),
   );
-  disk.set(
-    "/v/custom.md",
-    '{{desktopURI}} {{annotations.length}} {% persist "omega" %}{% endpersist %}',
-  );
   disk.delete("/cache/library/ANN12345.png");
-  const result = await integration.create(await mock(true), "AB123456");
-  expect(result.path).toBe("/v/Notes/paper.md");
-  expect(disk.get(result.path)).toContain(
-    "zotero://select/groups/222/items/AB123456 0",
-  );
+  await expect(run("create")).rejects.toThrow("Missing image");
   expect(io.copy).not.toHaveBeenCalled();
-  const linked = new Integration(
-    vault,
-    io,
-    render,
-    (path) => path === "/v/Notes",
+  disk.set("/cache/library/ANN12345.png", "image");
+  await run("create");
+  expect(disk.get("/v/Notes/paper.md")).toContain(
+    "zotero://select/groups/222/items/AB123456",
   );
-  await expect(linked.prepare(await mock())).rejects.toThrow("symlinks");
 });
 test("plain dollar math and grouped annotation links survive conversion", () => {
   const group = encodeURIComponent(

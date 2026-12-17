@@ -86,8 +86,8 @@ async function loadHost(rootURI, Zotero) {
   const scope = {
     Zotero,
     IOUtils,
-    Services,
     renderTemplate,
+    expose: (fn, w) => Cu.exportFunction(fn, w),
     into: (value, w) => Cu.cloneInto(value, w),
   };
   pane = await Zotero.PreferencePanes?.register({
@@ -120,7 +120,6 @@ function onMainWindowLoad({ window }) {
     return;
   }
   host?.start(window);
-  window.MozXULElement?.insertFTLIfNeeded?.("obsidianlivenote.ftl");
 }
 function onMainWindowUnload({ window }) {
   host?.unload(window);

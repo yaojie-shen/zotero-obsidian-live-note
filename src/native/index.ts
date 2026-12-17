@@ -1,6 +1,7 @@
+import { bindReading } from "./reading";
 import { localize, msg } from "./locale";
 import { catalog, config, safePath } from "./catalog";
-import { exporter } from "./export";
+import { exporter, type Command } from "./export";
 import { bindInput } from "./input";
 import { fallback, snippets } from "./latex";
 declare const Zotero: any, IOUtils: any;
@@ -41,7 +42,6 @@ function show(id: number, value: Status) {
 export function mount(
   win: any,
   serial: (f: () => Promise<void>) => Promise<void>,
-  busy: (p: string) => boolean,
 ) {
   const doc: Document = win.document,
     files = catalog(Zotero, IOUtils);
@@ -51,7 +51,6 @@ export function mount(
     win,
     catalog: files,
     render: renderTemplate,
-    busy,
   });
   let disposed = false;
   function schedule(parent: any, save = false) {
@@ -75,7 +74,12 @@ export function mount(
         if (!valid()) return;
         let preview: string | undefined;
         try {
-          const text = await run(parent, save, valid, (s) => (preview = s));
+          const text = await run(
+            parent,
+            save ? "save" : "check",
+            valid,
+            (s) => (preview = s),
+          );
           if (valid()) show(id, { text });
         } catch (e) {
           if (valid())
@@ -166,7 +170,7 @@ export function mount(
     const bar = doc.createElementNS(html, "div") as HTMLElement;
     bar.className = "olv-native-status";
     bar.style.cssText =
-      "flex:none;padding:4px 12px;font:11px/1.45 system-ui;overflow-wrap:anywhere;color:var(--fill-secondary);border-top:1px solid var(--fill-quarternary)";
+      "flex:none;min-width:0;contain:inline-size;padding:4px 12px;font:11px/1.45 system-ui;overflow-wrap:anywhere;color:var(--fill-secondary);border-top:1px solid var(--fill-quarternary)";
     bar.setAttribute("role", "status");
     let lastStatus: Status | undefined;
     let scrollFrame = 0;
@@ -190,16 +194,18 @@ export function mount(
         const range = selection.getRangeAt(0);
         const caret = range.getBoundingClientRect(),
           bounds = scroller.getBoundingClientRect();
-        if (caret.bottom >= bounds.top && caret.top <= bounds.bottom) {
+        if (caret.bottom >= bounds.top && caret.top <= bounds.bottom + 2) {
           win.cancelAnimationFrame(scrollFrame);
           scrollFrame = win.requestAnimationFrame(() => {
-            if (!bar.isConnected || !d.hasFocus() || !scroller.isConnected)
-              return;
-            const gap =
-              range.getBoundingClientRect().bottom +
-              12 -
-              scroller.getBoundingClientRect().bottom;
-            if (gap > 0) scroller.scrollTop += gap;
+            scrollFrame = win.requestAnimationFrame(() => {
+              if (!bar.isConnected || !d.hasFocus() || !scroller.isConnected)
+                return;
+              const gap =
+                range.getBoundingClientRect().bottom +
+                12 -
+                scroller.getBoundingClientRect().bottom;
+              if (gap > 0) scroller.scrollTop += gap;
+            });
           });
         }
       }
@@ -214,6 +220,7 @@ export function mount(
       if (value?.warning) {
         label.style.color = "var(--fill-primary)";
         label.style.fontWeight = "500";
+        label.style.whiteSpace = "normal";
         if (value.preview) {
           const hint = doc.createElementNS(html, "div");
           hint.textContent = msg(
@@ -251,6 +258,10 @@ export function mount(
       if (info) info.system = !!e.data.message.system;
     };
     d.defaultView!.addEventListener("message", track, true);
+    const unbindReading =
+      enabled("links") || enabled("papers")
+        ? bindReading(d, files, enabled, log)
+        : () => {};
     const unbind = ["markdown", "latex", "links", "papers"].some(enabled)
       ? bindInput(d, files, enabled, () => suite, log)
       : () => {};
@@ -261,6 +272,7 @@ export function mount(
       clean() {
         win.cancelAnimationFrame(scrollFrame);
         unbind();
+        unbindReading();
         d.defaultView?.removeEventListener("message", track, true);
         bar.remove();
         style.remove();
@@ -338,7 +350,21 @@ export function mount(
   // The library reuses its iframe across items. Neither a DOM insertion nor
   // an iframe load alone signals all editor-instance changes in Zotero 10.
   const timer = win.setInterval(() => refresh(), 250);
-  return () => {
+  function command(parent: any, action: Command) {
+    const title = "Obsidian Live Note";
+    const valid = () => !disposed && !win.closed;
+    void serial(async () => {
+      if (!valid()) return;
+      try {
+        const text = await run(parent, action, valid);
+        if (text && valid()) Zotero.alert(win, title, text);
+      } catch (error) {
+        if (valid())
+          Zotero.alert(win, title, String(error).replace(/^Error: /, ""));
+      }
+    });
+  }
+  function detach() {
     disposed = true;
     for (const [id, job] of jobs) if (job.owner === win) jobs.delete(id);
     win.clearInterval(timer);
@@ -352,5 +378,6 @@ export function mount(
       status.clear();
       editors.clear();
     }
-  };
+  }
+  return { command, detach };
 }

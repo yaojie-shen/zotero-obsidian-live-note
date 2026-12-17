@@ -1,6 +1,5 @@
 import { multipartDate } from "./date";
 import { citation } from "./locator";
-import { importPattern, persistPattern } from "./persist";
 
 type Tag = { tag: string };
 type Convert = (html: string, child: any) => string | Promise<string>;
@@ -12,7 +11,7 @@ export interface Child {
   note: string;
 }
 // loadAllData performs database reads even when the data is already cached.
-// During status polling skip it only when Zotero confirms all needed types.
+// Skip it only when Zotero confirms all needed types.
 export async function loadItem(item: any, ...types: string[]) {
   if (item._loaded?.primaryData && types.every((type) => item._loaded[type]))
     return;
@@ -50,28 +49,6 @@ async function readNotes(
       tags: n.getTags(),
       note: convert ? await convert(n.getNote(), n) : "",
     })),
-  );
-}
-export function summary(notes: Child[]) {
-  return notes.length + " Zotero note" + (notes.length === 1 ? "" : "s") +
-    " (" + notes.length + " available to the template)";
-}
-export function stale(text: string, modified: string, notes: Child[]) {
-  const imported = Date.parse(importPattern.exec(text)?.[1] || "");
-  const newer = (date: string) =>
-    !!date &&
-    Date.parse(date.includes(" ") ? date.replace(" ", "T") + "Z" : date) >
-      imported;
-  const body = text.replace(persistPattern, "").replace(/\r\n/g, "\n");
-  return (
-    newer(modified) ||
-    notes.some((n) => {
-      if (newer(n.dateModified)) return true;
-      // The template substitutes a wiki image or nothing at each Go link.
-      return n.note
-        .split(/\[Go to annotation\]\(zotero?:\/\/[^ ]+?\)/g)
-        .some((part) => part.trim() && !body.includes(part.trim()));
-    })
   );
 }
 export type Image = { type: "image"; id: string; imageRelativePath: string };

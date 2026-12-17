@@ -9,26 +9,14 @@ const root = "dist/package/",
   content = root + "chrome/content/";
 fs.rmSync(root, { recursive: true, force: true });
 fs.cpSync("addon", root, { recursive: true });
-fs.cpSync("addon/chrome/locale", root + "locale", { recursive: true });
 const vendors = new Set();
-for (const name of ["host", "editor", "template"]) {
+for (const name of ["host", "template"]) {
   const bundle = await build({
     metafile: true,
-    entryPoints: [
-      name === "template"
-        ? "src/core/template.ts"
-        : name === "host"
-          ? "src/host.ts"
-          : "src/editor/index.ts",
-    ],
+    entryPoints: [name === "template" ? "src/core/template.ts" : "src/host.ts"],
     outfile: content + "scripts/" + name + ".js",
     bundle: true,
-    globalName:
-      name === "template"
-        ? "Template"
-        : name === "host"
-          ? "LiveHost"
-          : undefined,
+    globalName: name === "template" ? "Template" : "LiveHost",
     define:
       name === "template" ? { self: "globalThis", global: "globalThis" } : {},
     target: "firefox115",
@@ -50,10 +38,6 @@ for (const vendor of [...vendors].sort()) {
     .readdirSync(dir)
     .find((f) => /^(license(-mit)?|licence|copying)(\.(md|txt))?$/i.test(f));
   assert(name, "No license text found for " + vendor);
-  if (vendor === "katex")
-    notices.push(
-      "KaTeX fonts (MIT)\nCopyright (c) 2018 Khan Academy\nhttps://github.com/KaTeX/katex-fonts/blob/master/LICENSE\nSee the MIT terms immediately below.",
-    );
   notices.push(
     vendor +
       " " +
@@ -65,18 +49,6 @@ for (const vendor of [...vendors].sort()) {
   );
 }
 fs.writeFileSync(root + "THIRD-PARTY-NOTICES.txt", notices.join("\n\n"));
-const katex = "node_modules/katex/dist/";
-fs.mkdirSync(content + "fonts");
-const css = fs
-  .readFileSync(katex + "katex.min.css", "utf8")
-  .replace(/,url\([^)]+\.(woff|ttf)\) format\("[^"]+"\)/g, "");
-for (const [, path] of css.matchAll(/url\(([^)]+)\)/g)) {
-  assert(path.endsWith(".woff2"));
-  fs.copyFileSync(katex + path, content + path);
-}
-fs.writeFileSync(content + "katex.css", css);
-fs.copyFileSync("node_modules/katex/LICENSE", content + "KaTeX-LICENSE");
-
 const files = {};
 for (const path of fs.readdirSync(root, { recursive: true }).sort())
   if (
@@ -89,6 +61,11 @@ const xpi = zipSync(files, { mtime: new Date(2000, 0, 1) });
 const data = unzipSync(xpi);
 const manifest = JSON.parse(Buffer.from(data["manifest.json"]).toString());
 const zotero = manifest.applications?.zotero;
+assert(
+  !Object.keys(data).some((path) =>
+    /\/(?:editor\.|fonts\/|katex|scripts\/(?:editor|errors)\.)/i.test(path),
+  ),
+);
 assert(zotero, "Missing applications.zotero");
 assert.equal(zotero.id, "obsidian-live-note@yaojie.local");
 assert.equal(zotero.strict_min_version, "7.0");
@@ -111,25 +88,12 @@ for (const path of [
   "prefs.js",
   "THIRD-PARTY-NOTICES.txt",
   ...["en-US", "zh-CN"].map((l) => "chrome/locale/" + l + "/native.json"),
-  ...["en-US", "zh-CN"].flatMap((l) => [
-    "chrome/locale/" + l + "/obsidianlivenote.ftl",
-    "locale/" + l + "/obsidianlivenote.ftl",
-  ]),
   ...[
-    "editor.html",
     "native.css",
     "preferences.js",
     "preferences.xhtml",
     "scripts/host.js",
     "scripts/template.js",
-    "scripts/editor.js",
-    "scripts/errors.js",
-    "katex.css",
-    "editor.css",
-    ...["16", "20", "16-dark", "20-dark"].map(
-      (n) => "icons/obsidian-" + n + ".svg",
-    ),
-    ...Array.from(css.matchAll(/url\(([^)]+)\)/g), (m) => m[1]),
   ].map((p) => "chrome/content/" + p),
 ])
   assert(data[path]?.length, path);
@@ -172,8 +136,6 @@ console.log(
   dest,
   Object.keys(data).length,
   "entries",
-  Object.keys(data).filter((p) => p.endsWith("woff2")).length,
-  "fonts",
   fs.statSync(dest).size,
   "bytes",
 );

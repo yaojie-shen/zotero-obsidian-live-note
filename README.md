@@ -2,16 +2,18 @@
 
 Write in Zotero’s yellow **Notes** editor. On native save, the plugin can update the child-note section of a matching Obsidian note. Zotero remains the source of the child notes. No Markdown or vault metadata is written back into Zotero.
 
-The purple **Obsidian Live Note** icon still opens the Markdown file itself. Use that page for personal writing, manual imports and file review. Opening a child note never switches to the purple page.
+In 1.1.1 the library and PDF reader use only the native Notes editor. The separate purple sidebar button and full-width Markdown tab have been removed. For manual commands, right-click one library item and choose **Obsidian Live Note**. Edit the Markdown file itself in Obsidian.
 
-## Install or upgrade from 1.0.1
+## Install or upgrade from 1.1.0
+
+Before updating, save pending edits in the old sidebar or tabs. Resolve external-change warnings and keep a separate copy of conflicting text. The old version handles shutdown. Once it closes, the new version cannot recover a discarded buffer.
 
 1. Download the XPI from [Releases](https://github.com/Yaojie-Shen/zotero-obsidian-live/releases), or [build it locally](DEVELOPING.md).
-2. In **Tools → Plugins**, use the gear menu and choose **Install Plugin From File**. Select `zotero-obsidian-live.xpi`. Install over 1.0.1 to keep preferences. The plugin ID and update URL are unchanged.
+2. In **Tools → Plugins**, use the gear menu and choose **Install Plugin From File**. Select `zotero-obsidian-live.xpi`. Install over 1.1.0 to keep preferences. The plugin ID and update URL are unchanged.
 3. In **Settings → Obsidian Live Note**, choose the vault root containing `.obsidian`, or use **Use MarkDB** to inherit its directory. Select the root even if the papers live in a subfolder. If you only want native editing, turn off **One-way export**. Features are initially enabled and can be switched independently.
 4. In the library, select a child note in the Notes section, or open a PDF and select a child note in the yellow Notes panel. For automatic export, wait for **Verified** before editing for the first time.
 
-Native editing targets Zotero 10 on macOS. The existing manifest allows 7.0 through 10.x. Native editing depends on internal Zotero 10 interfaces. Earlier versions and other operating systems have not been validated. Vault paths must be absolute POSIX paths without symbolic links.
+Native editing targets Zotero 10 on macOS. The existing manifest allows 7.0 through 10.x. Native editing depends on internal Zotero 10 interfaces. Manual commands require Zotero’s MenuManager. Earlier versions and other operating systems have not been validated. Vault paths must be absolute POSIX paths without symbolic links.
 
 ## Write in yellow Notes
 
@@ -32,7 +34,15 @@ Zotero stores native notes as rich text. Disabling a shortcut restores Zotero’
 
 The plugin reads literal snippet definitions and variables from `.obsidian/plugins/obsidian-latex-suite/data.json`. It supports string triggers, bounded regex captures, mode and priority flags, numbered stops, defaults and visual selections. A small built-in set works without the file. It never runs JavaScript from the snippet list. The common `iden1`–`iden9` matrix shortcut has a built-in implementation. External snippet files, arbitrary callbacks, complex regular expressions, linked editing of repeated placeholders, concealment and full bracket colorization are unsupported. Reload the plugin after editing that configuration.
 
-Search reads visible Markdown files and caches their metadata. It refreshes asynchronously on searches after 20 seconds. Search by filename, relative path or YAML aliases. Paper search uses the citation key, title, author and aliases of identifiable papers. Use a distinct basename for each paper. Ordinary duplicate names insert a relative path. Selecting an alias inserts `[[target|alias]]`. Wikilinks remain literal in the native note and in exported Markdown. Selecting a result never edits or creates a target file.
+Search reads visible Markdown files and caches their metadata. It refreshes asynchronously on searches after 20 seconds. Search by filename, relative path or YAML aliases. Paper search uses the citation key, title, author and aliases of identifiable papers. Use a distinct basename for each paper. Ordinary duplicate names insert a relative path. Selecting an alias inserts `[[target|alias]]`. Selecting a result never edits or creates a target file.
+
+## Read and follow wikilinks
+
+The native editor displays `[[Sample Topic|Demo]]` as **Demo**. Click it to see **Obsidian note · Sample Topic** and **Shown as Demo**. Click the title to open the file in Obsidian. A link without an alias shows only the target. Literal links, including `[[@paper]]`, keep their brackets and aliases in saved Zotero data and Markdown. Disabling the corresponding **Wikilinks** setting reveals the source.
+
+- For literal wikilinks, **Edit** selects the target and alias inside the brackets. **Unlink** leaves the visible text. Use Zotero undo to reverse it. With the caret in the label, Shift+Tab focuses the controls, Esc dismisses them and Cmd/Ctrl+Enter opens the note. Cmd/Ctrl-click also opens it.
+- Existing Zotero hyperlinks keep their native popup and edit and unlink buttons. Supported targets include a unique vault filename, a vault-relative note path and `obsidian://open` links to that vault. A recognized hyperlink exports as a wikilink using its target and displayed text. Opening a note does not rewrite its HTML. Bare mentions stay plain text. Web and Zotero links retain their normal behavior.
+- Use vault-relative paths for duplicate names. The plugin checks filenames again before opening a local note. Embeds, heading and block references, links split across formatting runs and links inside code or equations are outside the inline display feature. If an existing export uses a different representation, reconcile it as described below.
 
 ## Configure export
 
@@ -53,13 +63,13 @@ Place the generated child notes between two distinct, named persist blocks in yo
 - Matching prefers the parent’s library and item key in an **Open in Zotero** link before the first protected block. A unique citation key or a configured MarkDB item-key pattern can also identify a file. Missing or ambiguous matches pause export.
 - A first read compares the import area with the current rendered child notes. It tolerates differences in newline style and blank lines at the boundaries. On a match, it remembers the verified hash in memory. Successful writes also persist the hash and child keys in the Zotero profile. Timestamps alone never authorize replacement.
 - The template receives saved child notes and their tags. Use the template to decide which notes to display. For each referenced annotation image, emit a wiki embed using its `imageRelativePath`. Missing images are copied from Zotero without overwriting existing files.
-- **Paused** means review is needed. Back up personal edits, compare the existing import area with **Copy proposed text** when available, and reconcile only that area in the Markdown file. Keep personal text in a persist block. Use **Recheck** to compare again. Recheck does not force a write. For a missing target, import it explicitly in Obsidian or use the purple page. For deleted or empty children, restore them or intentionally reconcile the Markdown yourself.
+- **Paused** means review is needed. Back up personal edits, compare the existing import area with **Copy proposed text** when available, and reconcile only that area in the Markdown file. Keep personal text in a persist block. Use **Recheck** to compare again. Recheck does not force a write. For a missing target, import it explicitly in Obsidian or use **Create Obsidian Note…** in the library item menu. For deleted or empty children, restore them or intentionally reconcile the Markdown yourself.
 - Before replacement the plugin verifies a full-file backup under `obsidian-live` in the Zotero profile. Backup names start with the library ID and parent item key. To recover, disable automatic export and compare the appropriate backed-up Markdown with the current file before restoring. These local snapshots contain private notes and are not pruned automatically.
-- The writer stages a neighboring temporary file and checks the original bytes again before rename. Another process could still change the file between that check and replacement. Avoid simultaneous edits during export. Close or save dirty purple editors first.
+- The writer stages a neighboring temporary file and checks the original bytes again before rename. Another process could still change the file between that check and replacement. Avoid simultaneous edits during export.
 
-## Vault options and the purple page
+## Vault options
 
-Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an absolute vault path using Zotero’s Config Editor. The plugin reads each option first under `extensions.zotero.obsidianlive.`, then under `extensions.zotero.mdbc.`. Rescan after changing settings.
+Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an absolute vault path using Zotero’s Config Editor. The plugin reads each option first under `extensions.zotero.obsidianlive.`, then under `extensions.zotero.mdbc.`. Manual commands scan the vault on each invocation.
 
 | Option | Behavior |
 | --- | --- |
@@ -68,21 +78,21 @@ Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an
 | `yamlkeyword`, `zotkeyregexp` | Default YAML key is `citekey`. The first regexp group identifies the Zotero item key. |
 | `obsidianresolvewithfile`, `obsidianvaultname` | Enable vault and relative file addressing, or use absolute path addressing. The vault name defaults to the folder name. |
 
-Select a regular item or open its PDF, then click the purple Obsidian icon in the right sidebar. Use Info or another native icon to leave the editor. The properties list contains no embedded editor. Use the filename menu to switch matches. Click a rendered line to edit its Markdown. Use the disclosure arrow to fold a callout, **Edit** to change its source, and **Live** to switch to Source. Click an image to enlarge it. A cache miss triggers a debounced retry at most once every 30 seconds across panes. **Rescan Vault** bypasses the cooldown. Unreadable files and folders are skipped. Opening the same file again reuses its tab in that window. Hidden folders are skipped. Use explicit vault-relative paths for duplicate attachment names.
+## Library item menu
 
-Edits save after 600 ms, on blur, on item change, or with Cmd/Ctrl+S. Saves compare the complete on-disk text with the loaded snapshot and use an adjacent temporary file for atomic replacement. If the file changes externally while dirty, resolve the banner before closing. Reload discards local edits. Overwrite replaces the external version. An atomic rename cannot prevent a separate writer from racing between the final read and replacement. The pane and tab synchronize through disk.
+Right-click one regular item, child note or child attachment and choose **Obsidian Live Note**. All three commands use the parent item. They work independently of automatic export. Wait for Zotero to finish saving before a manual import.
 
-## Manual creation and full refresh on the purple page
+| Command | Effect |
+| --- | --- |
+| **Open in Obsidian** | Open the uniquely matched file using the configured Obsidian URI mode. No file is created. |
+| **Create Obsidian Note…** | Confirm the destination for an unmatched item with a citation key. Existing matches, output collisions and unsafe paths stop creation. |
+| **Refresh Entire Note from Zotero…** | Confirm a full template refresh of a matched file. It replaces **everything outside persist blocks**, including metadata and personal edits there. It preserves named blocks byte-for-byte and verifies a full backup first. |
 
-Selecting an unmatched item only shows its citation key, vault folder and child-note counts. **Create Obsidian Note** requires a citation key and a configured vault. It opens an existing target without replacing it. A new note opens with the insertion point inside `exampleBlock`. Click **Write personal notes…** to enter an empty block, including notes imported with adjacent markers.
+Creation and refresh default to Cancel. Manual full refresh can replace an unverified import, so compare edits first. A previous verified baseline still protects a changed import area or removed child. Refresh requires matching protected content. Incomplete, nested, duplicate or reordered markers stop the operation. A timestamp change alone does not trigger a write. Use the profile backup for recovery.
 
-The plugin reads the first export format from `.obsidian/plugins/obsidian-zotero-desktop-connector/data.json` and loads its Nunjucks template from the vault on each import. Provide a template and the path settings needed for the operation. The template must exist. Use vault-relative paths without traversal or symlinks.
+Manual export reads the first format in the selected vault. It stops if a required field is missing.
 
-**Sync from Zotero** is an explicit full refresh. It saves pending edits and refreshes the current Markdown file. A dot indicates newer item or child-note timestamps or unreflected child text. PDF image annotations use cached PNGs named by annotation key and never replace existing files. The plugin never writes the Markdown document to Zotero.
-
-Keep personal writing inside `%% begin exampleBlock %%` and `%% end exampleBlock %%`. A refresh replaces generated text, including edits outside persist blocks. Click **Undo** or press Cmd/Ctrl+Z immediately to reverse it in the open editor. Missing, duplicate or incomplete required markers stop sync. Existing named blocks survive refresh byte-for-byte. For subsequent imports in Obsidian, keep the matching persist tags in the Zotero Integration template.
-
-Nunjucks, Moment, Turndown, KaTeX and its fonts are bundled offline. Templates execute in a separate unprivileged Gecko sandbox with serialized data. This supports the single-file Markdown export workflow. External template loaders, PDF extraction and OCR are unavailable.
+Nunjucks, Moment, Turndown and YAML are bundled offline. Zotero provides the native rich-text and math renderers. Templates execute in a separate unprivileged Gecko sandbox with serialized data. Only single-file templates are supported. External template loaders, PDF extraction and OCR are unavailable.
 
 ## Further reading
 

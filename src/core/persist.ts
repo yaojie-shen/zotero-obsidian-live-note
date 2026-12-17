@@ -75,15 +75,3 @@ export function finish(rendered: string, previous?: string, now = new Date()) {
     if (after.get(key) !== value) throw Error("Cannot safely retain " + key);
   return result;
 }
-
-export function outsideNotes(text: string) {
-  return text
-    .replace(importPattern, "")
-    .replace(persistPattern, "")
-    .replace(/^---\r?\n[\s\S]*?^---[ \t]*\r?$/m, "")
-    .replace(
-      /^> \[!(?:info|abstract)\]- (?:Metadata|Abstract)\r?$(?:\n>[^\n]*)*/gm,
-      "",
-    )
-    .trim();
-}

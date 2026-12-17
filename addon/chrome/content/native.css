@@ -126,3 +126,93 @@ html.olv-style #editor-container .editor .editor-core {
 .olv-style .primary-editor .katex {
   font-size: 1.1em;
 }
+.olv-syntax {
+  font-size: 0;
+  letter-spacing: 0;
+}
+.olv-wiki {
+  cursor: pointer;
+  color: var(--olv-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+.olv-card,
+.popup-container .popup.olv-native-link {
+  display: flex;
+  align-items: center;
+  position: fixed;
+  box-sizing: border-box;
+  z-index: 999;
+  left: var(--olv-x) !important;
+  top: var(--olv-y) !important;
+  max-width: var(--olv-width, calc(100vw - 16px)) !important;
+  max-height: var(--olv-height, 60vh);
+  overflow-y: auto;
+  min-width: 0;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid var(--fill-quarternary);
+  border-radius: 9px;
+  padding: 6px;
+  box-shadow: 0 4px 16px #0002;
+  font: 12px system-ui;
+}
+.popup-container .popup.olv-native-link::before,
+.popup-container .popup.olv-native-link::after {
+  display: none;
+}
+.olv-native-link .link {
+  width: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.olv-native-link .link a {
+  display: block;
+  color: var(--olv-accent);
+  font-size: 0;
+  text-decoration: none;
+  padding: 2px 6px;
+}
+.olv-native-link .link a::before {
+  content: attr(data-title);
+  display: block;
+  font: 550 13px/1.4 system-ui;
+}
+.olv-native-link .link a:not([data-alias=""])::after {
+  display: block;
+  content: attr(data-alias);
+}
+.olv-card small,
+.olv-native-link .link a::after {
+  display: block;
+  color: var(--fill-secondary);
+  font: 12px/1.45 system-ui;
+}
+.olv-card button {
+  border: none;
+  background: transparent;
+  padding: 5px 7px;
+  cursor: pointer;
+  border-radius: 5px;
+  white-space: nowrap;
+  font: inherit;
+  color: inherit;
+}
+.olv-card button:first-child,
+.olv-native-link .link a::before,
+.olv-native-link .link a::after {
+  min-width: 0;
+  max-width: 21em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.olv-card button:first-child {
+  flex: 1 1 auto;
+  color: var(--olv-accent);
+  font: 550 13px/1.4 system-ui;
+}
+.olv-card button:hover,
+.olv-native-link .link a:hover {
+  background: var(--olv-tint);
+}

@@ -228,3 +228,24 @@ test("recognizes the identity shortcut without evaluating callbacks", () => {
   expect(expansion(suite.rules, "pmat", "n")).toBeUndefined();
   expect(expansion(fallback.rules, "dm", "t")?.text).toBe("$$\n\n$$");
 });
+
+test("link destinations are checked again without rereading note bodies", async () => {
+  const paths = ["/v/Example.md"];
+  const z = {
+    Prefs: { get: (k: string) => (k === "mdbc.sourcedir" ? "/v" : undefined) },
+    File: { pathToFile: () => ({ isSymlink: () => false }) },
+  };
+  let reads = 0;
+  const files = catalog(z, {
+    getChildren: async () => paths,
+    stat: async () => ({ type: "regular", lastModified: 1, size: 1 }),
+    readUTF8: async () => {
+      reads++;
+      return "";
+    },
+  });
+  expect((await files.entries()).length).toBe(1);
+  paths.push("/v/folder/Example.md");
+  expect((await files.references()).length).toBe(2);
+  expect(reads).toBe(1);
+});

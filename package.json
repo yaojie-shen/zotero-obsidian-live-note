@@ -1,37 +1,28 @@
 {
   "name": "zotero-obsidian-live",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run tests",
-    "browser": "node browser.mjs"
+    "test": "vitest run tests"
   },
   "dependencies": {
-    "@codemirror/commands": "^6.11.2",
-    "@codemirror/lang-markdown": "^6.5.2",
-    "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.3",
-    "@types/markdown-it": "^14.2.0",
-    "@types/node": "^26.6.12",
-    "codemirror": "^6.0.2",
-    "esbuild": "^0.28.2",
-    "fflate": "^0.8.4",
-    "katex": "^0.19.1",
-    "markdown-it": "^15.1.0",
     "moment": "^2.31.0",
     "nunjucks": "^3.2.4",
-    "playwright-core": "^1.66.0",
-    "prettier": "^3.10.3",
     "turndown": "^7.2.5",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.2",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@mixmark-io/domino": "^2.3.0",
+    "@types/node": "^26.6.12",
     "@types/nunjucks": "^3.2.7",
-    "@types/turndown": "^5.0.6"
+    "@types/turndown": "^5.0.6",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "prettier": "^3.10.3",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }

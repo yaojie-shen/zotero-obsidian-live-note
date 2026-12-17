@@ -95,6 +95,8 @@ export function record(c: Config, path: string, text: string) {
   };
 }
 export type Entry = ReturnType<typeof record>;
+export type Reference = Pick<Entry, "path" | "rel" | "name">;
+export class NoMatch extends Error {}
 export function choose(entries: Entry[], identity: string, cite: string) {
   entries = entries.filter((e) => e.eligible);
   const exact = entries.filter((e) => e.links.includes(identity));
@@ -105,12 +107,10 @@ export function choose(entries: Entry[], identity: string, cite: string) {
           e.legacy.includes(identity.split("/").pop()!) ||
           (cite && e.keys.some((k) => k.toLowerCase() === cite.toLowerCase())),
       );
-  if (candidates.length !== 1)
-    throw Error(
-      candidates.length
-        ? msg("Multiple matches. Check for duplicates.")
-        : msg("No match. Check Open in Zotero and MarkDB."),
-    );
+  if (!candidates.length)
+    throw new NoMatch(msg("No match. Check Open in Zotero and MarkDB."));
+  if (candidates.length > 1)
+    throw Error(msg("Multiple matches. Check for duplicates."));
   const e = candidates[0];
   if (
     e.ambiguousURI ||
@@ -149,7 +149,12 @@ export function catalog(z: any, io: CatalogIO) {
     updated = 0,
     root = "";
   let scanning: Promise<void> | undefined;
-  async function scan(c: Config, strict: boolean) {
+  async function scan(
+    c: Config,
+    mode: "search" | "match" | "names",
+    names?: Reference[],
+  ) {
+    const strict = mode !== "search";
     const next = new Map<string, { stamp: string; entry: Entry }>();
     async function visit(dir: string) {
       const paths: string[] = await io.getChildren(dir),
@@ -176,10 +181,16 @@ export function catalog(z: any, io: CatalogIO) {
                 folders.push(p);
                 continue;
               }
+              if (stat.type !== "regular" || !/\.md$/i.test(base)) continue;
+              if (names)
+                names.push({
+                  path: p,
+                  rel: p.slice(c.root.length + 1, -3),
+                  name: base.slice(0, -3),
+                });
               if (
-                stat.type !== "regular" ||
-                !/\.md$/i.test(base) ||
-                (strict && c.customFilter && !c.filter.test(base))
+                mode === "names" ||
+                (mode === "match" && c.customFilter && !c.filter.test(base))
               )
                 continue;
               const stamp = stat.lastModified + ":" + stat.size;
@@ -211,8 +222,22 @@ export function catalog(z: any, io: CatalogIO) {
   return {
     symlink,
     configured: () => !!config(z).root,
-    async match(c: Config, identity: string, cite: string) {
-      const fresh = await scan(c, true);
+    // Opening a link must not rely on a cached uniqueness decision. The
+    // export scan collects the same names without a second directory walk.
+    async references() {
+      const c = config(z);
+      if (!c.root) return [];
+      const names: Reference[] = [];
+      await scan(c, "names", names);
+      return c.root === config(z).root ? names : [];
+    },
+    async match(
+      c: Config,
+      identity: string,
+      cite: string,
+      names?: Reference[],
+    ) {
+      const fresh = await scan(c, "match", names);
       for (const [path, row] of fresh) cache.set(path, row);
       return choose(
         Array.from(fresh.values(), (v) => v.entry),
@@ -231,7 +256,7 @@ export function catalog(z: any, io: CatalogIO) {
         cache.clear();
       }
       if (Date.now() - updated > 20000 && !scanning) {
-        scanning = scan(c, false)
+        scanning = scan(c, "search")
           .then((result) => {
             if (root !== c.root) return;
             cache = result;

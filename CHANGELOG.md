@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1
+
+- Use yellow Notes as the sole editor in the library and PDF reader. Remove the purple navigation button, overlay, standalone Markdown tab, frame messaging and editor-only dependencies. Settings and plugin branding remain.
+- Move Open in Obsidian, creation and full refresh to the library item context menu. Creation and full refresh require confirmation. Refresh verifies a backup and preserves named blocks. Automatic export remains limited to verified import areas.
+- Show wikilink labels inline and identify Obsidian targets and aliases in a single popup. Keep literal Markdown intact and recognize existing native links to uniquely matched notes. Preserve Zotero links when converting child HTML.
+- Keep link actions and the export warning within narrow note panes. Localize menu and link controls in English and Simplified Chinese.
+
 ## 1.1.0
 
 - Enhance native child notes in the library and PDF reader with optional typography, Markdown shortcuts, math snippets and wikilink completion.
