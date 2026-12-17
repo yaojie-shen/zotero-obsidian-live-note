@@ -407,6 +407,8 @@ function controls() {
   (el("#create") as HTMLButtonElement).disabled = busy || !enabled;
   (el("#refresh") as HTMLButtonElement).disabled = busy;
 }
+// Keep a small history of reading positions without retaining note contents.
+const positions = new Map<string, ReturnType<EditorView["scrollSnapshot"]>>();
 const editor = {
   tab() {
     el("#tab").hidden = true;
@@ -457,7 +459,15 @@ const editor = {
     const same = file === path && !!file,
       top = view.scrollDOM.scrollTop;
     active = same && active;
-    if (!same) folds.clear();
+    if (!same) {
+      folds.clear();
+      if (path) {
+        positions.delete(path);
+        positions.set(path, view.scrollSnapshot());
+        if (positions.size > 32)
+          positions.delete(positions.keys().next().value!);
+      }
+    }
     assets.clear();
     path = file;
     select.replaceChildren(
@@ -488,7 +498,9 @@ const editor = {
           : 0,
       ),
     );
-    view.scrollDOM.scrollTop = same ? top : 0;
+    const snapshot = !same && positions.get(file);
+    if (snapshot) view.dispatch({ effects: snapshot });
+    else view.scrollDOM.scrollTop = same ? top : 0;
   },
   status(msg: string, conflict = false) {
     el("#status").dataset.state = msg;

@@ -98,8 +98,11 @@ test.each([1, 5])(
         ["content", "obsidianlivenote", rootURI + "chrome/content/"],
       ]),
     );
-    expect(host.start).toHaveBeenCalledOnce();
-    if (reason === 1) api.onMainWindowLoad({ window });
+    if (reason === 1) {
+      expect(host.start).not.toHaveBeenCalled();
+      api.onMainWindowLoad({ window });
+    }
+    expect(host.start).toHaveBeenCalledExactlyOnceWith(window);
     expect(insertFTLIfNeeded).toHaveBeenCalledWith("obsidianlivenote.ftl");
     await api.shutdown();
     expect(host.shutdown).toHaveBeenCalledOnce();
@@ -120,13 +123,15 @@ test.each(["Zotero", "Components", "Services", "IOUtils"])(
 );
 
 test("a failed host startup reports the error and releases chrome once", async () => {
-  const { api, host, debug, destruct } = bootstrap();
+  const { api, host, debug, destruct } = bootstrap([{}]);
   host.start.mockImplementation(() => {
-    throw Error("section rejected");
+    throw Error("navigation unavailable");
   });
-  await expect(api.startup({ rootURI }, 5)).rejects.toThrow("section rejected");
+  await expect(api.startup({ rootURI }, 5)).rejects.toThrow(
+    "navigation unavailable",
+  );
   expect(debug).toHaveBeenCalledWith(
-    "[ObsidianLiveNote] startup failed: Error: section rejected",
+    "[ObsidianLiveNote] startup failed: Error: navigation unavailable",
   );
   await api.shutdown();
   expect(destruct).toHaveBeenCalledOnce();

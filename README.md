@@ -4,7 +4,7 @@ Edit a linked Markdown note in Zotero’s Item Pane or open it in a full-width t
 
 ## Installation and use
 
-Build with `npm ci && npm run build` on Node 24 or newer. In Zotero’s Plugins window, choose **Install Plugin From File** and select `dist/zotero-obsidian-live.xpi`. The build never installs the plugin. The target is Zotero 10.0.9. The declared compatibility range is 7.0 through 10.x.
+Build with `npm ci && npm run build` on Node 24 or newer. In Zotero’s Plugins window, choose **Install Plugin From File** and select `dist/zotero-obsidian-live.xpi`. The build never installs the plugin. The target is Zotero 10.0.11. The declared compatibility range is 7.0 through 10.x.
 
 Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an absolute vault path using Zotero’s Config Editor. The plugin reads each option first under `extensions.zotero.obsidianlive.`, then under `extensions.zotero.mdbc.`. Rescan after changing settings.
 
@@ -15,7 +15,7 @@ Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an
 | `yamlkeyword`, `zotkeyregexp` | Default YAML key is `citekey`. The first regexp group identifies the Zotero item key. |
 | `obsidianresolvewithfile`, `obsidianvaultname` | Enable vault and relative file addressing, or use absolute path addressing. The vault name defaults to the folder name. |
 
-Select a regular item or open its PDF. Use the filename menu to switch matches. Click a rendered line to edit its Markdown. Use the disclosure arrow to fold a callout, **Edit** to change its source, and **Live** to switch to Source. Click an image to enlarge it. A cache miss triggers a debounced retry at most once every 30 seconds across panes. **Rescan Vault** bypasses the cooldown. Unreadable files and folders are skipped. Opening the same file again reuses its tab in that window. Hidden folders are skipped. Use explicit vault-relative paths for duplicate attachment names.
+Select a regular item or open its PDF, then click the purple Obsidian icon in the right sidebar. Use Info or another native icon to leave the editor. The properties list contains no embedded editor. Use the filename menu to switch matches. Click a rendered line to edit its Markdown. Use the disclosure arrow to fold a callout, **Edit** to change its source, and **Live** to switch to Source. Click an image to enlarge it. A cache miss triggers a debounced retry at most once every 30 seconds across panes. **Rescan Vault** bypasses the cooldown. Unreadable files and folders are skipped. Opening the same file again reuses its tab in that window. Hidden folders are skipped. Use explicit vault-relative paths for duplicate attachment names.
 
 Edits save after 600 ms, on blur, on item change, or with Cmd/Ctrl+S. Saves compare the complete on-disk text with the loaded snapshot and use an adjacent temporary file for atomic replacement. If the file changes externally while dirty, resolve the banner before closing. Reload discards local edits. Overwrite replaces the external version. An atomic rename cannot prevent a separate writer from racing between the final read and replacement. The pane and tab synchronize through disk.
 

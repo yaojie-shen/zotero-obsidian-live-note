@@ -14,7 +14,7 @@ export async function hostTest(browser) {
     if (path === "/")
       return route.fulfill({
         contentType: "text/html",
-        body: '<!doctype html><div id="body"></div>',
+        body: '<!doctype html><style>.btn{width:28px;height:28px}</style><div id="zotero-item-pane-content" style="width:400px;height:80vh"></div><item-pane-sidenav id="zotero-view-item-sidenav"><button data-pane="info">Info</button><div class="highlight-notes-active"></div></item-pane-sidenav>',
       });
     return route.fulfill({ path: "dist/package/chrome/content" + path });
   });
@@ -40,6 +40,7 @@ export async function hostTest(browser) {
       window.scans = 0;
       window.root = "/v";
       window.Zotero_Tabs = {
+        selectedID: "zotero-pane",
         select: (id) => (window.selectedTab = id),
         add: ({ onClose, data }) => {
           if (!data?.itemID) throw Error("Missing tab data");
@@ -95,6 +96,7 @@ export async function hostTest(browser) {
           e.stopImmediatePropagation();
       });
       window.Zotero = {
+        Notifier: { registerObserver: () => 1, unregisterObserver: () => {} },
         debug: (message) => messages.push(message),
         launchURL: (url) => {
           window.launched = url;
@@ -126,15 +128,6 @@ export async function hostTest(browser) {
           if (String(e).includes("iframe error: synthetic"))
             return iframeErrors.push(String(e));
           throw e;
-        },
-        ItemPaneManager: {
-          registerSection: (s) => {
-            window.section = s;
-            return "registered";
-          },
-          unregisterSection: (s) => {
-            window.unregistered = s;
-          },
         },
       };
       window.selectItem = (id) => {
@@ -168,16 +161,12 @@ export async function hostTest(browser) {
           itemType: "preprint",
           libraryID: 1,
         };
-        const args = {
+        const deck = document.querySelector("#zotero-item-pane-content");
+        deck.selectedIndex = 1;
+        document.querySelector("item-pane-sidenav").container = {
           item: { isAttachment: () => true, parentItem },
-          body: document.querySelector("#body"),
-          setEnabled: (b) => {
-            if (!b) throw Error("Disabled");
-          },
         };
-        section.onItemChange(args);
-        section.onRender(args);
-        section.onAsyncRender(args);
+        deck.textContent = id;
       };
     },
     {
@@ -198,17 +187,18 @@ export async function hostTest(browser) {
       .replace("chrome://obsidianlivenote/content/", "http://localhost/"),
   });
   await page.evaluate(() => {
-    LiveHost.start();
+    LiveHost.start(window);
     selectItem("one");
   });
-  const frame = page.frameLocator("#body iframe");
+  assert.equal(await page.locator("iframe").count(), 0);
+  await page.locator(".obsidian-live-nav button").click();
+  const frame = page.frameLocator("#obsidian-live-page iframe");
   await frame.locator("h1").waitFor();
   const pane = page.frame({ url: /editor\.html#/ });
   await page.waitForFunction(() =>
     messages.some((m) => m.includes("note loaded:")),
   );
   assert.deepEqual(await page.evaluate(() => window.messages), [
-    "[ObsidianLiveNote] section registered: registered",
     "[ObsidianLiveNote] pane created (sidebar)",
     "[ObsidianLiveNote] iframe ready (sidebar)",
     "[ObsidianLiveNote] vault indexed: 5 files, 2 citation keys, 0 item keys",
@@ -345,7 +335,9 @@ export async function hostTest(browser) {
     "No linked note",
   );
   assert(await frame.locator("select option:checked").isDisabled());
-  await page.locator("#body iframe").screenshot({ path: ".tmp/empty.png" });
+  await page
+    .locator("#obsidian-live-page iframe")
+    .screenshot({ path: ".tmp/empty.png" });
   await page.evaluate(() => (disk["/v/@new.md"] = "newly imported"));
   await pane.waitForFunction(() => editor.text() === "newly imported");
   assert.equal(
@@ -516,10 +508,22 @@ export async function hostTest(browser) {
   console.log(
     "Toolbar placeholder and static callout links, checkbox, Edit and click-to-edit OK",
   );
+  await page.locator("[data-pane=info]").click();
+  assert(await page.locator("#zotero-item-pane-content").isVisible());
+  assert(await page.locator("#obsidian-live-page").isHidden());
+  await page.locator(".obsidian-live-nav button").click();
+  assert(
+    await page.evaluate(
+      () => original === document.querySelector("#obsidian-live-page iframe"),
+    ),
+  );
   await page.evaluate(() => LiveHost.shutdown());
   assert(
     await page.evaluate(
-      () => unregistered === "registered" && !document.querySelector("iframe"),
+      () =>
+        !document.querySelector(
+          ".obsidian-live-nav, #obsidian-live-page, iframe",
+        ),
     ),
   );
   assert.deepEqual(errors, []);

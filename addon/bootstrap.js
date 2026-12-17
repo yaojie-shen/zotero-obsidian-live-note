@@ -19,8 +19,7 @@ async function startup({ rootURI, version }, reason) {
     await loadHost(rootURI, Zotero);
   } catch (error) {
     debug("startup failed: " + error);
-    chromeHandle?.destruct();
-    chromeHandle = null;
+    await shutdown();
     throw error;
   }
 }
@@ -92,9 +91,8 @@ async function loadHost(rootURI, Zotero) {
       ignoreCache: true,
     },
   );
-  for (const window of Zotero.getMainWindows()) onMainWindowLoad({ window });
-  scope.LiveHost.start();
   host = scope.LiveHost;
+  for (const window of Zotero.getMainWindows()) onMainWindowLoad({ window });
 }
 function onMainWindowLoad({ window }) {
   if (window.closed) return;
@@ -108,6 +106,7 @@ function onMainWindowLoad({ window }) {
     );
     return;
   }
+  host?.start(window);
   window.MozXULElement?.insertFTLIfNeeded?.("obsidianlivenote.ftl");
 }
 function onMainWindowUnload({ window }) {

@@ -14,9 +14,7 @@ declare function renderTemplate(json: string): string;
 declare const Zotero: any, IOUtils: any, Services: any;
 const base = "chrome://obsidianlivenote/content/";
 const frames = new Map<HTMLElement, Pane>();
-let vault: Vault | undefined,
-  scanning: Promise<Vault> | undefined,
-  section: string;
+let vault: Vault | undefined, scanning: Promise<Vault> | undefined;
 let nextAutomaticScan = 0;
 function debug(message: string) {
   Zotero.debug("[ObsidianLiveNote] " + message);
@@ -98,12 +96,9 @@ class Pane {
       "http://www.w3.org/1999/xhtml",
       "iframe",
     ) as HTMLIFrameElement);
-    if (tab) frame.setAttribute("flex", "1");
+    frame.setAttribute("flex", "1");
     frame.style.cssText =
-      "border:0;width:100%;display:block;min-width:0;" +
-      (tab
-        ? "height:100%;flex:1"
-        : "height:clamp(360px,70vh,1200px);resize:vertical;overflow:auto");
+      "border:0;width:100%;height:100%;display:block;min-width:0;min-height:0;flex:1";
     // Listen before attaching the frame. Gecko can omit the HTML load event
     // in XUL, and the first ready message may race frame initialization.
     w.addEventListener("message", this.onMessage);
@@ -570,45 +565,171 @@ function target(item: any) {
       ? item.parentItem
       : null;
 }
-function mount({ body, item }: any) {
-  const regular = target(item);
-  if (regular) (frames.get(body) || new Pane(body)).show(regular);
-}
-function icon(which: string, size: number) {
-  const path = base + "icons/obsidian-" + size;
-  return {
-    l10nID: "obsidian-live-note-" + which,
-    icon: path + ".svg",
-    darkIcon: path + "-dark.svg",
-  };
-}
-export function start() {
-  section = Zotero.ItemPaneManager.registerSection({
-    paneID: "obsidian-live-note",
-    pluginID: "obsidian-live-note@yaojie.local",
-    sidenav: { ...icon("sidenav", 20), orderable: true },
-    header: icon("header", 16),
-    onItemChange: (args: any) => {
-      const t = target(args.item);
-      args.setEnabled(Boolean(t));
-      if (t && frames.has(args.body)) mount(args);
-      else if (!t) frames.get(args.body)?.sync("save");
+// Zotero owns both decks' selectedIndex values (and maps them to hard-coded
+// mode names). Keep those intact and share one editor across both sidebars.
+const windows = new Map<any, () => void>();
+export function start(w: any) {
+  if (windows.has(w)) return;
+  const doc: Document = w.document;
+  const body = doc.createElementNS("http://www.w3.org/1999/xhtml", "div");
+  body.style.cssText = "position:fixed;z-index:5;overflow:hidden;display:none";
+  body.id = "obsidian-live-page";
+  doc.documentElement.append(body);
+  let current: HTMLElement | undefined;
+  const cleanups: (() => void)[] = [];
+  const refreshers: (() => void)[] = [];
+  // XUL keeps background tabs laid out. ResizeObserver alone cannot tell
+  // when the library is covered by a reader or full-width editor tab.
+  const tabs = Zotero.Notifier.registerObserver(
+    {
+      notify(action: string) {
+        if (action === "select") for (const refresh of refreshers) refresh();
+      },
     },
-    onRender: mount,
-    onAsyncRender: async (args: any) => mount(args),
-    onDestroy: ({ body }: any) => frames.get(body)?.dispose(),
+    ["tab"],
+    "ObsidianLiveNote",
+  );
+  const update = () => {
+    for (const nav of doc.querySelectorAll<any>(
+      "#zotero-view-item-sidenav, #zotero-context-pane-sidenav",
+    )) {
+      const library = nav.id === "zotero-view-item-sidenav";
+      const deck = doc.getElementById(
+        library ? "zotero-item-pane-content" : "zotero-context-pane-deck",
+      );
+      const notes = nav.querySelector(".highlight-notes-active");
+      if (!deck || !notes || nav.querySelector(".obsidian-live-nav")) continue;
+      const wrapper = doc.createElementNS(
+        body.namespaceURI,
+        "div",
+      ) as HTMLElement;
+      wrapper.className = "pin-wrapper obsidian-live-nav";
+      const button = doc.createElementNS(
+        body.namespaceURI,
+        "button",
+      ) as HTMLButtonElement;
+      button.className = "btn";
+      button.title = "Obsidian Live Note";
+      button.setAttribute("aria-label", button.title);
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-controls", body.id);
+      button.setAttribute("data-l10n-id", "obsidian-live-note-sidenav");
+      button.style.cssText =
+        'background-image:url("' +
+        base +
+        'icons/obsidian-20.svg");background-position:center;background-repeat:no-repeat;background-size:20px;border:0';
+      wrapper.append(button);
+      // Native render toggles the divider immediately preceding Notes.
+      notes.after(wrapper);
+      let previousVisibility: string | undefined;
+      const reveal = () => {
+        if (previousVisibility === undefined) return;
+        deck.style.visibility = previousVisibility;
+        previousVisibility = undefined;
+      };
+
+      const refresh = () => {
+        const item = target(nav.container?.item);
+        const valid = !!item && (!library || (deck as any).selectedIndex === 1);
+        wrapper.hidden = !valid;
+        const rect = deck.getBoundingClientRect();
+        const active =
+          current === deck &&
+          library === (w.Zotero_Tabs.selectedID === "zotero-pane") &&
+          valid &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          !nav.hidden &&
+          !nav._collapsed;
+        if (current === deck) {
+          if (active) {
+            Object.assign(body.style, {
+              display: "block",
+              left: rect.left + "px",
+              top: rect.top + "px",
+              width: rect.width + "px",
+              height: rect.height + "px",
+            });
+            (frames.get(body) || new Pane(body)).show(item);
+          } else {
+            if (body.style.display !== "none") {
+              body.style.display = "none";
+              frames.get(body)?.sync("save");
+            }
+            if (!valid) current = undefined;
+          }
+        }
+        if (active && previousVisibility === undefined) {
+          previousVisibility = deck.style.visibility;
+          deck.style.visibility = "hidden";
+        } else if (!active) reveal();
+        wrapper.classList.toggle("highlight", active);
+        button.setAttribute("aria-selected", String(active));
+      };
+      const leave = (e: Event) => {
+        if (
+          (e as MouseEvent).button !== 0 ||
+          current !== deck ||
+          !(e.target as Element).closest("[data-pane]")
+        )
+          return;
+        current = undefined;
+        body.style.display = "none";
+        frames.get(body)?.sync("save");
+        refresh();
+      };
+      button.onclick = () => {
+        if (nav._contextNotesPaneVisible) nav._contextNotesPaneVisible = false;
+        if (nav._collapsed) nav._collapsed = false;
+        current = deck;
+        refresh();
+      };
+      nav.addEventListener("click", leave, true);
+      const resize = new w.ResizeObserver(refresh);
+      resize.observe(deck);
+      resize.observe(nav);
+      w.addEventListener("resize", refresh);
+      const observer = new w.MutationObserver(refresh);
+      observer.observe(deck, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["selectedIndex", "selectedindex"],
+      });
+      observer.observe(nav, { attributes: true, attributeFilter: ["hidden"] });
+      refresh();
+      refreshers.push(refresh);
+      cleanups.push(() => {
+        observer.disconnect();
+        resize.disconnect();
+        w.removeEventListener("resize", refresh);
+        nav.removeEventListener("click", leave, true);
+        reveal();
+        wrapper.remove();
+      });
+      if (cleanups.length === 2) init.disconnect();
+    }
+  };
+  const init = new w.MutationObserver(update);
+  init.observe(doc.documentElement, { childList: true, subtree: true });
+  update();
+  windows.set(w, () => {
+    init.disconnect();
+    Zotero.Notifier.unregisterObserver(tabs);
+    for (const cleanup of cleanups) cleanup();
+    body.remove();
   });
-  if (!section) throw Error("Zotero rejected the Obsidian Live Note section");
-  debug("section registered: " + section);
 }
 export function unload(w: any) {
   for (const p of frames.values()) if (p.win === w) p.dispose();
+  windows.get(w)?.();
+  windows.delete(w);
 }
 export async function shutdown() {
   for (const p of [...frames.values()]) {
     p.dispose();
     if (p.tab) p.win.Zotero_Tabs.close(p.tab);
   }
-  Zotero.ItemPaneManager.unregisterSection(section);
+  for (const w of windows.keys()) unload(w);
   await queue;
 }

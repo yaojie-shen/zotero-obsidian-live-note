@@ -28,6 +28,7 @@
 body {
   margin: 0;
   height: 100vh;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -106,6 +107,7 @@ main {
 .cm-editor .cm-scroller {
   font: inherit;
   overflow: auto;
+  overscroll-behavior: contain;
   display: block;
 }
 .cm-content {
@@ -260,8 +262,8 @@ pre,
 .katex {
   white-space: nowrap;
 }
-p:has(.katex) {
-  overflow-x: auto;
+.katex:not(.katex-display .katex) {
+  white-space: normal;
 }
 table {
   border-collapse: collapse;
