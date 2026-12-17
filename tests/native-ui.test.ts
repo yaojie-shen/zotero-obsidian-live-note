@@ -368,6 +368,10 @@ test.each([
   "$2 + x\\$ ",
   "Price $25, ratio $2 + x ",
   "Cost $25 each$ x + y ",
+  "Cost $25 each!$ x + y ",
+  "Cost $25!$ x + y ",
+  "价格$25 元$甲,乙 \\in S ",
+  "Cost $25 each$甲,乙 \\in S ",
   "价格 $25 每件$甲 + 乙 ",
   "Price $25, ratio $2 + x$ then $4 − y ",
   "$$2 + x ",
@@ -730,6 +734,53 @@ test.each(["2 x", "2 xy", "2.5 α", "1,250.50 x2", "2 x!", "2 + x"])(
     }
   },
 );
+
+const numericExpressions = [
+  "2 x",
+  "2 xy",
+  "2.5 α",
+  "1,250.50 x2",
+  "2 x\u0302",
+  "2 x!",
+  "2!",
+  "2 + x",
+];
+
+test.each(numericExpressions)(
+  "a closed numeric expression %j takes precedence over later Han prose",
+  (body) => {
+    const first = "已知$" + body + "$";
+    const price =
+      first +
+      "的值，x=3 时的报价为「原价 $25 每件。现价 $10 每件。总计 $300 服务费 + 运费。」";
+    expectCompletions(price + " ", true);
+    expectCompletions(price + "$a + b ", false);
+    expectCompletions(price + "$a + b$ ", true);
+    expectCompletions(price + "$a + b$ then $c + d ", false);
+  },
+);
+
+test.each(numericExpressions)(
+  "a spaced product after %j has its own opener and closer",
+  (body) => {
+    const first = "已知$" + body + "$";
+    for (const next of [" x y + z ", " x ", " x y z ", " 甲,乙 \\in S "]) {
+      const open = first + "求$" + next;
+      expectCompletions(open, false);
+      expectCompletions(open + "$ ", true);
+      expectCompletions(open + "$ then $c + d ", false);
+    }
+  },
+);
+
+test("an embedded product takes priority over a competing Han list", () => {
+  // The right side alone cannot settle which span owns the dollar.
+  const list = "甲,乙 \\in S ";
+  for (const prefix of ["$2 x$", "已知 $2 x$", "已知$2 xy$"])
+    expectCompletions(prefix + list, true);
+  for (const price of ["价格 $25 USD", "价格$25 每件", "Cost $25 each"])
+    expectCompletions(price + "$" + list, false);
+});
 
 test.each([
   "甲,乙 \\in S",

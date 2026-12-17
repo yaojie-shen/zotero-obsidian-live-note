@@ -204,8 +204,7 @@ export function bindInput(
   function markdown(p: Point, key: string) {
     if (p.from !== p.to) return false;
     if (!" $*_~=`".includes(key)) return false;
-    const input =
-      (key === "$" ? completionPrefix(p.selection.$from) : p.before) + key;
+    const input = p.before + key;
     const heading = /^(#{1,6}) $/.exec(input);
     if (heading && p.selection.$from.parent.type.name === "paragraph") {
       const a = p.from - heading[1].length;
@@ -220,13 +219,21 @@ export function bindInput(
       p.view.dispatch(tr);
       return true;
     }
-    if (key === "$") {
-      const inline = /(?:^|[^\\$])\$([^$\n\uFFFC]+)\$$/.exec(input);
+    if (key === "$" || (key === " " && p.before.endsWith("$"))) {
+      const source =
+        completionPrefix(p.selection.$from) + (key === "$" ? key : "");
+      const inline = /(?:^|[^\\$])\$([^$\n\uFFFC]+)\$$/.exec(source);
       if (inline) {
         const body = inline[1];
-        const before = input.slice(0, -body.length - 2);
-        if (!crossesPriceSentence(body + "$", before))
-          return formula(p, body.length + 1, false, body);
+        const before = source.slice(0, -body.length - 2);
+        if (crossesPriceSentence(body + "$", before)) {
+          // Zotero retries the same pair on space. Insert just that
+          // space so an independent opener stays literal.
+          if (key === "$") return false;
+          replace(p, p.from, p.to, key);
+          return true;
+        }
+        if (key === "$") return formula(p, body.length + 1, false, body);
       }
     }
     if (input === "$$ ") return formula(p, 2, true);

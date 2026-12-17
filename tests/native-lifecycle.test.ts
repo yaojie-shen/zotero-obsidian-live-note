@@ -689,6 +689,8 @@ test.each(["2 x", "2 xy", "2.5 α", "2 x!", "2 + x"])(
 );
 
 test.each([
+  "已知$2 x$的值，x=3 时的报价为「原价 $25 每件。现价 $10 每件。总计 ",
+  "已知$2.5 α$的值，甲 + 乙 为「总计 ",
   "价格 $25 每件$甲,乙 \\in S$。「原价 $25 每件。现价 $10 每件。总计 ",
   "价格 $1,234.50 每件$甲,乙 \\in \\text{a。b!}$。「总计 ",
   "计算$2 x$的值。「总计 ",
@@ -709,9 +711,15 @@ test.each([
 
 test.each([
   ["价格 $25 每件", "甲,乙 \\in S"],
+  ["价格$25 元", "甲,乙 \\in S"],
+  ["价格 $25 USD", "甲,乙 \\in S"],
+  ["Cost $25 each", "甲,乙 \\in S"],
   ["计算$2 x$的值", " a + b"],
   ["计算$2 x$的值", " (x + y)"],
   ["Cost $25 each", " 2 xy + z"],
+  ["Cost $25 pre-tax, let ", "a + b"],
+  ["Cost $25 each + tax, let ", "甲,乙 \\in S"],
+  ["Cost $25/ea. Let ", "a + b"],
   ["计算$2 x$的值", " 甲,乙 \\in S"],
 ])(
   "Markdown converts just the next delimited expression after %j",
@@ -727,6 +735,32 @@ test.each([
     );
   },
 );
+
+test.each(["已知$2 x$求", "已知$2 xy$求", "已知$2 + x$求", "已知$x$求"])(
+  "Markdown keeps the next spaced opener after %j",
+  async (prefix) => {
+    const { seed, type, tr, view } = await editor(true);
+    seed(prefix);
+    expect(type("$")).toBe(prefix + "$");
+    expect(view.dispatch).not.toHaveBeenCalled();
+    // Zotero also tries to convert a dollar pair on the following space.
+    type(" ");
+    const start = prefix.length + 1;
+    expect(tr.insertText).toHaveBeenCalledWith(" ", start + 1, start + 1);
+    expect(tr.replaceWith).not.toHaveBeenCalled();
+    seed(prefix + "$ ");
+    type("x y + z $");
+    expect(tr.replaceWith).toHaveBeenCalledOnce();
+    expect(tr.replaceWith).toHaveBeenCalledWith(start, start + 10, "math");
+  },
+);
+
+test("Markdown leaves a normal space after completed math to Zotero", async () => {
+  const { seed, type, view } = await editor(true);
+  seed("已知$2 x$求$ x y + z $");
+  expect(type(" ")).toBe("已知$2 x$求$ x y + z $ ");
+  expect(view.dispatch).not.toHaveBeenCalled();
+});
 
 test("typing the leading formula before Han prose converts only the formula", async () => {
   const { type, seed, tr, view } = await editor(true);

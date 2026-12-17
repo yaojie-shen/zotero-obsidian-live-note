@@ -80,15 +80,16 @@ function startsExpression(text: string) {
   return continuesMath(next.slice(product.length), singleLetter);
 }
 
-// Only a price or a dollar already closing seeded math can put a prose
-// sentence inside the Markdown candidate. Ignore punctuation in groups,
-// wiki labels and code, and keep punctuation attached to a math closer.
+// A dollar tightly joining seeded math to prose can only be used once.
+// With a gap on either side, keep the existing price-sentence check:
+// "Cost $25 each$ 2 xy + z$" can still have an independent opener.
 export function crossesPriceSentence(text: string, before = "") {
   const amount = numeral.exec(text);
   const tail = text.slice(amount?.[0].length ?? 0);
   if (amount && (!/^[\s\p{P}]/u.test(tail) || continuesMath(tail)))
     return false;
   const { open, quotes } = scanSource(before, "$" + text);
+  if (open === "$" && /\S$/.test(before) && /^\S/.test(text)) return true;
   return (!!amount || open === "$") && sentenceEnds(tail, quotes);
 }
 
@@ -212,7 +213,8 @@ export function completionPrefix({ parent, parentOffset }: any) {
   return text;
 }
 
-function startsPrice(text: string, quotes: readonly string[]) {
+function startsPrice(source: string, index: number, quotes: readonly string[]) {
+  const text = source.slice(index + 1);
   const amount = numeral.exec(text);
   if (!amount) return false;
   // Consume the whole numeral before checking its boundary. A decimal
@@ -227,11 +229,22 @@ function startsPrice(text: string, quotes: readonly string[]) {
   // Keep the exception local to this amount. In "$25 each$ x + y" the
   // operator on the right instead identifies a new spaced expression.
   const term =
-    /^\s*(?:[\p{L}\p{M}\p{N}]+!*|!+)\$(?=$|[\s\p{Pe}\p{Pf}\p{Terminal_Punctuation}\p{Script=Han}])/u.exec(
+    /^\s*([\p{L}\p{M}\p{N}]+!*|!+)\$(?=$|[\s\p{Pe}\p{Pf}\p{Terminal_Punctuation}\p{Script=Han}])/u.exec(
       tail,
     );
   if (!term) return true;
-  const right = tail.slice(term[0].length).trimStart();
+  // Prefer a tightly closed variable, or a product embedded between
+  // Han characters, before looking to the right. A Han character can
+  // itself be a word ("设"), so leave such units ambiguous.
+  const after = tail.slice(term[0].length);
+  if (
+    !/\p{Script=Han}/u.test(term[1]) &&
+    (/^\p{L}\p{M}*\p{N}*!*$/u.test(term[1]) ||
+      (/^\p{Script=Han}/u.test(after) &&
+        /\p{Script=Han}$/u.test(source.slice(Math.max(0, index - 2), index))))
+  )
+    return false;
+  const right = after.trimStart();
   if (startsExpression(right)) return true;
   if (!/^\p{Script=Han}/u.test(right)) return false;
 
@@ -270,7 +283,7 @@ function scanSource(before: string, lookahead = "") {
     } else if (token.startsWith("`") || token === "$$") {
       open = token;
     } else if (token === "$") {
-      if (!startsPrice(source.slice(index + 1), quotes)) open = token;
+      if (!startsPrice(source, index, quotes)) open = token;
     } else if (token.length === 1) trackQuote(quotes, token);
   }
   return { open, quotes };
