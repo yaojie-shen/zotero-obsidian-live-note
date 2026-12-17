@@ -131,3 +131,28 @@ test("a failed host startup reports the error and releases chrome once", async (
   await api.shutdown();
   expect(destruct).toHaveBeenCalledOnce();
 });
+
+test("the editor CSP allows bundled resources from Gecko chrome and the browser origin", () => {
+  const html = readFileSync("addon/chrome/content/editor.html", "utf8");
+  const directives = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/
+    .exec(html)![1]
+    .split(";")
+    .map((rule) => rule.trim().split(/\s+/));
+  expect(directives).toContainEqual(["default-src", "'none'"]);
+  expect(directives).toContainEqual(["script-src", "'self'", "chrome:"]);
+  expect(directives).toContainEqual([
+    "style-src",
+    "'self'",
+    "chrome:",
+    "'unsafe-inline'",
+  ]);
+  expect(directives).toContainEqual(["font-src", "'self'", "chrome:"]);
+  expect(directives).toContainEqual([
+    "img-src",
+    "'self'",
+    "chrome:",
+    "data:",
+    "blob:",
+  ]);
+  expect(html).toMatch(/scripts\/errors\.js[\s\S]+scripts\/editor\.js/);
+});

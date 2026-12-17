@@ -1,3 +1,4 @@
+import { channel, fromPeer, type ToEditor, type ToHost } from "./protocol";
 import { Vault, citation, settings } from "./core/locator";
 import { Note } from "./core/save";
 import { Integration } from "./core/integration";
@@ -67,7 +68,12 @@ function launch(value: string) {
 class Pane {
   win: any;
   frame: HTMLIFrameElement;
-  ui: any;
+  token: string;
+  ready = false;
+  docID = 0;
+  rpcID = 0;
+  pingTimer?: number;
+  requests = new Map<number, (result: string, error?: string) => void>();
   note?: Note;
   paths: string[] = [];
   item: any;
@@ -98,44 +104,142 @@ class Pane {
       (tab
         ? "height:100%;flex:1"
         : "height:clamp(360px,70vh,1200px);resize:vertical;overflow:auto");
-    const onLoad = () => {
-      if (this.closed || frame.contentDocument?.URL === "about:blank") return;
-      frame.removeEventListener("load", onLoad);
-      try {
-        const ui = (frame.contentWindow as any)?.editor;
-        if (!ui) throw Error("Editor failed to load");
-        this.ui = ui;
-        ui.connect({ action: this.action, asset: this.asset });
-        if (this.tab) ui.tab();
-        this.theme();
-        debug(this.tab ? "tab mounted" : "pane mounted");
-        this.poll = w.setInterval(() => {
-          if (!doc.hidden && frame.getClientRects().length)
-            this.sync("poll")?.then(() => this.inspect());
-        }, 3000);
-        w.addEventListener("focus", this.check);
-        this.show(this.item, true);
-      } catch (error) {
-        this.error(error);
-      }
-    };
-    frame.addEventListener("load", onLoad);
+    // Listen before attaching the frame. Gecko can omit the HTML load event
+    // in XUL, and the first ready message may race frame initialization.
+    w.addEventListener("message", this.onMessage);
+    frame.addEventListener("load", this.ping, true);
     this.observer = new w.MutationObserver(this.theme);
     this.observer.observe(doc.documentElement, {
       attributes: true,
       attributeFilter: ["data-color-scheme", "theme", "data-theme", "class"],
     });
-    frame.src = base + "editor.html";
+    this.token = w.crypto.randomUUID();
+    frame.src = base + "editor.html#" + this.token;
     body.append(frame);
+    debug(`pane created (${tab ? "tab" : "sidebar"})`);
+    const retry = (attempt: number) => {
+      if (this.closed || this.ready) return;
+      this.ping();
+      if (attempt === 12) {
+        this.iframeError("Editor did not respond to ping");
+        return;
+      }
+      this.pingTimer = w.setTimeout(
+        () => retry(attempt + 1),
+        attempt === 1 ? 200 : 1000,
+      );
+    };
+    this.pingTimer = w.setTimeout(() => retry(1), 100);
+  }
+  send(message: ToEditor) {
+    // Never send note data or the session token to a navigated frame.
+    if (!this.closed && this.frame.contentDocument?.URL === this.frame.src)
+      this.frame.contentWindow?.postMessage(
+        { channel, token: this.token, ...message },
+        "*",
+      );
+  }
+  ping = () => {
+    if (!this.ready) this.send({ type: "ping" });
+  };
+  iframeError(message: string) {
+    debug("iframe error: " + message);
+    Zotero.logError(Error("[ObsidianLiveNote] iframe error: " + message));
+  }
+  onMessage = (event: MessageEvent<ToHost & { channel: string }>) => {
+    if (
+      this.closed ||
+      !fromPeer(
+        event,
+        this.frame.contentWindow,
+        this.token,
+        "chrome://obsidianlivenote",
+      )
+    )
+      return;
+    const m = event.data;
+    if (m.type === "error") return this.iframeError(m.message);
+    if (m.type === "ready" && !this.ready) {
+      this.ready = true;
+      this.win.clearTimeout(this.pingTimer);
+      this.frame.removeEventListener("load", this.ping, true);
+      debug(`iframe ready (${this.tab ? "tab" : "sidebar"})`);
+      if (this.tab) this.send({ type: "tab" });
+      this.theme();
+      this.poll = this.win.setInterval(() => {
+        if (
+          !this.body.ownerDocument.hidden &&
+          this.frame.getClientRects().length
+        )
+          this.check();
+      }, 3000);
+      this.win.addEventListener("focus", this.check);
+      this.show(this.item, true);
+      return;
+    }
+    if (!this.ready) return;
+    if (m.type === "rpcResult")
+      return this.requests.get(m.id)?.(m.result, m.error);
+    if (
+      m.type === "loaded" &&
+      m.docID === this.docID &&
+      this.note &&
+      !this.pending
+    ) {
+      debug(
+        `note loaded: ${this.note.path.split("/").pop()} (item=${this.item.id}, matches=${this.paths.length}, chars=${this.note.text.length})`,
+      );
+    }
+    if (m.type === "action" && m.docID === this.docID) {
+      void this.action(m.name, m.value).catch(this.error);
+    }
+    if (m.type === "asset" && m.docID === this.docID) {
+      void this.asset(m.ref)
+        .catch(() => "")
+        .then((src) => this.send({ type: "assetResult", id: m.id, src }));
+    }
+  };
+  rpc(request: { method: "text" } | { method: "markdown"; html: string }) {
+    if (this.closed) return Promise.reject(Error("Editor closed"));
+    const id = ++this.rpcID;
+    return new Promise<string>((resolve, reject) => {
+      const timer = this.win.setTimeout(() => {
+        this.requests.delete(id);
+        reject(Error("Editor timed out: " + request.method));
+      }, 10000);
+      this.requests.set(id, (result, error) => {
+        this.win.clearTimeout(timer);
+        this.requests.delete(id);
+        if (error) reject(Error(error));
+        else resolve(result);
+      });
+      this.send({ type: "rpc", id, ...request });
+    });
+  }
+  markdown = (html: string) => this.rpc({ method: "markdown", html });
+  load(file: string, text: string) {
+    this.send({
+      type: "load",
+      docID: ++this.docID,
+      paths: this.paths,
+      file,
+      text,
+    });
+  }
+  notice(message: string, canUndo = false) {
+    this.send({ type: "notice", message, canUndo });
   }
   theme = () => {
     const root = this.body.ownerDocument.documentElement;
-    this.ui?.theme(
-      root.getAttribute("data-color-scheme") ||
-        root.getAttribute("data-theme") ||
-        root.getAttribute("theme") ||
-        (root.classList.contains("dark") ? "dark" : ""),
-    );
+    if (this.ready)
+      this.send({
+        type: "theme",
+        value:
+          root.getAttribute("data-color-scheme") ||
+          root.getAttribute("data-theme") ||
+          root.getAttribute("theme") ||
+          (root.classList.contains("dark") ? "dark" : ""),
+      });
   };
   check = () => this.sync("poll")?.then(() => this.inspect());
   async inspect() {
@@ -156,10 +260,13 @@ class Pane {
         this.pending
       )
         return;
-      const notes = await childNotes(item, Zotero, this.ui.markdown);
+      const notes = await childNotes(item, Zotero, this.markdown);
       if (this.closed || this.note !== n || this.pending) return;
       this.inspected = version;
-      this.ui.badge(stale(n.text, item.dateModified, notes));
+      this.send({
+        type: "badge",
+        value: stale(n.text, item.dateModified, notes),
+      });
     } catch (e) {
       this.error(e);
     }
@@ -185,8 +292,8 @@ class Pane {
       vault === v;
     this.busy = true;
     this.win.clearTimeout(this.retry);
-    this.ui.busy(true);
-    this.ui.notice("");
+    this.send({ type: "busy", value: true });
+    this.notice("");
     try {
       await this.sync("save");
       if (!current() || n?.dirty || n?.conflict) return;
@@ -201,7 +308,7 @@ class Pane {
           return file.exists() && file.isSymlink();
         },
       );
-      const input = await context(item, Zotero, this.ui.markdown);
+      const input = await context(item, Zotero, this.markdown);
       if (!current()) return;
       await serial(async () => {
         if (!current()) return;
@@ -219,17 +326,14 @@ class Pane {
         if (n.text !== previous || n.base !== previous || disk !== previous) {
           await n.sync("poll");
           if (current()) {
-            if (!n.dirty && n.text !== previous)
-              this.ui.load(this.paths, n.path, n.text);
+            if (!n.dirty && n.text !== previous) this.load(n.path, n.text);
             this.status();
-            this.ui.notice(
-              "Note changed during sync. Review it and try again.",
-            );
+            this.notice("Note changed during sync. Review it and try again.");
           }
           return;
         }
         const changed = outsideNotes(n.text) !== outsideNotes(result.text);
-        this.ui.apply(result.text);
+        this.send({ type: "apply", text: result.text });
         // CodeMirror presents LF. Keep the original bytes of retained blocks.
         n.refreshed(previous!, result.text);
         this.win.clearTimeout(this.timer);
@@ -237,7 +341,7 @@ class Pane {
         if (current()) {
           this.status();
           if (!n.conflict && !n.dirty && n.text === result.text)
-            this.ui.notice(
+            this.notice(
               changed
                 ? "Updated text outside persist blocks. Undo to restore the previous note."
                 : "Synced from Zotero.",
@@ -246,42 +350,50 @@ class Pane {
         }
       });
     } catch (e) {
-      if (current()) this.ui.notice(String(e));
+      if (current()) this.notice(String(e));
     } finally {
       this.busy = false;
       if (!this.closed) {
-        this.ui.busy(false);
+        this.send({ type: "busy", value: false });
         this.inspected = "";
         void this.inspect();
       }
     }
   }
   error = (e: unknown) => {
+    if (this.closed) return;
     debug("pane error: " + e);
     Zotero.logError(e);
-    if (!this.closed) this.ui?.status(String(e), this.note?.conflict);
+    this.send({
+      type: "status",
+      message: String(e),
+      conflict: this.note?.conflict,
+    });
   };
   status() {
     const n = this.note;
     if (!this.closed && n)
-      this.ui.status(
-        n.conflict ? "External update" : n.dirty ? "Unsaved" : "Saved",
-        n.conflict,
-      );
+      this.send({
+        type: "status",
+        message: n.conflict ? "External update" : n.dirty ? "Unsaved" : "Saved",
+        conflict: n.conflict,
+      });
   }
   sync(action: Parameters<Note["sync"]>[0]) {
     const n = this.note;
     if (!n) return;
     return serial(async () => {
-      const previous = n.text;
+      const previous = n.text,
+        revision = this.revision;
       await n.sync(action);
       if (!this.closed && this.note === n) {
         if (
           !n.dirty &&
+          this.revision === revision &&
           n.text !== previous &&
-          this.ui.text() !== n.text.replace(/\r\n/g, "\n")
+          previous.replace(/\r\n/g, "\n") !== n.text.replace(/\r\n/g, "\n")
         ) {
-          this.ui.load(this.paths, n.path, n.text);
+          this.load(n.path, n.text);
           this.inspected = "";
         }
         this.status();
@@ -308,7 +420,7 @@ class Pane {
       this.win.btoa(data)
     );
   };
-  action = (name: string, value = "") => {
+  action = async (name: string, value = "") => {
     const n = this.note;
     if (name === "create" || name === "refresh")
       return this.importNote(name === "create");
@@ -370,15 +482,20 @@ class Pane {
   ) {
     if (!force && item?.id === this.item?.id) return;
     this.item = item;
-    if (!this.ui || !item) return;
+    if (!this.ready || !item) return;
     const ticket = ++this.generation;
     this.pending = { path: preferred };
     this.win.clearTimeout(this.retry);
-    this.ui.notice("");
-    this.ui.badge(false);
+    this.notice("");
+    this.send({ type: "badge", value: false });
     this.inspected = "";
-    if (!this.note) this.ui.status("Indexing…");
+    if (!this.note) this.send({ type: "status", message: "Indexing…" });
     void (async () => {
+      // Drain any editor actions queued before the user switched items.
+      if (this.note) {
+        await this.rpc({ method: "text" });
+        if (this.closed || ticket !== this.generation) return;
+      }
       await this.sync("save");
       if (this.note?.dirty || this.closed || ticket !== this.generation) return;
       const v = await index(rescan);
@@ -397,16 +514,23 @@ class Pane {
       this.pending = undefined;
       this.paths = paths;
       this.note = n;
-      this.ui.load(paths, file || "", n?.text || "");
+      this.load(file || "", n?.text || "");
       if (n) {
-        debug(`note loaded for item ${item.id} (${paths.length} matches)`);
         this.status();
-        if (created) this.ui.writeHere();
+        if (created) this.send({ type: "writeHere" });
         void this.inspect();
       } else {
-        if (!rescan) debug(`no note for item ${item.id}`);
-        this.ui.status(v.config.root ? "No match" : "Setup");
-        this.ui.empty(key, v.config.root, summary(children));
+        if (!rescan) debug(`no note for item ${item.id} (citekey=${key})`);
+        this.send({
+          type: "status",
+          message: v.config.root ? "No match" : "Setup",
+        });
+        this.send({
+          type: "empty",
+          key,
+          root: v.config.root,
+          summary: summary(children),
+        });
         if (!rescan && v.config.root && !this.busy)
           this.retry = this.win.setTimeout(() => {
             if (
@@ -428,6 +552,10 @@ class Pane {
     this.win.clearTimeout(this.timer);
     this.win.clearTimeout(this.retry);
     this.win.clearInterval(this.poll);
+    this.win.clearTimeout(this.pingTimer);
+    this.frame.removeEventListener("load", this.ping, true);
+    this.win.removeEventListener("message", this.onMessage);
+    for (const finish of this.requests.values()) finish("", "Editor closed");
     this.win.removeEventListener("focus", this.check);
     this.observer.disconnect();
     if (this.note?.dirty) this.sync("save");

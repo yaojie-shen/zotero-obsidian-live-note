@@ -17,6 +17,7 @@ try {
   await hostTest(browser);
   const page = await browser.newPage();
   page.setDefaultTimeout(3500);
+  page.setDefaultNavigationTimeout(15000);
   const errors = [];
   page.on("pageerror", (e) => {
     errors.push(e);
@@ -30,6 +31,19 @@ try {
   });
   const url = pathToFileURL("dist/package/chrome/content/editor.html").href;
   await page.goto(url);
+  // Toolbar actions must also work before the first host message.
+  await page.evaluate(() => {
+    window.addEventListener("message", ({ data }) => {
+      if (
+        data.channel === "obsidianlivenote" &&
+        data.type === "action" &&
+        data.name === "scan"
+      )
+        window.earlyAction = true;
+    });
+    document.querySelector("#scan").click();
+  });
+  await page.waitForFunction(() => window.earlyAction);
   await page.setContent(
     '<body style="margin:0">' +
       ["", "-dark"]
@@ -84,17 +98,48 @@ try {
         await page.evaluate(
           ({ assets, name, text }) => {
             window.edits = [];
-            editor.connect({
-              action: (name, v) => {
-                if (name === "edit") window.current = v;
-                if (name === "save") edits.push(window.current);
-              },
-              asset: async (p) => assets[p],
+            const channel = "obsidianlivenote";
+            window.addEventListener("message", ({ data }) => {
+              if (data?.channel !== channel) return;
+              if (data.type === "action") {
+                if (data.name === "edit") window.current = data.value;
+                if (data.name === "save") edits.push(window.current);
+              }
+              if (data.type === "asset") {
+                window.postMessage(
+                  {
+                    channel,
+                    token: "",
+                    type: "assetResult",
+                    id: data.id,
+                    src: assets[data.ref],
+                  },
+                  "*",
+                );
+              }
+              if (data.type === "error") console.error(data.message);
             });
-            editor.load([name], name, text);
-            editor.status("Saved");
+            window.postMessage(
+              {
+                channel,
+                token: "",
+                type: "load",
+                docID: 1,
+                paths: [name],
+                file: name,
+                text,
+              },
+              "*",
+            );
+            window.postMessage(
+              { channel, token: "", type: "status", message: "Saved" },
+              "*",
+            );
           },
           { assets, name, text },
+        );
+        await page.waitForFunction(
+          () => document.querySelector("#status").textContent === "Saved",
         );
         await page.evaluate(() => document.fonts.ready);
         await page.waitForTimeout(180);
@@ -216,12 +261,9 @@ try {
         await page.keyboard.press(
           process.platform === "darwin" ? "Meta+s" : "Control+s",
         );
-        assert.equal(
-          await page.evaluate(
-            () =>
-              edits.at(-1) === editor.text() && editor.text().endsWith("test"),
-          ),
-          true,
+        await page.waitForFunction(
+          () =>
+            edits.at(-1) === editor.text() && editor.text().endsWith("test"),
         );
         assert(
           await page.evaluate((text) => editor.text() === text + "test", text),

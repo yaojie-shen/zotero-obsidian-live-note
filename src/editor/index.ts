@@ -1,3 +1,4 @@
+import { channel, fromPeer, type ToEditor, type ToHost } from "../protocol";
 import { EditorState, StateField, StateEffect } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import {
@@ -20,12 +21,33 @@ import {
 const el = (q: string) => document.querySelector<HTMLElement>(q)!;
 const select = document.querySelector("select")!,
   dialog = document.querySelector("dialog")!;
-type Bridge = {
-  action: (name: string, value?: string) => void;
-  asset: (path: string) => Promise<string>;
-};
-let bridge: Bridge,
-  live = true,
+const token = location.hash.slice(1);
+let docID = 0,
+  assetID = 0,
+  applying = false;
+const requests = new Map<number, (src: string) => void>();
+function send(message: ToHost) {
+  window.parent.postMessage({ channel, token, ...message }, "*");
+}
+function action(name: string, value?: string) {
+  send({ type: "action", docID, name, value });
+}
+function requestAsset(ref: string) {
+  const id = ++assetID;
+  return new Promise<string>((resolve) => {
+    const timer = window.setTimeout(() => {
+      requests.delete(id);
+      resolve("");
+    }, 30000);
+    requests.set(id, (src) => {
+      window.clearTimeout(timer);
+      requests.delete(id);
+      resolve(src);
+    });
+    send({ type: "asset", docID, id, ref });
+  });
+}
+let live = true,
   active = false,
   view: EditorView,
   path = "";
@@ -34,7 +56,7 @@ const assets = new Map<string, Promise<string>>();
 function asset(ref: string) {
   let pending = assets.get(ref);
   if (!pending) {
-    pending = bridge.asset(ref);
+    pending = requestAsset(ref);
     if (assets.size >= 24) assets.delete(assets.keys().next().value!);
     assets.set(ref, pending);
   }
@@ -106,7 +128,7 @@ class Preview extends WidgetType {
       const link = target.closest("a");
       if (link) {
         e.preventDefault();
-        bridge.action(
+        action(
           link.dataset.wiki ? "wiki" : "link",
           link.dataset.wiki || link.getAttribute("href")!,
         );
@@ -312,14 +334,14 @@ function state(doc: string, anchor = 0) {
         {
           key: "Ctrl-s",
           run: () => {
-            bridge.action("save");
+            action("save");
             return true;
           },
         },
         {
           key: "Mod-s",
           run: () => {
-            bridge.action("save");
+            action("save");
             return true;
           },
         },
@@ -331,14 +353,14 @@ function state(doc: string, anchor = 0) {
       EditorView.lineWrapping,
       field,
       EditorView.updateListener.of((u) => {
-        if (u.docChanged) {
+        if (u.docChanged && !applying) {
           notice("");
-          bridge.action("edit", u.state.doc.toString());
+          action("edit", u.state.doc.toString());
         }
       }),
       EditorView.domEventHandlers({
         blur: () => {
-          bridge.action("save");
+          action("save");
         },
         focus: () => {
           if (!active) {
@@ -352,7 +374,7 @@ function state(doc: string, anchor = 0) {
 }
 view = new EditorView({ parent: el("main"), state: state("") });
 dialog.onclick = () => dialog.close();
-select.onchange = () => bridge.action("choose", select.value);
+select.onchange = () => action("choose", select.value);
 for (const id of [
   "open",
   "tab",
@@ -362,13 +384,13 @@ for (const id of [
   "create",
   "refresh",
 ])
-  el("#" + id).onclick = () => bridge.action(id);
+  el("#" + id).onclick = () => action(id);
 el("#mode").onclick = () => {
   live = !live;
   el("#mode").textContent = live ? "Live" : "Source";
   view.dispatch({ effects: refresh.of() });
 };
-el("#rescan").onclick = () => bridge.action("scan");
+el("#rescan").onclick = () => action("scan");
 function notice(message: string, canUndo = false) {
   el("#notice span").textContent = message;
   el("#undo").hidden = !canUndo;
@@ -385,104 +407,149 @@ function controls() {
   (el("#create") as HTMLButtonElement).disabled = busy || !enabled;
   (el("#refresh") as HTMLButtonElement).disabled = busy;
 }
-Object.assign(window, {
-  editor: {
-    connect(b: Bridge) {
-      bridge = b;
-    },
-    tab() {
-      el("#tab").hidden = true;
-    },
-    theme(value: string) {
-      document.documentElement.dataset.theme = value;
-    },
-    markdown: toMarkdown,
-    notice,
-    writeHere,
-    busy(value: boolean) {
-      busy = value;
-      controls();
-    },
-    badge(value: boolean) {
-      el("#refresh").classList.toggle("updated", value);
-      el("#refresh").title =
-        "Sync from Zotero" + (value ? " · Updates available" : "");
-    },
-    apply(text: string) {
-      const old = view.state.doc.toString(),
-        next = text.replace(/\r\n/g, "\n");
-      const pos = view.state.selection.main.head;
-      const { begin, end } = writingBlock(old);
-    const start = old.indexOf(begin),
-        dest = next.indexOf(begin);
-      const inside =
-        start >= 0 && dest >= 0 &&
-        pos >= start + begin.length &&
-        pos <= old.indexOf(end, start);
-      const anchor = inside ? dest + (pos - start) : Math.min(pos, next.length);
-      assets.clear();
-      view.dispatch({
-        changes: { from: 0, to: old.length, insert: next },
-        selection: { anchor },
-        annotations: isolateHistory.of("full"),
-        scrollIntoView: true,
-      });
-      view.focus();
-    },
-    empty(key: string, root: string, summary: string) {
-      el("#children").textContent = summary;
-      enabled = !!key && !!root;
-      controls();
-      el("#cite").textContent = key || "(no citation key)";
-      el("#vault").textContent =
-        root || "Set the vault folder in MarkDB-Connect, then rescan.";
-      el("#empty").hidden = false;
-    },
-    load(paths: string[], file: string, text: string) {
-      const same = file === path && !!file,
-        top = view.scrollDOM.scrollTop;
-      active = same && active;
-      if (!same) folds.clear();
-      assets.clear();
-      path = file;
-      select.replaceChildren(
-        ...noteOptions(paths, file).map(
-          ({ label, value, selected, disabled }) =>
-            Object.assign(new Option(label, value, false, selected), {
-              disabled,
-            }),
-        ),
-      );
-      select.title = file || select.options[0].text;
-      notice("");
-      el("#refresh").hidden = !file;
-      el("#empty").hidden = true;
-      for (const control of document.querySelectorAll<HTMLButtonElement>(
-        "#tab,#open,#mode",
-      ))
-        control.disabled = !file;
-      select.disabled = !file;
-      el("main").hidden = !file;
-      view.setState(
-        state(
-          text,
-          same
-            ? Math.min(
-                view.state.selection.main.head,
-                text.replace(/\r\n/g, "\n").length,
-              )
-            : 0,
-        ),
-      );
-      view.scrollDOM.scrollTop = same ? top : 0;
-    },
-    status(msg: string, conflict = false) {
-      el("#status").dataset.state = msg;
-      el("#status").textContent = msg;
-      el("#status").title = msg;
-      el("aside").hidden = !conflict;
-    },
-    text: () => view.state.doc.toString(),
-    focus,
+const editor = {
+  tab() {
+    el("#tab").hidden = true;
   },
-});
+  theme(value: string) {
+    document.documentElement.dataset.theme = value;
+  },
+  busy(value: boolean) {
+    busy = value;
+    controls();
+  },
+  badge(value: boolean) {
+    el("#refresh").classList.toggle("updated", value);
+    el("#refresh").title =
+      "Sync from Zotero" + (value ? " · Updates available" : "");
+  },
+  apply(text: string) {
+    const old = view.state.doc.toString(),
+      next = text.replace(/\r\n/g, "\n");
+    const pos = view.state.selection.main.head;
+    const { begin, end } = writingBlock(old);
+    const start = old.indexOf(begin),
+      dest = next.indexOf(begin);
+    const inside =
+      start >= 0 && dest >= 0 &&
+      pos >= start + begin.length &&
+      pos <= old.indexOf(end, start);
+    const anchor = inside ? dest + (pos - start) : Math.min(pos, next.length);
+    assets.clear();
+    view.dispatch({
+      changes: { from: 0, to: old.length, insert: next },
+      selection: { anchor },
+      annotations: isolateHistory.of("full"),
+      scrollIntoView: true,
+    });
+    view.focus();
+  },
+  empty(key: string, root: string, summary: string) {
+    el("#children").textContent = summary;
+    enabled = !!key && !!root;
+    controls();
+    el("#cite").textContent = key || "(no citation key)";
+    el("#vault").textContent =
+      root || "Set the vault folder in MarkDB-Connect, then rescan.";
+    el("#empty").hidden = false;
+  },
+  load(paths: string[], file: string, text: string) {
+    const same = file === path && !!file,
+      top = view.scrollDOM.scrollTop;
+    active = same && active;
+    if (!same) folds.clear();
+    assets.clear();
+    path = file;
+    select.replaceChildren(
+      ...noteOptions(paths, file).map(({ label, value, selected, disabled }) =>
+        Object.assign(new Option(label, value, false, selected), {
+          disabled,
+        }),
+      ),
+    );
+    select.title = file || select.options[0].text;
+    notice("");
+    el("#refresh").hidden = !file;
+    el("#empty").hidden = true;
+    for (const control of document.querySelectorAll<HTMLButtonElement>(
+      "#tab,#open,#mode",
+    ))
+      control.disabled = !file;
+    select.disabled = !file;
+    el("main").hidden = !file;
+    view.setState(
+      state(
+        text,
+        same
+          ? Math.min(
+              view.state.selection.main.head,
+              text.replace(/\r\n/g, "\n").length,
+            )
+          : 0,
+      ),
+    );
+    view.scrollDOM.scrollTop = same ? top : 0;
+  },
+  status(msg: string, conflict = false) {
+    el("#status").dataset.state = msg;
+    el("#status").textContent = msg;
+    el("#status").title = msg;
+    el("aside").hidden = !conflict;
+  },
+};
+const text = () => view.state.doc.toString();
+// Local inspection and cursor control for the standalone browser harness.
+Object.assign(window, { editor: { text, focus } });
+
+window.addEventListener(
+  "message",
+  (event: MessageEvent<ToEditor & { channel: string }>) => {
+    if (!fromPeer(event, window.parent, token, "")) return;
+    const m = event.data;
+    switch (m.type) {
+      case "ping":
+        return send({ type: "ready" });
+      case "tab":
+        return editor.tab();
+      case "theme":
+        return editor.theme(m.value);
+      case "load":
+        docID = m.docID;
+        editor.load(m.paths, m.file, m.text);
+        return send({ type: "loaded", docID });
+      case "status":
+        return editor.status(m.message, m.conflict);
+      case "empty":
+        return editor.empty(m.key, m.root, m.summary);
+      case "notice":
+        return notice(m.message, m.canUndo);
+      case "busy":
+        return editor.busy(m.value);
+      case "badge":
+        return editor.badge(m.value);
+      case "apply":
+        // The host already tracks the refreshed text, including original EOLs.
+        applying = true;
+        try {
+          editor.apply(m.text);
+        } finally {
+          applying = false;
+        }
+        return;
+      case "writeHere":
+        return writeHere();
+      case "assetResult":
+        return requests.get(m.id)?.(m.src);
+      case "rpc": {
+        const { id } = m;
+        try {
+          const result = m.method === "markdown" ? toMarkdown(m.html) : text();
+          send({ type: "rpcResult", id, result });
+        } catch (e) {
+          send({ type: "rpcResult", id, result: "", error: String(e) });
+        }
+      }
+    }
+  },
+);
+send({ type: "ready" });

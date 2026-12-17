@@ -4,8 +4,9 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'"
+      content="default-src 'none'; script-src 'self' chrome:; img-src 'self' chrome: data: blob:; style-src 'self' chrome: 'unsafe-inline'; font-src 'self' chrome:"
     />
+    <script src="scripts/errors.js"></script>
     <link rel="stylesheet" href="katex.css" />
     <link rel="stylesheet" href="editor.css" />
   </head>

@@ -84,6 +84,7 @@ for (const path of [
     "scripts/host.js",
     "scripts/template.js",
     "scripts/editor.js",
+    "scripts/errors.js",
     "katex.css",
     "editor.css",
     ...["16", "20", "16-dark", "20-dark"].map(

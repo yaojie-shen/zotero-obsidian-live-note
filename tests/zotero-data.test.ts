@@ -136,3 +136,16 @@ test.each([
     ),
   ).toBe(expected);
 });
+
+test("child note conversion awaits asynchronous editor replies", async () => {
+  const { item, z } = fixture();
+  const { data } = await context(item, z, async (html) =>
+    html.replace(/<[^>]+>/g, ""),
+  );
+  expect(data.notes[0].note).toBe("child\n\n");
+  await expect(
+    childNotes(item, z, async () => {
+      throw Error("editor closed");
+    }),
+  ).rejects.toThrow("editor closed");
+});

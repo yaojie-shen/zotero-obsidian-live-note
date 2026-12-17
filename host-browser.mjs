@@ -32,7 +32,9 @@ export async function hostTest(browser) {
           config,
         "/v/sample/layout.md": source,
         "/v/@one.md": "# One\n\n- [ ] todo\n\n%% invisible %%\n\nlast",
-        "/v/@two.md": "# Two\n",
+        "/v/@two.md": "# Two\n\n![[test.png]]",
+        "/v/test.png":
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
       };
       window.writes = [];
       window.scans = 0;
@@ -68,12 +70,30 @@ export async function hostTest(browser) {
         },
         stat: async () => ({ type: "regular", lastModified: 1 }),
         readUTF8: async (p) => disk[p],
+        read: async (p) =>
+          Uint8Array.from(atob(disk[p]), (c) => c.charCodeAt(0)),
         writeUTF8: async (p, text, opts) => {
           writes.push([p, opts.tmpPath]);
           disk[p] = text;
         },
       };
       window.messages = [];
+      window.iframeErrors = [];
+      window.readyCount = 0;
+      // Simulate XUL dropping load and the initial ready. A retry must connect.
+      window.addEventListener(
+        "load",
+        (e) => {
+          if (e.target instanceof HTMLIFrameElement)
+            e.stopImmediatePropagation();
+        },
+        true,
+      );
+      window.addEventListener("message", (e) => {
+        if (e.data?.channel !== "obsidianlivenote") return;
+        if (e.data.type === "ready" && !window.readyCount++)
+          e.stopImmediatePropagation();
+      });
       window.Zotero = {
         debug: (message) => messages.push(message),
         launchURL: (url) => {
@@ -103,6 +123,8 @@ export async function hostTest(browser) {
           get: (k) => (k === "mdbc.sourcedir" ? window.root : undefined),
         },
         logError: (e) => {
+          if (String(e).includes("iframe error: synthetic"))
+            return iframeErrors.push(String(e));
           throw e;
         },
         ItemPaneManager: {
@@ -181,17 +203,66 @@ export async function hostTest(browser) {
   });
   const frame = page.frameLocator("#body iframe");
   await frame.locator("h1").waitFor();
+  const pane = page.frame({ url: /editor\.html#/ });
+  await page.waitForFunction(() =>
+    messages.some((m) => m.includes("note loaded:")),
+  );
   assert.deepEqual(await page.evaluate(() => window.messages), [
     "[ObsidianLiveNote] section registered: registered",
-    "[ObsidianLiveNote] pane mounted",
-    "[ObsidianLiveNote] vault indexed: 4 files, 2 citation keys, 0 item keys",
-    "[ObsidianLiveNote] note loaded for item one (1 matches)",
+    "[ObsidianLiveNote] pane created (sidebar)",
+    "[ObsidianLiveNote] iframe ready (sidebar)",
+    "[ObsidianLiveNote] vault indexed: 5 files, 2 citation keys, 0 item keys",
+    "[ObsidianLiveNote] note loaded: @one.md (item=one, matches=1, chars=40)",
   ]);
   await page.evaluate(() => {
     window.original = document.querySelector("iframe");
-    window.ui = original.contentWindow.editor;
+    const token = new URL(original.src).hash.slice(1);
+    if (readyCount < 2) throw Error("Handshake did not retry");
+    // Wrong sender, wrong channel and duplicated ready must be harmless.
+    window.postMessage(
+      {
+        channel: "obsidianlivenote",
+        token,
+        type: "error",
+        message: "wrong source",
+      },
+      "*",
+    );
+    original.contentWindow.postMessage(
+      { channel: "obsidianlivenote", token, type: "ping" },
+      "*",
+    );
   });
-  await page.evaluate(() => ui.focus(ui.text().indexOf("%%") - 1));
+  await pane.evaluate(() => {
+    parent.postMessage(
+      {
+        channel: "wrong",
+        token: location.hash.slice(1),
+        type: "error",
+        message: "wrong channel",
+      },
+      "*",
+    );
+    window.dispatchEvent(
+      new ErrorEvent("error", { message: "synthetic error" }),
+    );
+    window.dispatchEvent(
+      new PromiseRejectionEvent("unhandledrejection", {
+        promise: Promise.resolve(),
+        reason: "synthetic rejection",
+      }),
+    );
+  });
+  await page.waitForFunction(
+    () => iframeErrors.length === 2 && readyCount >= 3,
+  );
+  assert.equal(
+    await page.evaluate(
+      () => messages.filter((m) => m.includes("iframe ready")).length,
+    ),
+    1,
+  );
+  await pane.evaluate(() => editor.focus(editor.text().indexOf("%%") - 1));
   await page.keyboard.press("ArrowDown");
   assert(
     await frame
@@ -208,10 +279,24 @@ export async function hostTest(browser) {
       () => writes.length === 1 && writes[0][1].includes(".zon-tmp-"),
     ),
   );
-  await page.evaluate(() => ui.focus(ui.text().length));
+  await pane.evaluate(() => editor.focus(editor.text().length));
   await page.keyboard.insertText(" changed");
   await page.evaluate(() => selectItem("two"));
-  await page.waitForFunction(() => ui.text().startsWith("# Two"));
+  await pane.waitForFunction(() => editor.text().startsWith("# Two"));
+  await frame.locator("img[data-asset]").evaluate((img) => img.decode());
+  await pane.evaluate(() => {
+    parent.postMessage(
+      {
+        channel: "obsidianlivenote",
+        type: "action",
+        token: location.hash.slice(1),
+        name: "edit",
+        value: "stale",
+        docID: 1,
+      },
+      "*",
+    );
+  });
   assert(
     await page.evaluate(
       () =>
@@ -223,8 +308,8 @@ export async function hostTest(browser) {
     disk["/v/@two.md"] = "external\n";
     window.dispatchEvent(new Event("focus"));
   });
-  await page.waitForFunction(() => ui.text() === "external\n");
-  await page.evaluate(() => ui.focus(ui.text().length));
+  await pane.waitForFunction(() => editor.text() === "external\n");
+  await pane.evaluate(() => editor.focus(editor.text().length));
   await page.keyboard.insertText("mine");
   await page.evaluate(() => (disk["/v/@two.md"] = "conflict"));
   await frame.locator("aside").waitFor();
@@ -237,12 +322,12 @@ export async function hostTest(browser) {
     .locator(".preview")
     .first()
     .waitFor();
-  assert(
-    await page.evaluate(
-      () =>
-        document.querySelector("section iframe").contentWindow.editor.text() ===
-        "external\nmine",
-    ),
+  assert.equal(
+    await page
+      .frameLocator("section iframe")
+      .locator("main")
+      .evaluate(() => editor.text()),
+    "external\nmine",
   );
   assert.equal(await page.locator("section iframe").getAttribute("flex"), "1");
   await frame.locator("#tab").click();
@@ -250,7 +335,7 @@ export async function hostTest(browser) {
   assert.equal(await page.locator("section iframe").count(), 1);
   await page.evaluate(() => closeTab());
   await page.evaluate(() => selectItem("new"));
-  await page.waitForFunction(() => !ui.text());
+  await pane.waitForFunction(() => !editor.text());
   await frame.locator("#empty").waitFor();
   assert.equal(await frame.locator("#cite").textContent(), "new");
   assert.equal(await frame.locator("#vault").textContent(), "/v");
@@ -262,7 +347,7 @@ export async function hostTest(browser) {
   assert(await frame.locator("select option:checked").isDisabled());
   await page.locator("#body iframe").screenshot({ path: ".tmp/empty.png" });
   await page.evaluate(() => (disk["/v/@new.md"] = "newly imported"));
-  await page.waitForFunction(() => ui.text() === "newly imported");
+  await pane.waitForFunction(() => editor.text() === "newly imported");
   assert.equal(
     await frame.locator("select option:checked").textContent(),
     "@new.md",
@@ -287,7 +372,7 @@ export async function hostTest(browser) {
   await frame.locator("#rescan").click();
   await page.waitForFunction(() => window.scans === 3);
   await page.evaluate(() => selectItem("manual"));
-  await page.waitForFunction(() => ui.text() === "manual");
+  await pane.waitForFunction(() => editor.text() === "manual");
   await frame.locator("#refresh").click();
   await frame.locator("#notice").filter({ hasText: "Sync stopped" }).waitFor();
   assert.equal(await page.evaluate(() => disk["/v/@manual.md"]), "manual");
@@ -299,18 +384,18 @@ export async function hostTest(browser) {
   const target = "/v/sample/out/@demo.md";
   assert.equal(await page.evaluate((p) => disk[p], target), undefined);
   await frame.locator("#create").click();
-  await page.waitForFunction(() => ui.text().includes("Initial child"));
-  assert(!(await page.evaluate(() => ui.text().includes("Second entry"))));
-  assert(await page.evaluate(() => ui.text().includes("**Bold**")));
+  await pane.waitForFunction(() => editor.text().includes("Initial child"));
+  assert(await pane.evaluate(() => editor.text().includes("Second entry")));
+  assert(await pane.evaluate(() => editor.text().includes("**Bold**")));
   await page.keyboard.insertText("my protected text");
-  await page.waitForFunction(() =>
-    ui
+  await pane.waitForFunction(() =>
+    editor
       .text()
       .includes(
         "%% begin omega %%\nmy protected text\n%% end omega %%",
       ),
   );
-  const before = await page.evaluate(() => ui.text());
+  const before = await pane.evaluate(() => editor.text());
   await page.evaluate(() => {
     window.modified = "2099-01-01 00:00:00";
     window.child = "Latest child";
@@ -320,36 +405,37 @@ export async function hostTest(browser) {
   await frame.locator("#refresh").click();
   await page.waitForFunction((p) => disk[p]?.includes("Latest child"), target);
   assert(
-    await page.evaluate(
+    await pane.evaluate(
       () =>
-        ui.text().includes("my protected text") &&
-        !ui.text().includes("Initial child"),
+        editor.text().includes("my protected text") &&
+        !editor.text().includes("Initial child"),
     ),
   );
   await page.keyboard.press(
     process.platform === "darwin" ? "Meta+z" : "Control+z",
   );
-  await page.waitForFunction(
-    ({ target, before }) => disk[target] === before && ui.text() === before,
-    { target, before },
-  );
+  await page.waitForFunction(({ target, before }) => disk[target] === before, {
+    target,
+    before,
+  });
+  assert.equal(await pane.evaluate(() => editor.text()), before);
   await page.keyboard.press(
     process.platform === "darwin" ? "Meta+Shift+z" : "Control+Shift+z",
   );
-  await page.waitForFunction(() => ui.text().includes("Latest child"));
+  await pane.waitForFunction(() => editor.text().includes("Latest child"));
   await page.evaluate(() => selectItem("manual"));
-  await page.waitForFunction(() => ui.text() === "manual");
+  await pane.waitForFunction(() => editor.text() === "manual");
   await page.evaluate(() => selectItem("demo"));
-  await page.waitForFunction(() => ui.text().includes("my protected text"));
+  await pane.waitForFunction(() => editor.text().includes("my protected text"));
   await page.evaluate((p) => {
     disk[p] = "%% begin omega %%%% end omega %%";
     window.dispatchEvent(new Event("focus"));
   }, target);
   await frame.locator(".writing").click();
   await page.keyboard.insertText("inside");
-  await page.waitForFunction(
+  await pane.waitForFunction(
     () =>
-      ui.text() ===
+      editor.text() ===
       "%% begin omega %%\ninside\n%% end omega %%",
   );
   await page.evaluate((p) => {
@@ -362,17 +448,26 @@ export async function hostTest(browser) {
     "external conflict",
   );
   await frame.locator("#reload").click();
-  await page.waitForFunction(() => ui.text() === "external conflict");
+  await pane.waitForFunction(() => editor.text() === "external conflict");
   console.log(
     "Markdown export: no auto-create, missing key, handwritten guard, create, initial cursor, child import, badge, sync, undo/redo, index, adjacent markers and conflict OK",
   );
-  await page.evaluate(() =>
-    ui.load(["/v/@new.md"], "/v/@new.md", "before $x$ after\n\nnext"),
-  );
+  const load = async (text) => {
+    await page.evaluate(
+      ({ target, text }) => {
+        disk[target] = text;
+        window.dispatchEvent(new Event("focus"));
+      },
+      { target, text },
+    );
+    await pane.waitForFunction((expected) => editor.text() === expected, text);
+    await pane.evaluate(() => editor.focus(editor.text().length));
+  };
+  await load("before $x$ after\n\nnext");
   const inline = frame.locator(".katex");
   await inline.click();
   await frame.locator(".cm-line").filter({ hasText: "$x$" }).waitFor();
-  await page.evaluate(() => ui.focus(1));
+  await pane.evaluate(() => editor.focus(1));
   await inline.waitFor();
   await frame.locator("#mode").click();
   assert(
@@ -382,12 +477,8 @@ export async function hostTest(browser) {
       .then((t) => t.includes("$x$")),
   );
   await frame.locator("#mode").click();
-  await page.evaluate(() =>
-    ui.load(
-      ["scratch.md"],
-      "scratch.md",
-      "# Heading\n\n- item\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n[Example](https://example.org)",
-    ),
+  await load(
+    "# Heading\n\n- item\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n[Example](https://example.org)",
   );
   await frame.locator("h1").click();
   await frame.locator(".cm-line").filter({ hasText: "# Heading" }).waitFor();
@@ -397,32 +488,29 @@ export async function hostTest(browser) {
     await frame.locator("a").getAttribute("href"),
     "https://example.org",
   );
-  await page.evaluate(() => ui.focus(ui.text().indexOf("- item") + 6));
+  await pane.evaluate(() => editor.focus(editor.text().indexOf("- item") + 6));
   await page.keyboard.press("Enter");
   await page.keyboard.insertText("next");
-  assert(await page.evaluate(() => ui.text().includes("- item\n- next")));
+  assert(await pane.evaluate(() => editor.text().includes("- item\n- next")));
   console.log(
     "Live Preview: heading, table, link and Markdown list continuation OK",
   );
-  await page.evaluate(() =>
-    ui.load(
-      ["callouts.md"],
-      "callouts.md",
-      "> [!tip] Read [[DemoTopic]]\n> - [ ] check this\n\nafter",
-    ),
-  );
+  await page.waitForFunction((p) => disk[p].includes("- next"), target);
+  await load("> [!tip] Read [[DemoTopic]]\n> - [ ] check this\n\nafter");
   const callout = frame.locator(".preview.callout");
+  await callout.waitFor();
   assert.equal(await callout.locator("summary,details").count(), 0);
   await callout.locator(".callout-title a").click();
+  await page.waitForFunction(() => window.launched);
   assert.match(
     await page.evaluate(() => window.launched),
     /obsidian:.*file=DemoTopic/,
   );
   await callout.locator("input").click();
-  assert(await page.evaluate(() => ui.text().includes("- [x] check this")));
+  assert(await pane.evaluate(() => editor.text().includes("- [x] check this")));
   await callout.locator(".edit").click();
   await frame.locator(".cm-line").filter({ hasText: "[!tip]" }).waitFor();
-  await page.evaluate(() => ui.focus(ui.text().length));
+  await pane.evaluate(() => editor.focus(editor.text().length));
   await callout.locator(".callout-title").click({ position: { x: 5, y: 8 } });
   await frame.locator(".cm-line").filter({ hasText: "[!tip]" }).waitFor();
   console.log(
@@ -436,7 +524,7 @@ export async function hostTest(browser) {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Host: PDF parent, iframe reuse, keyboard, checkbox, debounce, switch flush, hot reload, conflict, overwrite, tab dedup, XUL flex, empty state, cooldown, manual rescan, shutdown OK",
+    "Host: postMessage, dropped ready/load, source and channel checks, error forwarding, image bytes, PDF parent, iframe reuse, keyboard, checkbox, debounce, switch flush, hot reload, conflict, overwrite, tab dedup, XUL flex, empty state, cooldown, manual rescan, shutdown OK",
   );
   await page.close();
 }

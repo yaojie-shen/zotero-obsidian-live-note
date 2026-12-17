@@ -3,7 +3,7 @@ import { citation } from "./locator";
 import { importPattern, persistPattern } from "./persist";
 
 type Tag = { tag: string };
-type Convert = (html: string) => string;
+type Convert = (html: string) => string | Promise<string>;
 export interface Child {
   id: number;
   key: string;
@@ -42,13 +42,15 @@ async function readNotes(
 ): Promise<Child[]> {
   const notes = await children(z, item.getNotes());
   for (const note of notes) await loadItem(note, "tags", "note");
-  return notes.map((n) => ({
-    id: n.id,
-    key: n.key,
-    dateModified: n.dateModified,
-    tags: n.getTags(),
-    note: convert ? convert(n.getNote()) : "",
-  }));
+  return Promise.all(
+    notes.map(async (n) => ({
+      id: n.id,
+      key: n.key,
+      dateModified: n.dateModified,
+      tags: n.getTags(),
+      note: convert ? await convert(n.getNote()) : "",
+    })),
+  );
 }
 export function summary(notes: Child[]) {
   return notes.length + " Zotero note" + (notes.length === 1 ? "" : "s") +
