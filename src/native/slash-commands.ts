@@ -204,10 +204,11 @@ function startsPrice(text: string, quotes: readonly string[]) {
   if (startsExpression(tail)) return sentenceEnds(tail, quotes);
 
   // A closing dollar on a single adjacent term disambiguates "$2 x$".
+  // Han prose can follow that closer without an intervening space.
   // Keep the exception local to this amount. In "$25 each$ x + y" the
   // operator on the right instead identifies a new spaced expression.
   const term =
-    /^\s*(?:[\p{L}\p{M}\p{N}]+!*|!+)\$(?=$|[\s\p{Pe}\p{Pf}\p{Terminal_Punctuation}])/u.exec(
+    /^\s*(?:[\p{L}\p{M}\p{N}]+!*|!+)\$(?=$|[\s\p{Pe}\p{Pf}\p{Terminal_Punctuation}\p{Script=Han}])/u.exec(
       tail,
     );
   if (!term) return true;

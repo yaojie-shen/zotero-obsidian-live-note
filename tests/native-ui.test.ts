@@ -367,6 +367,8 @@ test.each([
   "$2 \\leq y ",
   "$2 + x\\$ ",
   "Price $25, ratio $2 + x ",
+  "Cost $25 each$ x + y ",
+  "价格 $25 每件$甲 + 乙 ",
   "Price $25, ratio $2 + x$ then $4 − y ",
   "$$2 + x ",
   "$$2 + x$ ",
@@ -710,6 +712,41 @@ test("a long sequence of quoted prices and formulas stays independent", () => {
   expectCompletions(prefix, true);
   expectCompletions(prefix + "$a + b ", false);
 });
+
+test.each(["2 x", "2 xy", "2.5 α", "1,250.50 x2", "2 x!", "2 + x"])(
+  "a numeric formula before Han prose leaves later quotes independent (%s)",
+  (body) => {
+    for (const prose of ["的值", "是结果", "变量", "𠀀", " 的值"]) {
+      const closed = "计算$" + body + "$" + prose;
+      expectCompletions(closed + " ", true);
+      expectCompletions(closed + " $a + b ", false);
+      const price =
+        closed +
+        "。「原价 $25 每件。现价 $10 每件。总计 $300 服务费 + 运费。」";
+      expectCompletions(price + " ", true);
+      expectCompletions(price + "$a + b ", false);
+      expectCompletions(price + "$a + b$ ", true);
+      expectCompletions(price + "$a + b$ then $c + d ", false);
+    }
+  },
+);
+
+test.each([
+  "原价 $25 每件。现价 $10 每件。",
+  "原价 $25 每件$10 每件。",
+  "计算\\$2 x\\$的值。",
+  "计算`$2 x$`的值。",
+  "计算[[Example|$2 x$]]的值。",
+  "计算\uFFFC的值。",
+  "计算$2 x$与$3 y$的值。",
+])(
+  "price and protected prefixes stay independent before Han prose in %j",
+  (prefix) => {
+    expectCompletions(prefix + " ", true);
+    expectCompletions(prefix + "$a + b ", false);
+    expectCompletions(prefix + "$a + b$ ", true);
+  },
+);
 
 test("a viewport shrink and flip reveal the keyboard row without cancelling list scrolling", () => {
   const { find, view, insert, key, slash } = editor();

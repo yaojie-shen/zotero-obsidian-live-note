@@ -672,6 +672,34 @@ test.each([
   },
 );
 
+test.each(["2 x", "2 xy", "2.5 α", "2 x!", "2 + x"])(
+  "Markdown preserves the quoted price after a seeded numeric formula before Han text (%s)",
+  async (body) => {
+    const { seed, type, tr, view } = await editor(true);
+    const prefix =
+      "计算$" + body + "$的值。「原价 $25 每件。现价 $10 每件。总计 ";
+    const price = "$300 服务费 + 运费。」";
+    seed(prefix);
+    expect(type(price + "$a + b ")).toBe(prefix + price + "$a + b ");
+    expect(view.dispatch).not.toHaveBeenCalled();
+    type("$");
+    const start = prefix.length + price.length + 1;
+    expect(tr.replaceWith).toHaveBeenCalledWith(start, start + 7, "math");
+  },
+);
+
+test("typing the leading formula before Han prose converts only the formula", async () => {
+  const { type, seed, tr, view } = await editor(true);
+  type("计算$2 x$");
+  expect(tr.replaceWith).toHaveBeenCalledWith(3, 7, "math");
+  // Stand in for the native math atom inserted by this transaction.
+  seed("计算\uFFFC");
+  const rest =
+    "的值。「原价 $25 每件。现价 $10 每件。总计 $300 服务费 + 运费。」$a + b ";
+  expect(type(rest)).toBe("计算\uFFFC" + rest);
+  expect(view.dispatch).toHaveBeenCalledOnce();
+});
+
 test("plain operational errors fail instead of pausing a native check", async () => {
   const first = await editor(true);
   run.mockRejectedValueOnce(new Error("Backup verification failed."));
