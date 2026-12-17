@@ -608,11 +608,29 @@ test.each([
   "价格 $45 包装-配送！设",
   "费用 $10 保费 + 其他？设",
   "Cost $25 each + tax. ",
+  "“Cost $25 each + tax.” ",
+  "“Cost $25 each + tax.” Let ",
+  "“Cost $25 pre-tax.” Let ",
+  '"From $1,234.50 door-to-door!" Next ',
+  "'Price $12 fees + delivery?' Now ",
+  "‘Price $3.50 per-day.’ Then ",
+  "（“总计 $300 服务费 + 运费。”）设",
+  "「费用 $10 保费 + 其他?」 设",
+  "(“They said ‘From $12 per-item.’”) Then ",
 ])(
   "a complete price sentence is independent of later math after %j",
   (prefix) => {
     expectCompletions(prefix.trimEnd() + " ", true);
-    for (const expr of ["a + b", " x + y ", "2 xy + z", "\\frac{a}{b} + x"]) {
+    expectCompletions(prefix + "\\$a + b ", true);
+    expectCompletions(prefix + "$$a + b ", false);
+    expectCompletions(prefix + "$$a + b$$ ", true);
+    for (const expr of [
+      "a + b",
+      " x + y ",
+      "2 xy + z",
+      "\\frac{a}{b} + x",
+      "x + \\$5",
+    ]) {
       const open = prefix + "$" + expr;
       expectCompletions(open.trimEnd() + " ", false);
       expectCompletions(open + "$ ", true);
@@ -630,12 +648,24 @@ test.each([
   "2 xy + \\text{see. here}",
   "2 xy + [[x|a. b]]",
   "2 xy + `a. b`",
+  "2 xy + z\\.” t",
+  "2 xy + \\text{“a.” b}",
+  "2 xy + [[x|“a.” b]]",
+  "2 xy + `“a.” b`",
+  "2 + “a.” b",
   "2 + x. Next",
   "x + y. Next",
 ])("sentence detection leaves explicit or nested math intact in %j", (body) => {
   expectCompletions("$" + body + " ", false);
   expectCompletions("$" + body + "$ ", true);
   expectCompletions("$" + body + ".$ ", true);
+});
+
+test("quoted punctuation attached to the math closer stays in the formula", () => {
+  for (const body of ["2 xy + z.”", '2 xy + z!"', "2 xy + z。」"]) {
+    expectCompletions("$" + body + "$ ", true);
+    expectCompletions("$" + body + "$ and $a + b ", false);
+  }
 });
 
 test("a viewport shrink and flip reveal the keyboard row without cancelling list scrolling", () => {

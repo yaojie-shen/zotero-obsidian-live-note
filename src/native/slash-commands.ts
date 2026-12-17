@@ -105,7 +105,9 @@ function sentenceEnds(tail: string) {
     if ("([{".includes(token)) depth++;
     else if (")]}".includes(token)) depth = Math.max(0, depth - 1);
     else if (!depth) {
-      const rest = tail.slice(index + 1);
+      // In (“Cost $25 each + tax.”) the gap follows the closing marks.
+      // Check for an attached math closer after those marks too.
+      const rest = tail.slice(index + 1).replace(/^["'\p{Pf}\p{Pe}]+/u, "");
       if (rest.startsWith("$")) continue;
       if (/[。！？]/.test(token)) return true;
       if (rest && !/^\s/.test(rest)) continue;

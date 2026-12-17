@@ -566,6 +566,13 @@ test.each([
   "$25 each + tax. Let ",
   "$25 pre-tax. Let ",
   "$1,250.50 fees + delivery。设",
+  "“Cost $25 each + tax.” Let ",
+  "“Cost $25 pre-tax.” Let ",
+  '"From $1,234.50 door-to-door!" Next ',
+  "'Price $12 fees + delivery?' Now ",
+  "（“总计 $300 服务费 + 运费。”）设",
+  "「费用 $10 保费 + 其他?」 设",
+  "(“They said ‘From $12 per-item.’”) Then ",
 ])(
   "Markdown does not turn the price sentence %j into a native formula",
   async (price) => {
@@ -578,6 +585,21 @@ test.each([
       price.length + 7,
       "math",
     );
+  },
+);
+
+test.each([
+  "2 xy + 3.14",
+  "2 xy + z\\.” t",
+  "2 xy + \\text{“a.” b}",
+  "2 xy + z.”",
+  "2 xy + z。」",
+])(
+  "Markdown keeps quoted or decimal punctuation in math for %j",
+  async (body) => {
+    const { type, tr } = await editor(true);
+    type("$" + body + "$");
+    expect(tr.replaceWith).toHaveBeenCalledWith(1, body.length + 2, "math");
   },
 );
 
