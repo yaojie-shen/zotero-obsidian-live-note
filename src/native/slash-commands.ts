@@ -45,35 +45,50 @@ export function filterCommands(query: string) {
   );
 }
 
-// Decide from the amount and its immediate continuation only. A price
-// never carries delimiter state into later prose or another formula.
+const numeral = /^\d+(?:,\d{3})*(?:\.\d+)?/;
+const texControl = /^\\[^$`]/u;
+
+// A TeX control sequence can be a word or a single symbol (including
+// whitespace). Postfix factorials can precede another operator, but a
+// sentence ending in "$25!" alone is still compatible with a price.
+function continuesMath(tail: string) {
+  const next = tail.trimStart().replace(/^!+\s*/, "");
+  if (next.startsWith("[[")) return false;
+  if (/^[({\[]/.test(next)) {
+    // "$2 (x + y)" continues the expression. In "$25 ($x$)" the
+    // group starts a new, independently delimited span.
+    return !/^(?:\$|`|\[\[)/.test(next.slice(1).trimStart());
+  }
+  return /^[\p{Sm}·*\/^_-]/u.test(next) || texControl.test(next);
+}
+
+// Consider at most one operand. A price must not inherit an operator
+// from later prose, but " x + y" or " 12 + y" is evidence of math.
+function startsExpression(text: string) {
+  const next = text.trimStart();
+  if (texControl.test(next)) return true;
+  const operand = numeral.exec(next) || /^\p{L}\p{M}*/u.exec(next);
+  return !!operand && continuesMath(next.slice(operand[0].length));
+}
+
 function startsPrice(text: string) {
-  const amount = /^\d+(?:,\d{3})*(?:\.\d+)?/.exec(text);
+  const amount = numeral.exec(text);
   if (!amount) return false;
   // Consume the whole numeral before checking its boundary. A decimal
   // point in "$2.5x" must not be reinterpreted as trailing punctuation.
   const tail = text.slice(amount[0].length);
   if (tail && !/^[\s\p{P}]/u.test(tail)) return false;
-  const next = tail.trimStart();
-  if (next.startsWith("[[")) return true;
-  if (/^[({\[]/.test(next)) {
-    // "$2 (x + y)" continues the expression. In "$25 ($x$)" the
-    // group starts a new, independently delimited span.
-    return /^(?:\$|`|\[\[)/.test(next.slice(1).trimStart());
-  }
-  return !/^(?:[\p{Sm}·*\/^_-]|\\[a-z])/iu.test(next);
-}
+  if (continuesMath(tail) || startsExpression(tail)) return false;
 
-function opensInlineMath(line: string, index: number) {
-  const after = line.slice(index + 1);
-  // A dollar attached to the end of a value, as in "$2 x$", cannot
-  // start math. TeX commands and opening punctuation can start math.
-  if (
-    /[\p{L}\p{N}\p{Pe}]/u.test(line[index - 1] ?? "") &&
-    /^(?:$|[\s\p{Pe}\p{Pf}.,;:!?，。；：！？、])/u.test(after)
-  )
-    return false;
-  return !startsPrice(after);
+  // A closing dollar on a single adjacent term disambiguates "$2 x$".
+  // Keep the exception local to this amount. In "$25 each$ x + y" the
+  // operator on the right instead identifies a new spaced expression.
+  const term =
+    /^\s*(?:[\p{L}\p{M}\p{N}]+!*|!+)\$(?=$|[\s\p{Pe}\p{Pf}\p{Terminal_Punctuation}])/u.exec(
+      tail,
+    );
+  if (!term) return true;
+  return startsExpression(tail.slice(term[0].length));
 }
 
 // The editor represents hard breaks and other inline leaves with U+FFFC.
@@ -90,7 +105,7 @@ export function inInlineSource(before: string) {
     if (token.startsWith("\\") || token.startsWith("[[")) continue;
     if (open) {
       if (token === open) open = "";
-    } else if (token !== "$" || opensInlineMath(line, index)) {
+    } else if (token !== "$" || !startsPrice(line.slice(index + 1))) {
       open = token;
     }
   }

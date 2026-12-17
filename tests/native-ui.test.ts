@@ -349,7 +349,7 @@ test.each([
   "Full price $25 and $$x + 2 ",
   "`$2 + x$ ",
 ])("unfinished math or code excludes slash and wiki after %j", (prefix) => {
-  expect(slashBoundary(prefix, false)).toBe(false);
+  expectCompletions(prefix, false);
   expect(inInlineSource(prefix)).toBe(true);
 });
 
@@ -374,16 +374,76 @@ test.each([
 ])(
   "prices, escapes and closed source allow slash and wiki after %j",
   (prefix) => {
-    expect(slashBoundary(prefix, false)).toBe(true);
+    expectCompletions(prefix, true);
     expect(inInlineSource(prefix)).toBe(false);
   },
 );
 
 // Use both production trigger checks on exactly the same editor prefix.
 function expectCompletions(prefix: string, allowed: boolean) {
-  expect(slashBoundary(prefix, false), prefix + "/").toBe(allowed);
-  expect(!!wikiQuery(prefix + "[[Evid"), prefix + "[[Evid").toBe(allowed);
+  expect(
+    [
+      slashBoundary(prefix, false),
+      !!wikiQuery(prefix + "[["),
+      !!wikiQuery(prefix + "[[Evid"),
+    ],
+    prefix,
+  ).toEqual([allowed, allowed, allowed]);
 }
+
+test.each([
+  "2\\,x + y",
+  "2! + x",
+  "2!!=y",
+  "2 x + y",
+  "2 x^2",
+  "2.5 \\! x",
+  "1,234.50\\;y",
+  "2 \\ x",
+  "2\\times x",
+  "2!\\cdot x",
+  "2 ! [x + y]",
+])("numeric math keeps both menus out until closure for %j", (body) => {
+  for (const prefix of ["", "Cost $25 each, ", "总价 $1,250.00，"]) {
+    expectCompletions(prefix + "$" + body + " ", false);
+    expectCompletions(prefix + "$" + body + "$ ", true);
+  }
+});
+
+test.each([
+  "设",
+  "Let",
+  "若（",
+  "Cost $25 each, 设",
+  "Cost $25 then",
+  "价格 $1,250.00 设",
+  "$2 x$。设",
+  "[[Evidence|Value $x]] 设",
+  "`$x` Let",
+])("a spaced dollar opens its own formula next to %j", (prefix) => {
+  for (const body of ["x + y", "12 + y", "\\frac{1}{2} + x"]) {
+    expectCompletions(prefix + "$ " + body + " ", false);
+    expectCompletions(prefix + "$ " + body + " $ ", true);
+  }
+  expectCompletions(prefix + "$ x + y $ then $z ", false);
+});
+
+test.each([
+  "Cost $25! ",
+  "Cost $25! Today ",
+  "$2!$ ",
+  "Cost $25 \\$5 ",
+  "Total $1,250.00 each ",
+  "价格 $1,250.00，今天 ",
+  "Cost $25. `$2! + x` ",
+  "Cost $25 [[Evidence|$2!]] ",
+  "$2 x$ then $25 each ",
+  "$2 x$ + $3 y$ ",
+  "$2 x$ (example) ",
+  "Cost $25 each (today) ",
+])("prices and completed spans allow both menus after %j", (prefix) => {
+  expectCompletions(prefix, true);
+});
 
 const pricePrefixes = ["", "Cost $25 ", "Cost $25 each ", "价格 $25， "];
 const linkPrefixes = ["", "[[Evidence]] ", "[[Evidence|Proof]] "];
