@@ -16,6 +16,7 @@ The automated export suite uses synthetic data and an in-memory filesystem, so n
 - `addon/bootstrap.js` handles add-on lifecycle, chrome registration, the settings pane, and a null-principal template sandbox.
 - `src/host.ts` registers a single library item menu and serializes disk operations across windows. Navigation, layout, tab restoration, and editor ownership stay with Zotero.
 - `src/native/index.ts` scopes native views and save notifications. `input.ts` dispatches transactions to the active ProseMirror text or math view. `latex.ts` parses snippet data without evaluating snippet code.
+- `slash.ts` tracks a typed query and positions its menu. `slash-commands.ts` checks Zotero’s schema and dispatches a single native transaction. `status.ts` attaches the export indicator to the native toolbar. It receives read-only status, copy and recheck callbacks.
 - `reading.ts` applies view-only ProseMirror decorations for literal links and labels Zotero's own hyperlink popup. `links.ts` resolves unique local targets for display, opening, and conversion. Never patch the stored document to change how it looks.
 - `catalog.ts` separates cached search from fresh export matching. Search metadata and the link-card filename list cache for 20 seconds and refresh asynchronously. When the filename list is unavailable, only a likely local link waits up to 120 ms for a lookup, while web and Zotero links skip it.
 - `export.ts` handles one-way export. Native child-note saves schedule a check after 850 ms, coalesce repeated saves for the same parent, and cancel pending work on shutdown. Shared template and conversion code lives under `src/core`.
@@ -37,11 +38,17 @@ Build twice and compare SHA-256 hashes to verify reproducibility. Inspect the ar
 Run the unmodified XPI inside a disposable, offline Zotero profile with a separate home, data directory, and vault.
 
 - Test upgrading over the previous XPI, native edits in the library and PDF reader, undo, IME composition, keyboard and pointer completion, save and reopen, export conflict and recovery, settings, narrow and dark layouts, and disable cleanup.
-- Upgrade from 1.1.1 with a recognized native popup already open. The popup inherited at startup must stay native. Move the selection away and back, then confirm one localized card and one status line appear.
+- Upgrade from 1.1.2 with a recognized native popup already open. The popup inherited at startup must stay native. Move the selection away and back, then confirm one localized card and one toolbar status button appear.
 - Confirm both navigation rails match the disabled state, with no legacy sidebar or standalone tab remaining after restart.
 - Check menu labels before restart, creation and refresh cancellation, file collisions, no-op refresh, and byte-for-byte retention of persist blocks.
 - Intercept outbound launches to verify local wikilinks, ordinary URLs, aliases, unlink, undo, and round-trip export. Check backup hashes and compare byte ranges outside the import area.
 - Keep any privileged test driver outside both the source package and the release archive.
+
+### Native Notes controls
+
+At 490 and 320 CSS pixels, compare toolbar button rectangles and editor height with export on and off. Confirm the document icon appears once, the native search and arrow keys still work, and the editor has no extra bottom row. Check hover, focus, keyboard dismissal, a long error, copying proposed text and read-only recheck. Switch notes and disable the plugin with details open.
+
+Capture the first visible frame after typing `/`, check that IME composition hides the menu, then start a new query and apply a heading with `/h2` in the middle of formatted text. Check the model, cursor, undo, redo, save, reopen and exported bytes. Exercise both math modes, lists, code and link completion. Repeat after cancelling, pasting, scrolling away and toggling the slash setting. Check that disabling other modules leaves the menu usable without their actions.
 
 ### First-paint regression
 
@@ -50,7 +57,7 @@ Open a native child note containing `<a href="Baseline Methods">baselines</a>` a
 - Start recording before pointer down, then compare the first visible frame to the settled card across title, alias, bounding rectangle, focus, scroll position, and popup count. Repeat right after editor initialization, on a warm click, and inside a narrow dark reader. Capture Gecko paint notifications and snapshots alongside animation frames because a settled screenshot alone misses the original bug.
 - Hold the optional LaTeX settings read while clicking a link, then confirm releasing that read preserves the existing card. Type `mk` during the wait and verify the text stays literal. Test disabled and enabled snippets, a missing file, and a superseded read.
 - Switch between links while reusing a popup that briefly shows a URL input. Replace the anchor before and after the 120 ms deadline and confirm the selection keeps its original deadline and outcome.
-- In a scrolled narrow pane, switch straight from a tall alias card to HTTPS, Zotero, and unresolved links. Compare each popup against a fresh click from plain text. Hit-test Edit and Unlink to confirm native routing, then repeat with a slow lookup.
+- In a scrolled narrow pane, switch straight from a tall alias card to HTTPS, Zotero, and unresolved links. Compare each popup against a fresh click from plain text. Hit-test Edit and Unlink to confirm native routing, then repeat with a slow lookup. Scroll a selected missing link out of view before timeout. When you scroll back, both buttons should line up with the link.
 - With MarkDB inheritance active, switch vaults during settings reads, expired lookups, and queued saves. Confirm neither vault receives a pending write and old rules and rows are discarded. Repeat with a local directory override and confirm the active binding stays unchanged.
 - Test a second alias pointing to the same file, a missing or duplicate name, and a slow directory walk. Switch to a web link, press Escape, move the selection, or disable the add-on during a pending lookup. A late result must never replace the next popup or alter a native fallback.
 - Populate the display cache only from a complete filename scan. Search tolerates partial results and cannot prove uniqueness. Always recheck local destinations before opening and exporting.

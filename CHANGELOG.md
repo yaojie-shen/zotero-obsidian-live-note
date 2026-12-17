@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- Type `/` at a line start or after whitespace in library and PDF reader child notes. Filter native formatting, math and link commands in English. Use the keyboard or mouse and undo the command in one step.
+- Enable or disable the slash menu independently. Keep queries literal on cancellation and let Zotero handle typing in links, code and formulas.
+- Move one-way export status from the bottom of Notes to a document icon in the formatting toolbar. Hover or focus for status, then open details for the matched filename, error text, Copy proposed text and Recheck.
+- Keep the native Edit and Unlink controls with their link if a lookup finishes while the label is offscreen.
+
 ## 1.1.2
 
 - Read export paths from the first Zotero Integration format in the selected vault. Stop before writing on missing or unsafe required settings while keeping editing and navigation active.

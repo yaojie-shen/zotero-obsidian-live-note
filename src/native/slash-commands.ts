@@ -1,0 +1,188 @@
+import type { Enabled } from "./input";
+
+declare function into(value: object, w: Window): any;
+
+// The editor supplies the schema, node classes and history. Do not load a
+// second ProseMirror or dispatch separate delete and toolbar transactions.
+const commands = [
+  ["heading1", "Heading 1", "H1", "h1 title"],
+  ["heading2", "Heading 2", "H2", "h2"],
+  ["heading3", "Heading 3", "H3", "h3"],
+  ["paragraph", "Paragraph", "¶", "text normal"],
+  ["bulletList", "Bullet list", "•", "ul unordered list"],
+  ["orderedList", "Numbered list", "1.", "ol ordered list"],
+  ["blockquote", "Quote", "❝", "blockquote"],
+  ["codeBlock", "Code block", "<>", "codeblock pre"],
+  [
+    "math_inline",
+    "Inline math",
+    "𝑥",
+    "inlinemath equation mk",
+  ],
+  [
+    "math_display",
+    "Display math",
+    "∑",
+    "displaymath equation dm",
+  ],
+  [
+    "links",
+    "Vault link",
+    "[[",
+    "vaultlink wiki wikilink note",
+  ],
+  ["papers", "Paper link", "@", "paperlink cite citation"],
+] as const;
+
+export type Command = (typeof commands)[number];
+
+export function filterCommands(query: string) {
+  const q = query.toLowerCase();
+  return commands.filter(([, label, , synonyms]) =>
+    (label.toLowerCase() + " " + synonyms)
+      .split(" ")
+      .some((word) => word.startsWith(q)),
+  );
+}
+
+export function slashBoundary(before: string, hardBreak: boolean) {
+  return (
+    (!before || hardBreak || /\s$/.test(before)) &&
+    !/\[\[[^\]]*$|\]\([^)]*$/.test(before) &&
+    before.split("`").length % 2 === 1 &&
+    before.split("$").length % 2 === 1
+  );
+}
+
+export function available(
+  state: any,
+  start: number,
+  enabled: Enabled,
+  configured: boolean,
+) {
+  const {
+    selection,
+    schema: { nodes },
+  } = state;
+  const { $from, from } = selection;
+  const block = $from.parent;
+  if (start < $from.start() || from <= start || from - start > 33) return;
+  const query = state.doc.textBetween(start, from, "\n", "\uFFFC");
+  if (
+    !/^\/[A-Za-z0-9]{0,32}$/.test(query) ||
+    query.length !== from - start ||
+    state.doc.rangeHasMark(start, from, state.schema.marks.code) ||
+    state.doc.rangeHasMark(start, from, state.schema.marks.link)
+  )
+    return;
+  const container = $from.node(-1),
+    index = $from.index(-1);
+  const accepts = (type: any) =>
+    type && container.canReplaceWith(index, index + 1, type);
+  const remaining = block.content
+    .cut(0, start - $from.start())
+    .append(block.content.cut($from.parentOffset));
+  return filterCommands(query.slice(1)).filter(([id]) => {
+    switch (id) {
+      case "links":
+      case "papers":
+        return configured && enabled(id);
+      case "math_display":
+        return (
+          block.type === nodes.paragraph &&
+          !remaining.size &&
+          accepts(nodes[id])
+        );
+      case "math_inline":
+        return (
+          nodes[id] &&
+          block.canReplaceWith($from.index(), $from.index(), nodes[id])
+        );
+      case "bulletList":
+      case "orderedList":
+      case "blockquote":
+        return (
+          $from.depth === 1 &&
+          block.type === nodes.paragraph &&
+          accepts(nodes[id]) &&
+          (id === "blockquote" || nodes.listItem)
+        );
+      default: {
+        const target = id.startsWith("heading") ? nodes.heading : nodes[id];
+        return (
+          accepts(target) &&
+          target.validContent(remaining) &&
+          !(id === "codeBlock" && block.attrs.align) &&
+          (target !== block.type ||
+            (target === nodes.heading && id !== "heading" + block.attrs.level))
+        );
+      }
+    }
+  });
+}
+
+export function runCommand(view: any, start: number, [id]: Command, w: Window) {
+  const {
+    tr,
+    selection,
+    schema: { nodes },
+  } = view.state;
+  const { from, $from } = selection;
+  // Zotero 10's history plugin key. Undo should restore the typed query,
+  // even if the previous keystroke was within the history grouping interval.
+  tr.setMeta("closeHistory$", true);
+  if (id === "links" || id === "papers") {
+    tr.insertText(id === "links" ? "[[" : "[[@", start, from);
+  } else {
+    tr.delete(start, from);
+    const block = tr.doc.resolve(start).parent,
+      pos = $from.before();
+    switch (id) {
+      case "math_inline":
+      case "math_display": {
+        const display = id === "math_display",
+          anchor = display ? pos : start;
+        tr.replaceWith(
+          anchor,
+          display ? pos + block.nodeSize : start,
+          nodes[id].create(),
+        );
+        tr.setSelection(
+          Object.getPrototypeOf(selection.constructor).fromJSON(
+            tr.doc,
+            into({ type: "node", anchor }, w),
+          ),
+        );
+        break;
+      }
+      case "bulletList":
+      case "orderedList":
+      case "blockquote": {
+        const quote = id === "blockquote";
+        const child = quote ? block : nodes.listItem.createChecked(null, block);
+        tr.replaceWith(
+          pos,
+          pos + block.nodeSize,
+          nodes[id].createChecked(null, child),
+        );
+        tr.setSelection(
+          selection.constructor.create(tr.doc, start + (quote ? 1 : 2)),
+        );
+        break;
+      }
+      default: {
+        const heading = id.startsWith("heading");
+        const attrs = heading
+          ? into({ ...block.attrs, level: Number(id.at(-1)) }, w)
+          : block.attrs;
+        tr.setBlockType(
+          start,
+          start,
+          heading ? nodes.heading : nodes[id],
+          attrs,
+        );
+      }
+    }
+  }
+  view.dispatch(tr.scrollIntoView());
+}

@@ -1,0 +1,291 @@
+import { createRequire } from "node:module";
+import { afterEach, expect, test, vi } from "vitest";
+import { filterCommands, slashBoundary } from "../src/native/slash-commands";
+import { slashMenu } from "../src/native/slash";
+import { bindStatus, type Status } from "../src/native/status";
+
+const { createWindow } = createRequire(import.meta.url)("@mixmark-io/domino");
+afterEach(() => vi.useRealTimers());
+
+// Supply the few DOM methods and layout measurements missing from Domino.
+// The editor's actual schema, history and geometry are exercised in Gecko.
+function fixture() {
+  const w = createWindow(
+    '<div class="toolbar"><div class="start"></div><div class="end"><button>More</button></div></div><div class="editor-core"></div>',
+  );
+  const doc = w.document;
+  const find = (s: string) => doc.querySelector(s);
+  w.innerWidth = 320;
+  w.innerHeight = 420;
+  w.setTimeout = setTimeout;
+  w.clearTimeout = clearTimeout;
+  const media = { matches: false };
+  w.matchMedia = () => media;
+  let update!: () => void;
+  w.MutationObserver = class {
+    constructor(fn: Function) {
+      update = () => fn([]);
+    }
+    observe() {}
+    disconnect() {}
+  };
+  doc.hasFocus = () => true;
+  const create = doc.createElement.bind(doc);
+  doc.createElement = (tag: string) => {
+    const el = create(tag);
+    // Domino caches the children collection while the list is detached.
+    if (tag === "section")
+      Object.defineProperty(el, "children", { get: () => el.childNodes });
+    el.dataset = {};
+    el.offsetWidth = 260;
+    el.getBoundingClientRect = () => ({ right: 316, bottom: 34 });
+    return el;
+  };
+  const proto = w.Element.prototype;
+  if (!proto.append) {
+    proto.append = function (...nodes: any[]) {
+      for (const node of nodes)
+        this.appendChild(
+          typeof node === "string"
+            ? this.ownerDocument.createTextNode(node)
+            : node,
+        );
+    };
+    proto.prepend = function (el: any) {
+      this.insertBefore(el, this.firstChild);
+    };
+    proto.replaceChildren = function () {
+      while (this.lastChild) this.lastChild.remove();
+    };
+  }
+  return { w, doc, find, media, rerender: () => update() };
+}
+
+test.each(["", "after ", "after\t", "中文　", "[[target]] "])(
+  "allows a fresh slash after %j",
+  (text) => {
+    expect(slashBoundary(text, false)).toBe(true);
+  },
+);
+
+test.each([
+  "x",
+  "/",
+  "2026",
+  "https:",
+  "./path",
+  "[[folder ",
+  "[label](path ",
+  "`code ",
+  "$x ",
+])("leaves an ordinary slash after %j alone", (text) => {
+  expect(slashBoundary(text, false)).toBe(false);
+});
+
+test("a hard break starts a line, and English command prefixes ignore case", () => {
+  expect(slashBoundary("before\uFFFC", true)).toBe(true);
+  expect(slashBoundary("before\uFFFC", false)).toBe(false);
+  const ids = (q: string) => filterCommands(q).map(([id]) => id);
+  expect(ids("H2")).toEqual(["heading2"]);
+  expect(ids("heading")).toEqual(["heading1", "heading2", "heading3"]);
+  expect(ids("math")).toEqual(["math_inline", "math_display"]);
+  expect(ids("list")).toEqual(["bulletList", "orderedList"]);
+  expect(ids("paper")).toEqual(["papers"]);
+  expect(ids("zzz")).toEqual([]);
+});
+
+function editor() {
+  const { doc, find } = fixture();
+  const type = { name: "paragraph", validContent: () => true };
+  const content = { cut: () => ({ append: () => ({ size: 0 }) }) };
+  const block = { type, attrs: {}, content, canReplaceWith: () => true };
+  const point = {
+    parent: block,
+    marks: () => [],
+    start: () => 1,
+    depth: 1,
+    index: () => 0,
+    node: () => block,
+  };
+  let text = "",
+    pos = 1;
+  const tr = {
+    setMeta: vi.fn(),
+    insertText: vi.fn(),
+    scrollIntoView: () => tr,
+  };
+  const state = {
+    schema: {
+      marks: { code: {}, link: { isInSet: () => false } },
+      nodes: {
+        paragraph: type,
+        heading: { validContent: () => false },
+        math_inline: {},
+        math_display: {},
+        bulletList: {},
+        orderedList: {},
+        listItem: {},
+        blockquote: {},
+      },
+    },
+    selection: {
+      get from() {
+        return pos;
+      },
+      $from: point,
+    },
+    tr,
+    doc: { textBetween: () => text, rangeHasMark: () => false },
+  };
+  const area = find(".editor-core");
+  area.getBoundingClientRect = () => ({ top: 40, bottom: 420 });
+  const view = {
+    state,
+    dom: area,
+    coordsAtPos: () => ({ left: 305, top: 360, bottom: 380 }),
+    dispatch: vi.fn(),
+  };
+  const current = () => ({
+    from: pos,
+    to: pos,
+    before: text,
+    math: null,
+    view,
+  });
+  const errors = vi.fn(),
+    changed = vi.fn();
+  const slash = slashMenu(
+    doc,
+    current,
+    (key) => key !== "papers",
+    () => true,
+    changed,
+    errors,
+  );
+  const insert = (ch: string) => {
+    slash.typing(current(), {
+      inputType: "insertText",
+      data: ch,
+    } as InputEvent);
+    text += ch;
+    pos += ch.length;
+    state.doc = { ...state.doc };
+    slash.update();
+    expect(errors).not.toHaveBeenCalled();
+  };
+  const key = (key: string) => slash.key(current(), { key } as KeyboardEvent);
+  return {
+    find,
+    slash,
+    insert,
+    key,
+    view,
+    changed,
+    move: () => {
+      pos--;
+      slash.reposition();
+    },
+  };
+}
+
+test("the menu checks the schema and preferences, then hands off to link completion in one transaction", () => {
+  const { insert, find, key, view, changed } = editor();
+  insert("/");
+  expect(find(".olv-slash").style.left).toBe("54px");
+  expect(find(".olv-slash").style.bottom).toBe("64px");
+  expect(find(".olv-slash").textContent).not.toMatch(/Heading|Paper|Paragraph/);
+  expect(key("ArrowUp")).toBe(true);
+  expect(find('[aria-selected="true"]').textContent).toContain("Vault link");
+  insert("wiki");
+  expect(key("Enter")).toBe(true);
+  expect(view.state.tr.insertText).toHaveBeenCalledWith("[[", 1, 6);
+  expect(view.dispatch).toHaveBeenCalledOnce();
+  expect(changed).toHaveBeenCalledOnce();
+  expect(find(".olv-slash")).toBeNull();
+});
+
+test("a stale selection, escape or unmatched Enter cannot consume text or reopen a query", () => {
+  const { insert, key, slash, find, view } = editor();
+  insert("/");
+  insert("z");
+  expect(find(".olv-slash").textContent).toContain("No matching commands");
+  expect(key("Enter")).toBeUndefined();
+  expect(view.dispatch).not.toHaveBeenCalled();
+  for (const reason of ["move", "escape"]) {
+    const e = editor();
+    e.insert("/");
+    if (reason === "move") e.move();
+    else e.key("Escape");
+    e.slash.update();
+    expect(e.find(".olv-slash")).toBeNull();
+    expect(e.key("Enter")).toBeUndefined();
+    expect(e.view.dispatch).not.toHaveBeenCalled();
+  }
+  slash.update();
+  expect(find(".olv-slash")).toBeNull();
+});
+
+test("a composition can filter a live session but cannot trigger on its own", () => {
+  const { insert, find, slash, view } = editor();
+  slash.update();
+  expect(find(".olv-slash")).toBeNull();
+  insert("/");
+  slash.suspend();
+  expect(find(".olv-slash")).toBeNull();
+  insert("wiki");
+  expect(find('[aria-selected="true"]').textContent).toContain("Vault link");
+  expect(view.dispatch).not.toHaveBeenCalled();
+});
+
+test("toolbar status follows the native slots, preserves warnings, and only runs the selected action", () => {
+  vi.useFakeTimers();
+  const { doc, w, find, media, rerender } = fixture();
+  let status: Status | undefined;
+  const copy = vi.fn(),
+    recheck = vi.fn();
+  const toolbar = bindStatus(doc, () => status, recheck, copy);
+  const btn = find(".end .olv-status");
+  expect(btn.getAttribute("aria-label")).toContain("Choose a vault");
+  status = {
+    kind: "verified",
+    text: "Verified · file.md",
+    filename: "file.md",
+  };
+  toolbar.paint();
+  btn.onmouseenter();
+  vi.advanceTimersByTime(300);
+  expect(find('[role="tooltip"]').textContent).toBe(
+    "Obsidian · Verified · file.md",
+  );
+  btn.click();
+  status = {
+    kind: "paused",
+    text: "Paused · Conflict",
+    filename: "file.md",
+    preview: "proposed",
+  };
+  toolbar.paint();
+  expect(find('[role="dialog"]').textContent).toContain("file.md");
+  expect(btn.getAttribute("aria-label")).toContain("Conflict");
+  expect(recheck).not.toHaveBeenCalled();
+  find('[role="dialog"] button').click();
+  expect(copy).toHaveBeenCalledWith("proposed");
+  find('[role="dialog"] button:last-child').click();
+  expect(recheck).toHaveBeenCalledOnce();
+  media.matches = true;
+  w.dispatchEvent(new w.Event("resize"));
+  expect(find(".start .olv-status")).toBe(btn);
+  btn.remove();
+  rerender();
+  expect(doc.querySelectorAll(".olv-status")).toHaveLength(1);
+  const esc = new w.Event("keydown", { bubbles: true, cancelable: true });
+  Object.assign(esc, { key: "Escape" });
+  doc.dispatchEvent(esc);
+  expect(esc.defaultPrevented).toBe(true);
+  expect(find(".olv-status-panel")).toBeNull();
+  btn.onmouseenter();
+  toolbar.clean();
+  vi.advanceTimersByTime(300);
+  expect(find(".olv-status,.olv-status-panel")).toBeNull();
+  expect(find(".end button").textContent).toBe("More");
+});

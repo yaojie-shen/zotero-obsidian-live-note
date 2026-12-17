@@ -1,3 +1,4 @@
+import { slashMenu } from "./slash";
 import { msg } from "./locale";
 import { type Catalog, suggest } from "./catalog";
 import {
@@ -491,6 +492,9 @@ export function bindInput(
     replace(p, p.from - m.length + 1, p.to, m.text, m.stops);
     return true;
   }
+  const slash = enabled("slash")
+    ? slashMenu(doc, current, enabled, catalog.configured, changed, log)
+    : undefined;
   function handle(event: Event) {
     const e = event as KeyboardEvent & InputEvent;
     if (
@@ -506,10 +510,14 @@ export function bindInput(
       return;
     try {
       const p = current();
-      if (!p) return;
+      if (!p) return slash?.close();
+      if (e.type === "beforeinput" && slash?.typing(p, e)) {
+        close();
+        return; // Let Gecko insert the literal query without running snippets.
+      }
       const acted =
         e.type === "keydown"
-          ? key(p, e)
+          ? slash?.key(p, e) || key(p, e)
           : e.inputType === "insertText" &&
             e.data?.length === 1 &&
             insert(p, e.data);
@@ -522,33 +530,48 @@ export function bindInput(
       log("input: " + err);
     }
   }
-  const reposition = () => {
+  const reposition = (event: Event) => {
+    slash?.reposition(event);
     if (menu.isConnected) void complete().catch(() => close());
   };
   w.addEventListener("resize", reposition);
+  if (slash) w.addEventListener("blur", slash.close);
   const events: Record<string, EventListener> = {
     scroll: (e) => {
-      if (e.target !== menu) reposition();
+      if (e.target !== menu) reposition(e);
     },
     beforeinput: handle,
     keydown: handle,
-    input: changed,
+    input: () => {
+      if (!composing) slash?.update();
+      changed();
+    },
+    selectionchange: () => slash?.reposition(),
+    paste: () => slash?.close(),
     compositionstart: () => {
       composing = true;
+      slash?.suspend();
       close();
     },
     compositionend: () => {
       composing = false;
+      if (slash) void Promise.resolve().then(slash.update);
       changed();
     },
-    focusout: close,
+    focusout: () => {
+      slash?.close();
+      close();
+    },
     pointerdown: (e) => {
+      slash?.outside(e);
       if (!menu.contains(e.target as Node)) close();
     },
   };
   for (const [k, v] of Object.entries(events)) doc.addEventListener(k, v, true);
   return () => {
     w.removeEventListener("resize", reposition);
+    if (slash) w.removeEventListener("blur", slash.close);
+    slash?.close();
     close();
     w.clearTimeout(timer);
     for (const [k, v] of Object.entries(events))

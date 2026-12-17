@@ -1,4 +1,5 @@
 pref("extensions.zotero.obsidianlive.style", true);
+pref("extensions.zotero.obsidianlive.slash", true);
 pref("extensions.zotero.obsidianlive.markdown", true);
 pref("extensions.zotero.obsidianlive.latex", true);
 pref("extensions.zotero.obsidianlive.fraction", true);

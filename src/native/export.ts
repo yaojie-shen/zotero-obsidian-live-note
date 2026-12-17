@@ -315,6 +315,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     action: "check" | "save" | Command,
     valid: () => boolean,
     preview?: (s: string) => void,
+    matched?: (filename: string) => void,
   ) => {
     const c = config(z),
       root = c.root;
@@ -362,6 +363,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         throw e;
       });
     const match = await lookup(names);
+    if (match) matched?.(match.path.split("/").pop()!);
     if (create && match)
       throw Error(msg("A matching note already exists. Use Open in Obsidian."));
     if (manual && (!cite || /[\\/:\x00-\x1f]/.test(cite)))

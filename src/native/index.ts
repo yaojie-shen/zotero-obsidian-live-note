@@ -2,6 +2,7 @@ import { bindReading } from "./reading";
 import { localize, msg } from "./locale";
 import { catalog, config, safePath } from "./catalog";
 import { exporter, type Command } from "./export";
+import { bindStatus, type Status } from "./status";
 import { bindInput } from "./input";
 import { fallback, snippets } from "./latex";
 declare const Zotero: any, IOUtils: any;
@@ -9,9 +10,9 @@ declare function renderTemplate(s: string): string;
 const log = (s: string) => Zotero.debug("[ObsidianLiveNote] " + s);
 const enabled = (key: string) =>
   Zotero.Prefs.get("obsidianlive." + key) !== false;
-const html = "http://www.w3.org/1999/xhtml";
 const features = [
   "style",
+  "slash",
   "markdown",
   "latex",
   "fraction",
@@ -22,7 +23,6 @@ const features = [
   "papers",
   "export",
 ];
-type Status = { text: string; preview?: string; warning?: boolean };
 const status = new Map<number, Status>();
 // Retain a short-lived ID after detach for Zotero saveSync on tab changes.
 const editors = new Map<
@@ -77,27 +77,46 @@ export function mount(
       start === epoch &&
       jobs.get(id) === token &&
       enabled("export");
-    show(id, { text: save ? msg("Export pending…") : msg("Checking…") });
+    show(id, {
+      kind: "pending",
+      filename: status.get(id)?.filename,
+      text: save ? msg("Export pending…") : msg("Checking…"),
+    });
     void Zotero.Promise.delay(save ? 850 : 30).then(() => {
       if (!valid()) return;
       return serial(async () => {
         if (!valid()) return;
-        let preview: string | undefined;
+        let preview: string | undefined, filename: string | undefined;
         try {
           const text = await run(
             parent,
             save ? "save" : "check",
             valid,
             (s) => (preview = s),
+            (name) => (filename = name),
           );
-          if (valid()) show(id, { text });
-        } catch (e) {
+          if (!text)
+            throw Error(msg("File or editor changed. Review and retry."));
           if (valid())
             show(id, {
-              text: msg("Paused · ") + String(e).replace(/^Error: /, ""),
-              warning: true,
+              kind: text.startsWith(msg("Exported · "))
+                ? "exported"
+                : "verified",
+              text,
+              filename,
+            });
+        } catch (e) {
+          if (valid()) {
+            const failed = (e as Error)?.name !== "Error";
+            show(id, {
+              kind: failed ? "failed" : "paused",
+              text:
+                msg(failed ? "Export failed · " : "Paused · ") +
+                String(e).replace(/^Error: /, ""),
+              filename,
               preview,
             });
+          }
         } finally {
           if (valid()) jobs.delete(id);
         }
@@ -190,92 +209,21 @@ export function mount(
     const child = editor.item,
       parent = child.parentItem;
     if (!status.has(parent.id) && enabled("export") && config(Zotero).root)
-      status.set(parent.id, { text: msg("Checking…") });
+      status.set(parent.id, { kind: "pending", text: msg("Checking…") });
     const style = d.createElement("style");
     style.id = "olv-native";
     style.textContent = css;
     d.head.append(style);
     d.documentElement.classList.toggle("olv-style", enabled("style"));
     updatePreview(d);
-    const bar = doc.createElementNS(html, "div") as HTMLElement;
-    bar.className = "olv-native-status";
-    bar.style.cssText =
-      "flex:none;min-width:0;contain:inline-size;padding:4px 12px;font:11px/1.45 system-ui;overflow-wrap:anywhere;color:var(--fill-secondary);border-top:1px solid var(--fill-quarternary)";
-    bar.setAttribute("role", "status");
-    let lastStatus: Status | undefined;
-    let scrollFrame = 0;
-    const paint = () => {
-      const value = status.get(parent.id);
-      if (!bar.isConnected || (value === lastStatus && bar.childNodes.length))
-        return;
-      lastStatus = value;
-      // If an expanded warning shrinks the viewport below a visible caret,
-      // move only the native scroller. Never focus an editor or reset a
-      // reading position when the user has scrolled away from the caret.
-      const scroller = d.querySelector<HTMLElement>(".editor-core");
-      const selection = d.getSelection();
-      if (
-        value?.warning &&
-        scroller &&
-        d.hasFocus() &&
-        selection?.isCollapsed &&
-        selection.rangeCount
-      ) {
-        const range = selection.getRangeAt(0);
-        const caret = range.getBoundingClientRect(),
-          bounds = scroller.getBoundingClientRect();
-        if (caret.bottom >= bounds.top && caret.top <= bounds.bottom + 2) {
-          win.cancelAnimationFrame(scrollFrame);
-          scrollFrame = win.requestAnimationFrame(() => {
-            scrollFrame = win.requestAnimationFrame(() => {
-              if (!bar.isConnected || !d.hasFocus() || !scroller.isConnected)
-                return;
-              const gap =
-                range.getBoundingClientRect().bottom +
-                12 -
-                scroller.getBoundingClientRect().bottom;
-              if (gap > 0) scroller.scrollTop += gap;
-            });
-          });
-        }
-      }
-      bar.replaceChildren();
-      const label = doc.createElementNS(html, "span");
-      label.textContent =
-        "Obsidian · " + (value?.text || msg("Choose a vault in Settings."));
-      bar.append(label);
-      label.style.cssText =
-        "display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
-      label.title = label.textContent;
-      if (value?.warning) {
-        label.style.color = "var(--fill-primary)";
-        label.style.fontWeight = "500";
-        label.style.whiteSpace = "normal";
-        if (value.preview) {
-          const hint = doc.createElementNS(html, "div");
-          hint.textContent = msg(
-            "Back up edits, then compare the text between the two protected blocks.",
-          );
-          bar.append(hint);
-        }
-        function button(text: string, click: () => void) {
-          const b = doc.createElementNS(html, "button");
-          b.textContent = text;
-          b.style.cssText = "margin:4px 6px 2px 0;font:inherit";
-          b.addEventListener("click", click);
-          bar.append(b);
-        }
-        if (value.preview)
-          button(msg("Copy proposed text"), () =>
-            Zotero.Utilities.Internal.copyTextToClipboard(value.preview),
-          );
-        button(msg("Recheck"), () => schedule(parent));
-      }
-    };
-    if (enabled("export")) {
-      editor._iframe.after(bar);
-      paint();
-    }
+    const toolbar = enabled("export")
+      ? bindStatus(
+          d,
+          () => status.get(parent.id),
+          () => schedule(parent),
+          (text) => Zotero.Utilities.Internal.copyTextToClipboard(text),
+        )
+      : undefined;
     editors.set(instance, { id: child.id, system: false, owner: win });
     const track = (e: MessageEvent) => {
       if (
@@ -292,19 +240,20 @@ export function mount(
       enabled("links") || enabled("papers")
         ? bindReading(d, files, enabled, log)
         : () => {};
-    const unbind = ["markdown", "latex", "links", "papers"].some(enabled)
+    const unbind = ["slash", "markdown", "latex", "links", "papers"].some(
+      enabled,
+    )
       ? bindInput(d, files, enabled, () => suite, log)
       : () => {};
     views.set(editor, {
       doc: d,
       instance,
-      paint,
+      paint: () => toolbar?.paint(),
       clean() {
-        win.cancelAnimationFrame(scrollFrame);
+        toolbar?.clean();
         unbind();
         unbindReading();
         d.defaultView?.removeEventListener("message", track, true);
-        bar.remove();
         style.remove();
         d.documentElement.classList.remove("olv-style", "olv-preview");
         const entry = editors.get(instance);
@@ -327,9 +276,15 @@ export function mount(
         item = ed.item,
         instance = ed.getCurrentInstance?.()?.instanceID;
       if (
-        !["style", "markdown", "latex", "links", "papers", "export"].some(
-          enabled,
-        ) ||
+        ![
+          "style",
+          "slash",
+          "markdown",
+          "latex",
+          "links",
+          "papers",
+          "export",
+        ].some(enabled) ||
         !item?.isNote?.() ||
         !item.parentItem?.isRegularItem?.() ||
         !instance ||

@@ -284,18 +284,22 @@ export function bindReading(
     const box = node.getBoundingClientRect();
     const height = card.offsetHeight,
       width = card.offsetWidth;
+    const left = (box.left + box.right - width) / 2 + 1;
+    card.style.left =
+      Math.round(Math.max(2, Math.min(left, container.offsetWidth - width))) +
+      "px";
+    // Native top is in scroll-content coordinates. A lookup may finish
+    // after the label has scrolled away. Clamping it to today's viewport
+    // would strand Edit and Unlink there when the user scrolls back.
+    if (box.bottom <= area.top || box.top >= area.bottom) return;
     const above = box.top - area.top - height - 10;
     const top = above >= 0 ? above : box.bottom - area.top + 10;
-    const left = (box.left + box.right - width) / 2 + 1;
     card.classList.toggle("popup-top", above >= 0);
     card.classList.toggle("popup-bottom", above < 0);
     card.style.top =
       Math.round(
         scroller.scrollTop + Math.max(0, Math.min(top, area.height - height)),
       ) + "px";
-    card.style.left =
-      Math.round(Math.max(2, Math.min(left, container.offsetWidth - width))) +
-      "px";
   }
   function clearPresentation({ card, anchor }: NativePopup) {
     card.classList.remove("olv-pending");

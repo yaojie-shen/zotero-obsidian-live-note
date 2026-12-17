@@ -422,3 +422,47 @@ test.each([
   expect(card.classList.contains("olv-native-link")).toBe(false);
   dispose();
 });
+
+test.each([300, -300])(
+  "timeout after scrolling %i px keeps the native controls anchored in the document",
+  async (delta) => {
+    vi.useFakeTimers();
+    const task = deferred<Reference[]>();
+    const { card, popup, select, dispose } = editor(() => task.promise);
+    const container = card.ownerDocument.createElement("div");
+    container.className = "popup-container";
+    card.ownerDocument.body.appendChild(container);
+    container.appendChild(card);
+    Object.defineProperty(container, "offsetWidth", { value: 305 });
+    Object.defineProperties(card, {
+      offsetWidth: { value: 270 },
+      offsetHeight: { value: 36 },
+    });
+    const scroller = popup.node.parentNode;
+    scroller.scrollTop = 591;
+    scroller.getBoundingClientRect = () => ({
+      top: 41,
+      bottom: 320,
+      height: 279,
+    });
+    popup.node.getBoundingClientRect = () => {
+      const top = 96 + 591 - scroller.scrollTop;
+      return { left: 120, right: 170, top, bottom: top + 17 };
+    };
+    card.classList.add("popup-top");
+    card.style.top = "600px";
+    select("Missing");
+    expect(card.classList.contains("olv-pending")).toBe(true);
+    scroller.scrollTop += delta;
+    vi.advanceTimersByTime(120);
+    expect(card.style.top).toBe("600px");
+    expect(card.classList.contains("popup-top")).toBe(true);
+    expect(card.classList.contains("olv-pending")).toBe(false);
+    scroller.scrollTop = 591;
+    task.resolve([]);
+    await task.promise;
+    expect(parseInt(card.style.top) + 41 - scroller.scrollTop).toBe(50);
+    expect(card.style.left).toBe("11px");
+    dispose();
+  },
+);

@@ -1,0 +1,226 @@
+import { msg } from "./locale";
+
+const symbols = {
+  pending: "M6.5 11h.1m3.4 0h.1m3.4 0h.1",
+  verified: "M6.5 11l2.3 2.3 4.7-5",
+  exported: "M10 14V7.5m-3 3 3-3 3 3",
+  unconfigured: "M8 9a2 2 0 1 1 3 1.7Q10 11 10 12m0 2h.1",
+  paused: "M10 7v4m0 3h.1",
+  failed: "M7.5 8l5 5m0-5-5 5",
+};
+export type Status = {
+  kind: keyof typeof symbols;
+  text: string;
+  filename?: string;
+  preview?: string;
+};
+
+export function bindStatus(
+  doc: Document,
+  read: () => Status | undefined,
+  recheck: () => void,
+  copy: (text: string) => void,
+) {
+  const w = doc.defaultView!;
+  const button = doc.createElement("button");
+  button.className = "toolbar-button olv-status";
+  button.type = "button";
+  button.setAttribute("aria-haspopup", "dialog");
+  button.setAttribute("aria-expanded", "false");
+  const svg = "http://www.w3.org/2000/svg";
+  const icon = doc.createElementNS(svg, "svg"),
+    path = doc.createElementNS(svg, "path");
+  icon.setAttribute("viewBox", "0 0 20 20");
+  icon.setAttribute("aria-hidden", "true");
+  icon.append(path);
+  button.append(icon);
+  const panel = doc.createElement("div");
+  panel.className = "olv-status-panel";
+  panel.tabIndex = -1;
+  const fallback: Status = {
+    kind: "unconfigured",
+    text: msg("Choose a vault in Settings."),
+  };
+  let value = fallback;
+  let open = false,
+    timer = 0;
+  let previous: HTMLElement | null = null;
+
+  function position() {
+    const box = button.getBoundingClientRect();
+    const top = box.bottom + 5;
+    panel.style.top = top + "px";
+    panel.style.maxHeight = Math.max(0, w.innerHeight - top - 6) + "px";
+    panel.style.left =
+      Math.max(6, Math.min(box.right, w.innerWidth - 6) - panel.offsetWidth) +
+      "px";
+  }
+  function hide(restore = false) {
+    w.clearTimeout(timer);
+    timer = 0;
+    open = false;
+    button.setAttribute("aria-expanded", "false");
+    panel.remove();
+    const target = previous;
+    previous = null;
+    if (restore && target?.isConnected && doc.hasFocus()) {
+      target.focus({ preventScroll: true });
+      // Returning from details should not reopen the focus tooltip.
+      w.clearTimeout(timer);
+    }
+  }
+  function action(label: string, run: () => void) {
+    const el = doc.createElement("button");
+    el.textContent = msg(label);
+    el.onclick = run;
+    panel.append(el);
+  }
+  function extraFilename() {
+    return value.filename && !value.text.endsWith(value.filename)
+      ? value.filename
+      : "";
+  }
+  function render() {
+    const focused = panel.contains(doc.activeElement);
+    panel.replaceChildren();
+    panel.setAttribute("role", open ? "dialog" : "tooltip");
+    panel.setAttribute("aria-live", open ? "polite" : "off");
+    panel.setAttribute("aria-label", button.getAttribute("aria-label")!);
+    const title = doc.createElement("strong");
+    title.textContent =
+      "Obsidian · " + (open ? msg("One-way export") : value.text);
+    panel.append(title);
+    if (open) {
+      const state = doc.createElement("div");
+      state.textContent = value.text;
+      panel.append(state);
+    }
+    if (extraFilename()) {
+      const file = doc.createElement("div");
+      file.textContent = extraFilename();
+      panel.append(file);
+    }
+    if (open && (value.kind === "paused" || value.kind === "failed")) {
+      const preview = value.preview;
+      if (preview) {
+        const hint = doc.createElement("div");
+        hint.textContent = msg(
+          "Back up edits, then compare the text between the two protected blocks.",
+        );
+        panel.append(hint);
+        action("Copy proposed text", () => copy(preview));
+      }
+      action("Recheck", recheck);
+    }
+    if (!panel.isConnected) doc.body.append(panel);
+    position();
+    if (focused) panel.focus({ preventScroll: true });
+  }
+  function paint() {
+    const next = read() ?? fallback;
+    if (value === next && button.dataset.state) return;
+    value = next;
+    button.dataset.state = value.kind;
+    button.setAttribute(
+      "aria-label",
+      ["Obsidian", value.text, extraFilename()].filter(Boolean).join(" · "),
+    );
+    path.setAttribute("d", "M4 2.5h8l4 4v11H4z " + symbols[value.kind]);
+    if (panel.isConnected) render();
+  }
+  // At narrow widths the native Return slot is normally empty. Moving
+  // the button there keeps visual and native roving keyboard order aligned.
+  const narrow = w.matchMedia("(max-width: 369px)");
+  function attach() {
+    const start = doc.querySelector(".toolbar > .start");
+    const end = doc.querySelector(".toolbar > .end");
+    const slot =
+      narrow.matches && start && !start.querySelector("button:not(.olv-status)")
+        ? start
+        : end;
+    if (slot && button.parentElement !== slot) slot.prepend(button);
+    if (!button.isConnected) hide();
+    else if (panel.isConnected) position();
+  }
+  const observer = new w.MutationObserver((changes) => {
+    if (
+      !button.isConnected ||
+      changes.some(({ target }) => target === button.parentElement)
+    )
+      attach();
+  });
+  observer.observe(doc.querySelector("#editor-container") || doc.body, {
+    subtree: true,
+    childList: true,
+  });
+  function hint() {
+    if (open) return;
+    w.clearTimeout(timer);
+    timer = w.setTimeout(() => {
+      if (!doc.querySelector(".olv-menu,.olv-card,.link-popup,.toolbar .popup"))
+        render();
+    }, 250);
+  }
+  button.onmouseenter = button.onfocus = hint;
+  button.onmouseleave = button.onblur = () => {
+    if (!open) hide();
+  };
+  button.onmousedown = (e) => e.preventDefault();
+  button.onclick = () => {
+    if (open) return hide(true);
+    w.clearTimeout(timer);
+    const editor = (w as any).wrappedJSObject?._currentEditorInstance
+      ?._editorCore;
+    if (doc.querySelector(".link-popup"))
+      editor?.view.state.link$?.popup?.cancel?.();
+    previous = doc.activeElement as HTMLElement;
+    open = true;
+    button.setAttribute("aria-expanded", "true");
+    render();
+    panel.focus({ preventScroll: true });
+  };
+  function outside(e: Event) {
+    const node = e.target as Node;
+    if (
+      (timer || panel.isConnected) &&
+      !button.contains(node) &&
+      !panel.contains(node)
+    )
+      hide();
+  }
+  function escape(e: KeyboardEvent) {
+    if (e.key !== "Escape" || e.isComposing || !panel.isConnected) return;
+    if (open) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+    hide(open);
+  }
+  const blur = () => hide();
+  doc.addEventListener("keydown", escape, true);
+  doc.addEventListener("pointerdown", outside, true);
+  doc.addEventListener("focusin", outside, true);
+  w.addEventListener("blur", blur);
+  w.addEventListener("resize", attach);
+  attach();
+  paint();
+  return {
+    paint,
+    clean() {
+      observer.disconnect();
+      button.onmouseenter =
+        button.onmouseleave =
+        button.onfocus =
+        button.onblur =
+          null;
+      button.onmousedown = button.onclick = null;
+      doc.removeEventListener("keydown", escape, true);
+      doc.removeEventListener("pointerdown", outside, true);
+      doc.removeEventListener("focusin", outside, true);
+      w.removeEventListener("blur", blur);
+      w.removeEventListener("resize", attach);
+      hide(panel.contains(doc.activeElement));
+      button.remove();
+    },
+  };
+}

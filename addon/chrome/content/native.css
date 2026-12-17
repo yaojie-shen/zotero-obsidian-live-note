@@ -222,3 +222,115 @@ html.olv-style #editor-container .editor .editor-core {
 .olv-native-link .link a:hover {
   background: var(--olv-tint);
 }
+.olv-slash {
+  display: flex;
+  flex-direction: column;
+  width: min(260px, calc(100vw - 12px));
+  overflow: hidden;
+  padding: 0;
+}
+.olv-slash section {
+  position: relative;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+}
+.olv-slash [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 8px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.olv-slash b {
+  font: 550 12px/20px system-ui;
+  width: 22px;
+  text-align: center;
+  color: var(--fill-secondary);
+}
+.olv-slash [aria-selected="true"] {
+  background: color-mix(in srgb, var(--olv-accent) 16%, transparent);
+  color: var(--olv-accent);
+}
+.olv-slash footer {
+  border-top: 1px solid var(--fill-quarternary);
+  font: 11px/1.4 system-ui;
+  color: var(--fill-secondary);
+  text-align: center;
+  white-space: pre-wrap;
+  padding: 6px;
+}
+.toolbar .end:has(.olv-status) {
+  position: relative;
+}
+.toolbar .end .olv-status {
+  position: absolute;
+  inset-inline-end: calc(100% + 6px);
+}
+@media (max-width: 369px) {
+  /* Leave room for Return when Zotero shows it in the start slot. */
+  .toolbar .end:has(.olv-status) {
+    gap: 2px;
+  }
+  .toolbar .end .olv-status {
+    position: static;
+  }
+  .toolbar:has(.end .olv-status) .middle {
+    gap: 0;
+  }
+}
+.olv-status svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.olv-status:is([data-state="paused"], [data-state="failed"]) {
+  color: var(--fill-primary);
+}
+.olv-status[aria-expanded="true"] {
+  background: var(--fill-quarternary);
+}
+.olv-status-panel {
+  box-sizing: border-box;
+  position: fixed;
+  z-index: 10000;
+  width: max-content;
+  max-width: min(310px, calc(100vw - 12px));
+  padding: 10px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--fill-quarternary);
+  border-radius: 8px;
+  background: var(--material-toolbar, Canvas);
+  color: var(--fill-primary);
+  box-shadow: 0 4px 16px #0002;
+  font: 12px/1.5 system-ui;
+}
+.olv-status-panel[role="tooltip"] {
+  pointer-events: none;
+  padding: 5px 9px;
+}
+.olv-status-panel strong {
+  font-weight: 550;
+}
+.olv-status-panel div {
+  margin-top: 4px;
+  color: var(--fill-secondary);
+}
+.olv-status-panel button {
+  background: var(--fill-quinary);
+  border-radius: 5px;
+  font: inherit;
+  color: inherit;
+  padding: 4px 8px;
+  margin: 8px 6px 0 0;
+}
+.olv-status-panel button:hover {
+  background: var(--fill-quarternary);
+}

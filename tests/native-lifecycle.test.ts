@@ -7,6 +7,8 @@ const run = vi.hoisted(() =>
   vi.fn(async (_item: unknown, _action: string, _valid: () => boolean) => ""),
 );
 vi.mock("../src/native/export", () => ({ exporter: () => run }));
+// The lifecycle fixture has no formatting toolbar. Native UI tests cover its DOM.
+vi.mock("../src/native/status", () => ({ bindStatus: vi.fn() }));
 vi.mock("../src/native/reading", () => ({ bindReading: vi.fn(() => vi.fn()) }));
 
 const { createWindow } = createRequire(import.meta.url)("@mixmark-io/domino");

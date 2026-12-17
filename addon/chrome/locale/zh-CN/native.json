@@ -81,5 +81,22 @@
   "Choose a template separate from the exported note.": "请选择与导出笔记不同的模板文件。",
   "Check the template frontmatter and protected blocks against the existing note.": "请对照现有笔记，检查模板的 YAML 属性和保护区块。",
   "The export format or template changed. Review it and retry.": "导出格式或模板已变更，请核对后重试。",
-  "Check the syntax and fields of the selected Zotero Integration template.": "请检查所选 Zotero Integration 模板的语法和字段。"
+  "Check the syntax and fields of the selected Zotero Integration template.": "请检查所选 Zotero Integration 模板的语法和字段。",
+  "Slash command menu": "斜杠命令菜单",
+  "Note commands": "笔记命令",
+  "Heading 1": "一级标题",
+  "Heading 2": "二级标题",
+  "Heading 3": "三级标题",
+  "Paragraph": "正文段落",
+  "Bullet list": "无序列表",
+  "Numbered list": "有序列表",
+  "Quote": "引用",
+  "Code block": "代码块",
+  "Inline math": "行内公式",
+  "Display math": "独立公式",
+  "Vault link": "笔记链接",
+  "Paper link": "论文链接",
+  "↑ ↓ Move   ↵ Apply   Esc Cancel": "↑ ↓ 选择   ↵ 应用   Esc 取消",
+  "No matching commands": "没有匹配的命令",
+  "Export failed · ": "导出失败 · "
 }
