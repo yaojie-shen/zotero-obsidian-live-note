@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import vm from "node:vm";
+import { createHash } from "node:crypto";
+import path from "node:path";
 import { build } from "esbuild";
 import { zipSync, unzipSync } from "fflate";
 import assert from "node:assert/strict";
@@ -8,8 +10,10 @@ const root = "dist/package/",
 fs.rmSync(root, { recursive: true, force: true });
 fs.cpSync("addon", root, { recursive: true });
 fs.cpSync("addon/chrome/locale", root + "locale", { recursive: true });
-for (const name of ["host", "editor", "template"])
-  await build({
+const vendors = new Set();
+for (const name of ["host", "editor", "template"]) {
+  const bundle = await build({
+    metafile: true,
     entryPoints: [
       name === "template"
         ? "src/core/template.ts"
@@ -31,6 +35,36 @@ for (const name of ["host", "editor", "template"])
     minify: true,
     legalComments: "inline",
   });
+  for (const file of Object.keys(bundle.metafile.inputs)) {
+    const vendor = /^node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(file)?.[1];
+    if (vendor) vendors.add(vendor);
+  }
+}
+const notices = [];
+for (const vendor of [...vendors].sort()) {
+  const dir = path.join("node_modules", vendor);
+  const { version, license } = JSON.parse(
+    fs.readFileSync(path.join(dir, "package.json")),
+  );
+  const name = fs
+    .readdirSync(dir)
+    .find((f) => /^(license(-mit)?|licence|copying)(\.(md|txt))?$/i.test(f));
+  assert(name, "No license text found for " + vendor);
+  if (vendor === "katex")
+    notices.push(
+      "KaTeX fonts (MIT)\nCopyright (c) 2018 Khan Academy\nhttps://github.com/KaTeX/katex-fonts/blob/master/LICENSE\nSee the MIT terms immediately below.",
+    );
+  notices.push(
+    vendor +
+      " " +
+      version +
+      " (" +
+      license +
+      ")\n" +
+      fs.readFileSync(path.join(dir, name), "utf8"),
+  );
+}
+fs.writeFileSync(root + "THIRD-PARTY-NOTICES.txt", notices.join("\n\n"));
 const katex = "node_modules/katex/dist/";
 fs.mkdirSync(content + "fonts");
 const css = fs
@@ -42,17 +76,16 @@ for (const [, path] of css.matchAll(/url\(([^)]+)\)/g)) {
 }
 fs.writeFileSync(content + "katex.css", css);
 fs.copyFileSync("node_modules/katex/LICENSE", content + "KaTeX-LICENSE");
-for (const library of ["nunjucks", "moment", "turndown"])
-  fs.copyFileSync(
-    "node_modules/" + library + "/LICENSE",
-    content + library + "-LICENSE",
-  );
+
 const files = {};
-for (const path of fs.readdirSync(root, { recursive: true }))
-  if (fs.statSync(root + path).isFile())
+for (const path of fs.readdirSync(root, { recursive: true }).sort())
+  if (
+    fs.statSync(root + path).isFile() &&
+    !path.split("/").some((p) => p.startsWith("."))
+  )
     files[path] = fs.readFileSync(root + path);
 const dest = "dist/zotero-obsidian-live.xpi";
-const xpi = zipSync(files);
+const xpi = zipSync(files, { mtime: new Date(2000, 0, 1) });
 const data = unzipSync(xpi);
 const manifest = JSON.parse(Buffer.from(data["manifest.json"]).toString());
 const zotero = manifest.applications?.zotero;
@@ -75,12 +108,18 @@ for (const path of Object.values(manifest.icons))
   );
 for (const path of [
   "bootstrap.js",
+  "prefs.js",
+  "THIRD-PARTY-NOTICES.txt",
+  ...["en-US", "zh-CN"].map((l) => "chrome/locale/" + l + "/native.json"),
   ...["en-US", "zh-CN"].flatMap((l) => [
     "chrome/locale/" + l + "/obsidianlivenote.ftl",
     "locale/" + l + "/obsidianlivenote.ftl",
   ]),
   ...[
     "editor.html",
+    "native.css",
+    "preferences.js",
+    "preferences.xhtml",
     "scripts/host.js",
     "scripts/template.js",
     "scripts/editor.js",
@@ -106,7 +145,29 @@ assert.equal(
   vm.runInNewContext(template + "\nTemplate.render(json)", { json }),
   "%% begin x %%2021-10-01%% end x %%",
 );
+const pkg = JSON.parse(fs.readFileSync("package.json"));
+const lock = JSON.parse(fs.readFileSync("package-lock.json"));
+for (const v of [pkg.version, lock.version, lock.packages[""].version])
+  assert.equal(v, manifest.version);
+for (const file of Object.keys(data))
+  assert(
+    !/^(tests?|src|node_modules)\/|\.map$|\.DS_Store|\.sqlite$|\.md$/i.test(
+      file,
+    ),
+    file,
+  );
+const { id, update_url, ...compatibility } = zotero;
+const update = {
+  version: manifest.version,
+  update_link: new URL(path.basename(dest), update_url).href,
+  update_hash: "sha256:" + createHash("sha256").update(xpi).digest("hex"),
+  applications: { zotero: compatibility },
+};
 fs.writeFileSync(dest, xpi);
+fs.writeFileSync(
+  "dist/update.json",
+  JSON.stringify({ addons: { [id]: { updates: [update] } } }, null, 2) + "\n",
+);
 console.log(
   dest,
   Object.keys(data).length,

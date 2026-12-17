@@ -1,0 +1,550 @@
+import { msg } from "./locale";
+import { type Catalog, suggest } from "./catalog";
+import {
+  type Snippet,
+  type Stop,
+  expansion,
+  fraction,
+  identityMatrix,
+} from "./latex";
+
+export type Enabled = (key: string) => boolean;
+type SuiteOptions = {
+  mathPreviewEnabled?: boolean;
+  matrixShortcutsEnabled?: boolean;
+  matrixShortcutsEnvNames?: string;
+  taboutEnabled?: boolean;
+  autofractionEnabled?: boolean;
+  autofractionBreakingChars?: string;
+  autofractionSymbol?: string;
+};
+declare function into(value: object, w: any): any;
+
+export function bindInput(
+  doc: Document,
+  catalog: Catalog,
+  enabled: Enabled,
+  latex: () => { rules: Snippet[]; options: SuiteOptions; identity: boolean },
+  log: (s: string) => void,
+) {
+  const w: any = doc.defaultView;
+  let composing = false,
+    request = 0,
+    index = 0,
+    timer = 0;
+  let choices: ReturnType<typeof suggest> = [];
+  let pending: Stop[] = [],
+    last = "",
+    inside: any;
+  const menu = doc.createElement("div");
+  menu.className = "olv-menu";
+  menu.setAttribute("role", "listbox");
+  function close() {
+    request++;
+    menu.remove();
+    choices = [];
+    index = 0;
+  }
+  // The bundled ProseMirror editor owns the document, history and save
+  // cycle. Only dispatch native transactions at the current text selection.
+  // In math mode Zotero maps inner transactions into the outer document.
+  function current() {
+    const core = w.wrappedJSObject._currentEditorInstance?._editorCore;
+    const outer = core?.view;
+    if (
+      !outer?.editable ||
+      outer.composing ||
+      composing ||
+      !outer.dom.contains(doc.activeElement)
+    )
+      return;
+    const math: any = doc.activeElement?.closest(".math-node");
+    const inner = math?.wrappedJSObject?.pmViewDesc?.spec?._innerView;
+    if (math && !inner) return;
+    const view = inner || outer;
+    if (!view.composing) view.domObserver?.flush();
+    const { selection, doc: model, schema, storedMarks } = view.state;
+    const { $from, from, to } = selection;
+    if (
+      view.composing ||
+      selection.node ||
+      !$from.sameParent(selection.$to) ||
+      ($from.parent.type.spec.code && !inner) ||
+      (!inner && schema.marks.code.isInSet(storedMarks || $from.marks()))
+    )
+      return;
+    // Never convert across an existing math node, citation, hard break or image.
+    const before: string = inner
+      ? $from.parent.textBetween(0, $from.parentOffset)
+      : $from.parent.textBetween(0, $from.parentOffset, "\n", "\uFFFC");
+
+    const after: string = $from.parent.textBetween(
+      selection.$to.parentOffset,
+      $from.parent.content.size,
+      "\n",
+      "\uFFFC",
+    );
+    const mode: "M" | "n" | "t" = inner
+      ? math.localName === "math-display"
+        ? "M"
+        : "n"
+      : "t";
+    return {
+      view,
+      outer,
+      mode,
+      from,
+      to,
+      before,
+      after,
+      model,
+      selection,
+      schema,
+      math,
+      visual: model.textBetween(from, to),
+    };
+  }
+  type Point = NonNullable<ReturnType<typeof current>>;
+  function textSelect(tr: any, p: Point, from: number, to = from) {
+    return tr.setSelection(p.selection.constructor.create(tr.doc, from, to));
+  }
+  function replace(
+    p: Point,
+    start: number,
+    end: number,
+    text: string,
+    stops: Stop[] = [],
+  ) {
+    const tr = p.view.state.tr.insertText(text, start, end);
+    const targets = stops.map((s) => ({
+      ...s,
+      start: s.start + start,
+      end: s.end + start,
+    }));
+    const first = targets.shift();
+    textSelect(tr, p, first?.start ?? start + text.length, first?.end);
+    p.view.dispatch(tr.scrollIntoView());
+    if (p.math) {
+      shift(p);
+      const delta = text.length - end + start;
+      pending = [
+        ...targets,
+        ...pending
+          .filter((t) => t.start >= end)
+          .map((t) => ({ ...t, start: t.start + delta, end: t.end + delta })),
+      ];
+      last = p.view.state.doc.textContent;
+    }
+  }
+  function shift(p: Point) {
+    const now = p.model.textContent;
+    if (inside !== p.view) {
+      inside = p.view;
+      pending = [];
+    }
+    if (now !== last && pending.length) {
+      let i = 0;
+      while (i < Math.min(now.length, last.length) && now[i] === last[i]) i++;
+      const diff = now.length - last.length;
+      pending = pending
+        .filter(
+          (t) =>
+            t.start >= i && t.end + diff <= now.length && t.start + diff >= 0,
+        )
+        .map((t) => ({ ...t, start: t.start + diff, end: t.end + diff }));
+    }
+    last = now;
+  }
+  function formula(p: Point, n: number, block: boolean, content = "") {
+    const start = p.from - n;
+    if (
+      block &&
+      (p.before.length !== n ||
+        p.after ||
+        p.selection.$from.parent.type.name !== "paragraph")
+    )
+      return false;
+    if (content && p.model.rangeHasMark(start, p.to, p.schema.marks.code))
+      return false;
+    const type = p.schema.nodes[block ? "math_display" : "math_inline"];
+    const node = type.create(
+      null,
+      content ? p.schema.text(content) : undefined,
+    );
+    const a = block ? start - 1 : start;
+    const tr = p.view.state.tr.replaceWith(a, block ? p.to + 1 : p.to, node);
+    if (content && !block) textSelect(tr, p, a + node.nodeSize);
+    else
+      tr.setSelection(
+        Object.getPrototypeOf(p.selection.constructor).fromJSON(
+          tr.doc,
+          into({ type: "node", anchor: a }, w),
+        ),
+      );
+    p.view.dispatch(tr.scrollIntoView());
+    return true;
+  }
+  function markdown(p: Point, key: string) {
+    if (p.from !== p.to) return false;
+    if (!" $*_~=`".includes(key)) return false;
+    const input = p.before + key;
+    const heading = /^(#{1,6}) $/.exec(input);
+    if (heading && p.selection.$from.parent.type.name === "paragraph") {
+      const a = p.from - heading[1].length;
+      const tr = p.view.state.tr
+        .delete(a, p.to)
+        .setBlockType(
+          a,
+          a,
+          p.schema.nodes.heading,
+          into({ level: heading[1].length }, w),
+        );
+      p.view.dispatch(tr);
+      return true;
+    }
+    if (key === "$") {
+      const inline = /(?:^|[^\\$])\$([^$\n\uFFFC]+)\$$/.exec(input);
+      if (inline) return formula(p, inline[1].length + 1, false, inline[1]);
+    }
+    if (input === "$$ ") return formula(p, 2, true);
+    const inline =
+      /(\*\*|__|~~|==|`|\*|_)([^\s*_~=`\uFFFC](?:[^\n\uFFFC]*?[^\s*_~=`\uFFFC])?)\1$/.exec(
+        input,
+      );
+    if (
+      !inline ||
+      (inline[1].length === 1 && input[inline.index - 1] === inline[1])
+    )
+      return false;
+    const marker = inline[1],
+      name =
+        marker === "=="
+          ? "backgroundColor"
+          : marker === "~~"
+            ? "strike"
+            : marker === "`"
+              ? "code"
+              : marker.length === 2
+                ? "strong"
+                : "em";
+    const mark = p.schema.marks[name].create(
+      name === "backgroundColor" ? into({ color: "#ffd40080" }, w) : undefined,
+    );
+    const a = p.from - inline[0].length + 1;
+    if (p.model.rangeHasMark(a, p.to, p.schema.marks.code)) return false;
+    const tr = p.view.state.tr
+      .delete(p.to - marker.length + 1, p.to)
+      .delete(a, a + marker.length)
+      .addMark(a, a + inline[2].length, mark)
+      .removeStoredMark(mark);
+    p.view.dispatch(tr);
+    return true;
+  }
+  function wiki(p: Point) {
+    if (
+      p.math ||
+      p.from !== p.to ||
+      p.before.split("`").length % 2 === 0 ||
+      p.before.split("$").length % 2 === 0
+    )
+      return;
+    const m = /\[\[([^\[\]\n|\uFFFC]*)$/.exec(p.before);
+    if (!m) return;
+    const paper = m[1].startsWith("@");
+    if (!enabled(paper ? "papers" : "links")) return;
+    return {
+      start: p.from - m[0].length,
+      end: p.to + (/^\]{1,2}/.exec(p.after)?.[0].length || 0),
+      paper,
+      q: m[1].slice(paper ? 1 : 0),
+    };
+  }
+  let signature = "";
+  function choose(i: number) {
+    const p = current(),
+      link = p && wiki(p),
+      value = choices[i]?.value;
+    if (p && link && value && signature === JSON.stringify(link))
+      replace(p, link.start, link.end, value);
+    close();
+  }
+  function draw() {
+    menu.replaceChildren();
+    choices.forEach(({ label, detail }, i) => {
+      const option = doc.createElement("div");
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", String(index === i));
+      option.textContent = label;
+      option.title = detail;
+      const small = doc.createElement("small");
+      small.textContent = detail;
+      option.append(small);
+      option.onmousedown = (e) => {
+        if (e.button === 0) {
+          e.preventDefault();
+          choose(i);
+        }
+      };
+      menu.append(option);
+    });
+    if (!menu.isConnected) doc.body.append(menu);
+    menu.children[index]?.scrollIntoView({ block: "nearest" });
+  }
+  async function complete() {
+    const p = current(),
+      link = p && wiki(p);
+    if (!p || !link || !catalog.configured()) return close();
+    const id = ++request;
+    const entries = await catalog.entries();
+    if (request !== id || composing) return;
+    signature = JSON.stringify(link);
+    choices = suggest(entries, link.q, link.paper);
+    if (!catalog.configured()) return close();
+    const r = p.view.coordsAtPos(p.from);
+    const area = p.view.dom.closest(".editor-core")?.getBoundingClientRect();
+    if (area && (r.bottom < area.top || r.top > area.bottom)) return close();
+    index = 0;
+    const above = r.bottom > w.innerHeight * 0.56;
+    if (r.bottom < 0 || r.top > w.innerHeight) return close();
+    Object.assign(menu.style, {
+      left: Math.max(5, Math.min(r.left, w.innerWidth - 328)) + "px",
+      top: above ? "auto" : r.bottom + 3 + "px",
+      bottom: above ? w.innerHeight - r.top + 3 + "px" : "auto",
+    });
+    draw();
+    if (!choices.length) {
+      const empty = doc.createElement("div");
+      empty.textContent = msg(
+        link.paper ? "No matching papers" : "No matching notes",
+      );
+      menu.append(empty);
+    }
+  }
+  function preview() {
+    const p = current();
+    if (
+      p?.math &&
+      enabled("latex") &&
+      enabled("preview") &&
+      latex().options.mathPreviewEnabled !== false
+    )
+      p.math.wrappedJSObject.pmViewDesc.spec.renderMath();
+  }
+  function changed() {
+    w.clearTimeout(timer);
+    timer = w.setTimeout(() => {
+      try {
+        preview();
+        void complete().catch((e) => log(String(e)));
+      } catch (e) {
+        log(String(e));
+      }
+    }, 0);
+  }
+  function key(p: Point, event: KeyboardEvent) {
+    const k = event.key;
+    if (k === "Escape" && (menu.isConnected || wiki(p))) {
+      w.clearTimeout(timer);
+      close();
+      return true;
+    }
+    if (menu.isConnected && (!wiki(p) || signature !== JSON.stringify(wiki(p))))
+      close();
+    if (
+      menu.isConnected &&
+      ["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(
+        k,
+      )
+    )
+      close();
+    if (choices.length) {
+      if (k === "ArrowDown" || k === "ArrowUp") {
+        index =
+          (index + (k === "ArrowDown" ? 1 : -1) + choices.length) %
+          choices.length;
+        draw();
+        return true;
+      }
+      if ((k === "Enter" || k === "Tab") && !event.shiftKey) {
+        choose(index);
+        return true;
+      }
+    }
+    if (!p.math || !enabled("latex")) return;
+    const { rules, options } = latex();
+    if (k === "Tab" && !event.shiftKey) {
+      const manual = expansion(rules, p.before, p.mode, true);
+      if (manual) {
+        replace(p, p.from - manual.length, p.to, manual.text, manual.stops);
+        return true;
+      }
+      shift(p);
+      while (pending.length) {
+        const s = pending.shift()!;
+        if (s.start < p.from) continue;
+        p.view.dispatch(textSelect(p.view.state.tr, p, s.start, s.end));
+        return true;
+      }
+    }
+    const env = Array.from(p.before.matchAll(/\\begin\{(\w+)\}/g)).at(-1)?.[1];
+    if (
+      env &&
+      p.after.includes("\\end{" + env + "}") &&
+      enabled("matrix") &&
+      options.matrixShortcutsEnabled !== false &&
+      (options.matrixShortcutsEnvNames || "pmatrix,bmatrix,matrix,cases,align")
+        .split(/,\s*/)
+        .includes(env)
+    ) {
+      if ((k === "Tab" && !event.shiftKey) || k === "Enter") {
+        replace(p, p.from, p.to, k === "Tab" ? " & " : " \\\\\n");
+        return true;
+      }
+      if (k === "Tab" && event.shiftKey) {
+        const end = "\\end{" + env + "}";
+        p.view.dispatch(
+          textSelect(
+            p.view.state.tr,
+            p,
+            p.from + p.after.indexOf(end) + end.length,
+          ),
+        );
+        return true;
+      }
+    }
+    if (k === "Tab" && !event.shiftKey && options.taboutEnabled !== false) {
+      const closing = /[}\])]/.exec(p.after);
+      if (closing)
+        p.view.dispatch(
+          textSelect(p.view.state.tr, p, p.from + closing.index + 1),
+        );
+      else {
+        const outer = p.outer,
+          s = outer.state.selection,
+          tr = outer.state.tr;
+        if (p.mode === "M" && !tr.doc.resolve(s.to).nodeAfter)
+          tr.insert(s.to, outer.state.schema.nodes.paragraph.create());
+        tr.setSelection(s.constructor.near(tr.doc.resolve(s.to), 1));
+        outer.dispatch(tr.scrollIntoView());
+        outer.focus();
+      }
+      return true;
+    }
+  }
+  function insert(p: Point, k: string) {
+    if (!p.math) {
+      if (
+        /\[\[[^\]]*$/.test(p.before) ||
+        (p.before.split("`").length % 2 === 0 && k !== "`")
+      )
+        return;
+      if (enabled("markdown") && markdown(p, k)) return true;
+    }
+    if (!enabled("latex") || (p.visual && !p.math)) return;
+    const { rules, options } = latex();
+    if (!p.math && p.before.split("$").length % 2 === 0) return;
+    if (
+      p.math &&
+      k === p.after[0] &&
+      ")]}".includes(k) &&
+      enabled("brackets")
+    ) {
+      p.view.dispatch(textSelect(p.view.state.tr, p, p.from + 1));
+      return true;
+    }
+    if (p.math && !enabled("brackets") && "([{".includes(k)) return;
+    if (
+      p.math &&
+      latex().identity &&
+      enabled("matrix") &&
+      p.before.endsWith("iden") &&
+      /^[1-9]$/.test(k)
+    ) {
+      replace(p, p.from - 4, p.to, identityMatrix(Number(k)));
+      return true;
+    }
+    const m =
+      (p.math &&
+        k === "/" &&
+        enabled("fraction") &&
+        options.autofractionEnabled !== false &&
+        fraction(
+          p.before,
+          options.autofractionBreakingChars,
+          options.autofractionSymbol,
+        )) ||
+      expansion(rules, p.before + k, p.mode, false, p.visual);
+    if (!m) return;
+    if (!p.math) {
+      if (m.text === "$$" || m.text === "$$\n\n$$")
+        return formula(p, m.length - 1, m.text.includes("\n"));
+      replace(p, p.from - m.length + 1, p.to, m.text, m.stops);
+      return true;
+    }
+    replace(p, p.from - m.length + 1, p.to, m.text, m.stops);
+    return true;
+  }
+  function handle(event: Event) {
+    const e = event as KeyboardEvent & InputEvent;
+    if (
+      composing ||
+      e.isComposing ||
+      e.keyCode === 229 ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      e.defaultPrevented ||
+      !e.cancelable
+    )
+      return;
+    try {
+      const p = current();
+      if (!p) return;
+      const acted =
+        e.type === "keydown"
+          ? key(p, e)
+          : e.inputType === "insertText" &&
+            e.data?.length === 1 &&
+            insert(p, e.data);
+      if (acted) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.key !== "Escape" && !choices.length) changed();
+      }
+    } catch (err) {
+      log("input: " + err);
+    }
+  }
+  const reposition = () => {
+    if (menu.isConnected) void complete().catch(() => close());
+  };
+  w.addEventListener("resize", reposition);
+  const events: Record<string, EventListener> = {
+    scroll: (e) => {
+      if (e.target !== menu) reposition();
+    },
+    beforeinput: handle,
+    keydown: handle,
+    input: changed,
+    compositionstart: () => {
+      composing = true;
+      close();
+    },
+    compositionend: () => {
+      composing = false;
+      changed();
+    },
+    focusout: close,
+    pointerdown: (e) => {
+      if (!menu.contains(e.target as Node)) close();
+    },
+  };
+  for (const [k, v] of Object.entries(events)) doc.addEventListener(k, v, true);
+  return () => {
+    w.removeEventListener("resize", reposition);
+    close();
+    w.clearTimeout(timer);
+    for (const [k, v] of Object.entries(events))
+      doc.removeEventListener(k, v, true);
+  };
+}

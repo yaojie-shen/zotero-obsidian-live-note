@@ -75,10 +75,11 @@ try {
     path: ".tmp/icons.png",
     clip: { x: 0, y: 0, width: 300, height: 240 },
   });
-  for (const key of [
-    "alpha",
-    "beta",
-  ]) {
+  assert(
+    process.env.TEST_NOTES,
+    "Set TEST_NOTES to comma-separated fixture keys",
+  );
+  for (const key of process.env.TEST_NOTES.split(",")) {
     const name = "@" + key + ".md",
       text = fs.readFileSync(root + "/sample/out/" + name, "utf8");
     const assets = {};

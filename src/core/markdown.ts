@@ -7,10 +7,20 @@ const converter = new Turndown({
 const escape = converter.escape.bind(converter);
 converter.escape = (text) =>
   text
-    .split(/(\$\$[\s\S]+?\$\$|\$(?!\s)(?:\\.|[^$\n\\])+?(?<!\s)\$)/g)
+    .split(
+      /(\[\[[^\]\n]+\]\]|\$\$[\s\S]+?\$\$|\$(?!\s)(?:\\.|[^$\n\\])+?(?<!\s)\$)/g,
+    )
     .map((part, i) => (i % 2 ? part : escape(part)))
     .join("");
 converter.remove(["script", "style", "iframe"]);
+converter.addRule("highlight", {
+  filter: (node) =>
+    node.nodeName === "SPAN" &&
+    /background-color:\s*(?:rgba\(255,\s*212,\s*0,\s*0\.5\)|#ffd40080)/i.test(
+      node.getAttribute("style") || "",
+    ),
+  replacement: (t) => "==" + t + "==",
+});
 converter.addRule("math", {
   filter: (node) =>
     node.classList.contains("math") || node.classList.contains("math-display"),
@@ -40,6 +50,16 @@ converter.addRule("pre", {
     );
     return "\n\n" + fence + "\n" + text + "\n" + fence + "\n\n";
   },
+});
+converter.addRule("nativeImage", {
+  filter: (node) =>
+    node.nodeName === "IMG" && node.hasAttribute("data-live-image"),
+  replacement: (_, node) =>
+    "\n\n![[" + node.getAttribute("data-live-image") + "]]\n\n",
+});
+converter.addRule("strike", {
+  filter: ["del", "s"],
+  replacement: (t) => "~~" + t + "~~",
 });
 converter.addRule("annotation", {
   filter: (node) => node.hasAttribute("data-annotation"),
@@ -77,10 +97,10 @@ converter.addRule("annotation", {
     return content || node.getAttribute("alt") || "";
   },
 });
-export function toMarkdown(html: string) {
+export function toMarkdown(html: string | DocumentFragment) {
   // In the editor, template contents are inert, even for remote <img> URLs.
   let source: string | DocumentFragment = html;
-  if (typeof document !== "undefined") {
+  if (typeof html === "string" && typeof document !== "undefined") {
     const template = document.createElement("template");
     template.innerHTML = html;
     source = template.content;

@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Obsidian Live Note",
-  "version": "1.0.1",
-  "description": "Edit linked Obsidian notes in Zotero’s item pane or a full-width tab.",
+  "version": "1.1.0",
+  "description": "Enhance native Zotero notes and export saved changes to matched Obsidian notes.",
   "author": "Yaojie Shen",
   "homepage_url": "https://github.com/Yaojie-Shen/zotero-obsidian-live",
   "applications": {

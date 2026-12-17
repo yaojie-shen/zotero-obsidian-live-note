@@ -1,0 +1,128 @@
+:root {
+  --olv-accent: #6950bc;
+  --olv-tint: color-mix(in srgb, var(--olv-accent) 8%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --olv-accent: #bca6ff;
+  }
+}
+.olv-menu {
+  position: fixed;
+  z-index: 9999;
+  box-sizing: border-box;
+  max-height: 39vh;
+  width: min(318px, calc(100vw - 12px));
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--fill-quarternary);
+  border-radius: 10px;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 6px 24px #0002;
+  font: 13px system-ui;
+}
+.olv-menu div {
+  padding: 6px 8px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.olv-menu div:hover,
+.olv-menu [aria-selected="true"] {
+  background: var(--olv-tint);
+  color: var(--olv-accent);
+}
+.olv-menu small,
+.olv-menu div {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.olv-menu small {
+  margin-top: 2px;
+  color: var(--fill-secondary);
+}
+html.olv-preview
+  .math-node.ProseMirror-selectednode:not(.empty-math)
+  .math-render {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 0.55em;
+  color: var(--olv-accent);
+  background: var(--olv-tint);
+  border-radius: 7px;
+}
+html.olv-style #editor-container .editor .editor-core {
+  --editor-padding-inline: clamp(18px, 5vw, 36px);
+  --editor-padding-block: 20px;
+  min-height: 0;
+  scroll-padding: 20px;
+}
+.olv-style .primary-editor {
+  line-height: 1.72;
+  caret-color: var(--olv-accent);
+  font-size: max(14px, var(--font-size));
+  letter-spacing: 0.008em;
+}
+.olv-style .primary-editor p {
+  line-height: 1.72;
+  margin: 0.75em 0;
+}
+.olv-style .primary-editor :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 670;
+  line-height: 1.32;
+  letter-spacing: -0.018em;
+  margin: 1.4em 0 0.45em;
+}
+.olv-style .primary-editor h1 {
+  font-size: 1.78em;
+}
+.olv-style .primary-editor h2 {
+  font-size: 1.42em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--fill-quarternary);
+}
+.olv-style .primary-editor h3 {
+  font-size: 1.2em;
+}
+.olv-style .primary-editor :is(h4, h5, h6) {
+  font-size: 1.04em;
+}
+.olv-style .primary-editor :is(a, .citation) {
+  color: var(--olv-accent);
+  text-underline-offset: 0.18em;
+}
+.olv-style .primary-editor :is(pre, code, .math-src) {
+  font-family: ui-monospace, Menlo, monospace;
+}
+.olv-style .primary-editor pre,
+.olv-style .primary-editor p code {
+  background: var(--olv-tint);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.olv-style .primary-editor p code {
+  padding: 0.1em 0.32em;
+  color: var(--olv-accent);
+}
+.olv-style .primary-editor blockquote {
+  margin: 1em 0;
+  padding: 0.18em 1em;
+  border-inline-start: 3px solid var(--olv-accent);
+  background: var(--olv-tint);
+  border-radius: 3px;
+}
+.olv-style .primary-editor img:not(.ProseMirror-separator) {
+  max-width: 100%;
+  border-radius: 6px;
+}
+.olv-style .primary-editor math-display .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.45em;
+}
+.olv-style .primary-editor .katex {
+  font-size: 1.1em;
+}

@@ -1,4 +1,4 @@
-var chromeHandle, host;
+var chromeHandle, host, pane;
 function install() {}
 function uninstall() {}
 function debug(message) {
@@ -83,7 +83,20 @@ async function loadHost(rootURI, Zotero) {
       Cu.nukeSandbox(sandbox);
     }
   }
-  const scope = { Zotero, IOUtils, Services, renderTemplate };
+  const scope = {
+    Zotero,
+    IOUtils,
+    Services,
+    renderTemplate,
+    into: (value, w) => Cu.cloneInto(value, w),
+  };
+  pane = await Zotero.PreferencePanes?.register({
+    id: "obsidian-live-settings",
+    pluginID: "obsidian-live-note@yaojie.local",
+    label: "Obsidian Live Note",
+    src: "chrome/content/preferences.xhtml",
+    scripts: ["chrome/content/preferences.js"],
+  });
   Services.scriptloader.loadSubScriptWithOptions(
     rootURI + "chrome/content/scripts/host.js",
     {
@@ -116,6 +129,8 @@ async function shutdown() {
   try {
     await host?.shutdown();
   } finally {
+    if (pane) globalThis.Zotero.PreferencePanes.unregister(pane);
+    pane = undefined;
     chromeHandle?.destruct();
     host = chromeHandle = null;
   }

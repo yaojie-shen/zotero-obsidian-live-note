@@ -3,7 +3,7 @@ import { citation } from "./locator";
 import { importPattern, persistPattern } from "./persist";
 
 type Tag = { tag: string };
-type Convert = (html: string) => string | Promise<string>;
+type Convert = (html: string, child: any) => string | Promise<string>;
 export interface Child {
   id: number;
   key: string;
@@ -48,7 +48,7 @@ async function readNotes(
       key: n.key,
       dateModified: n.dateModified,
       tags: n.getTags(),
-      note: convert ? await convert(n.getNote()) : "",
+      note: convert ? await convert(n.getNote(), n) : "",
     })),
   );
 }

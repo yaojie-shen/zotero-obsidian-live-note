@@ -1,0 +1,10 @@
+pref("extensions.zotero.obsidianlive.style", true);
+pref("extensions.zotero.obsidianlive.markdown", true);
+pref("extensions.zotero.obsidianlive.latex", true);
+pref("extensions.zotero.obsidianlive.fraction", true);
+pref("extensions.zotero.obsidianlive.matrix", true);
+pref("extensions.zotero.obsidianlive.brackets", true);
+pref("extensions.zotero.obsidianlive.preview", true);
+pref("extensions.zotero.obsidianlive.links", true);
+pref("extensions.zotero.obsidianlive.papers", true);
+pref("extensions.zotero.obsidianlive.export", true);

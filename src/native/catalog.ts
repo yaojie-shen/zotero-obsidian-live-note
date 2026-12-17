@@ -1,0 +1,314 @@
+import { msg } from "./locale";
+import { properties, settings } from "../core/locator";
+type Config = ReturnType<typeof settings>;
+export const config = (z: any) => settings((k) => z.Prefs.get(k));
+export function safePath(
+  root: string,
+  path: string,
+  link: (s: string) => boolean,
+  plugin = false,
+) {
+  if (
+    !root.startsWith("/") ||
+    !path.startsWith(root + "/") ||
+    /[\\:\0-\x1f]/.test(path)
+  )
+    throw Error(msg("Check the absolute vault path."));
+  let part = "";
+  for (const name of path.slice(1).split("/")) {
+    if (
+      !name ||
+      name === "." ||
+      name === ".." ||
+      /^(?:trash|recycle bin|\u56de\u6536\u7ad9)$/i.test(name) ||
+      (name.startsWith(".") &&
+        !(plugin && name === ".obsidian" && part === root))
+    )
+      throw Error(msg("Unsafe vault path."));
+    part += "/" + name;
+    if (link(part)) throw Error(msg("Symlink blocked · ") + name);
+  }
+  return path;
+}
+function list(x: unknown): string[] {
+  return Array.isArray(x)
+    ? x.filter((y) => typeof y === "string")
+    : typeof x === "string"
+      ? [x]
+      : [];
+}
+export function record(c: Config, path: string, text: string) {
+  const rel = path.slice(c.root.length + 1, -3),
+    name = rel.split("/").pop()!,
+    match = c.filter.exec(name + ".md");
+  const props = properties(text.replace(/^\uFEFF/, ""));
+  const explicit = list(props[c.keyword] ?? props.citekey)[0] || "";
+  const inferred =
+    match && c.strategy === "citekeyregexp"
+      ? match[1] || name.replace(/^@/, "")
+      : "";
+  const keys = [...new Set([explicit, inferred].filter(Boolean))];
+  const labels = text.match(/\[open\s+in\s+zotero\]/gi) || [];
+  const header = text.split(/%% begin .+? %%/i, 1)[0];
+  const links = Array.from(
+    header.matchAll(
+      /\[open in zotero\]\(zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})\)/gi,
+    ),
+    (m) => m[1] + "/" + m[2],
+  );
+  const legacy =
+    c.strategy === "zotitemkey" && !labels.length
+      ? Array.from(header.matchAll(c.zot), (m) => m[1])
+      : [];
+  const ambiguousURI =
+    !labels.length &&
+    /zotero:\/\/select\//i.test(header) &&
+    (!legacy.length || /zotero:\/\/select\/groups\//i.test(header));
+  const title = list(props.title)[0] || "";
+  const aliases = list(props.aliases ?? props.alias);
+  const paper =
+    explicit ||
+    (name.startsWith("@") ? name.slice(1) : links.length ? inferred : "");
+  return {
+    rel,
+    name,
+    path,
+    eligible: !!match || (!c.customFilter && !!(links.length || explicit || legacy.length)),
+    ambiguousURI,
+    keys,
+    links,
+    labels: labels.length,
+    legacy,
+    aliases,
+    title,
+    paper,
+    search: [
+      rel,
+      ...aliases,
+      title,
+      ...list(props.author),
+      ...list(props.authors),
+      paper,
+    ]
+      .join("\n")
+      .toLowerCase(),
+  };
+}
+export type Entry = ReturnType<typeof record>;
+export function choose(entries: Entry[], identity: string, cite: string) {
+  entries = entries.filter((e) => e.eligible);
+  const exact = entries.filter((e) => e.links.includes(identity));
+  const candidates = exact.length
+    ? exact
+    : entries.filter(
+        (e) =>
+          e.legacy.includes(identity.split("/").pop()!) ||
+          (cite && e.keys.some((k) => k.toLowerCase() === cite.toLowerCase())),
+      );
+  if (candidates.length !== 1)
+    throw Error(
+      candidates.length
+        ? msg("Multiple matches. Check for duplicates.")
+        : msg("No match. Check Open in Zotero and MarkDB."),
+    );
+  const e = candidates[0];
+  if (
+    e.ambiguousURI ||
+    e.labels !== e.links.length ||
+    e.labels > 1 ||
+    (e.labels && !exact.length) ||
+    (!exact.length &&
+      (e.keys.length > 1 ||
+        e.legacy.length > 1 ||
+        (e.legacy.length &&
+          (!identity.startsWith("library/") ||
+            identity !== "library/" + e.legacy[0]))))
+  )
+    throw Error(msg("Check Open in Zotero, library and citation key."));
+  return { path: e.path, fallback: !exact.length && !e.legacy.length };
+}
+export interface CatalogIO {
+  getChildren(path: string): Promise<string[]>;
+  stat(
+    path: string,
+  ): Promise<{ type: string; lastModified: number; size: number }>;
+  readUTF8(path: string): Promise<string>;
+}
+export function catalog(z: any, io: CatalogIO) {
+  const symlink = (p: string) => {
+    const f = z.File.pathToFile(p);
+    try {
+      return f.isSymlink();
+    } catch (e) {
+      if (f.exists()) throw e;
+      return false;
+    }
+  };
+  let cache = new Map<string, { stamp: string; entry: Entry }>(),
+    current: Entry[] = [],
+    updated = 0,
+    root = "";
+  let scanning: Promise<void> | undefined;
+  async function scan(c: Config, strict: boolean) {
+    const next = new Map<string, { stamp: string; entry: Entry }>();
+    async function visit(dir: string) {
+      const paths: string[] = await io.getChildren(dir),
+        folders: string[] = [];
+      let i = 0;
+      // Bound concurrent filesystem work. Do not retain note bodies or cache
+      // matching decisions across saves. The search cache can tolerate stale data.
+      await Promise.all(
+        Array.from({ length: Math.min(paths.length, 8) }, async () => {
+          while (i < paths.length) {
+            const p = paths[i++];
+            const base = p.split("/").pop()!;
+            if (
+              !base ||
+              base.startsWith(".") ||
+              /^(?:trash|recycle bin|\u56de\u6536\u7ad9)$/i.test(base) ||
+              base.includes(".zon-tmp-")
+            )
+              continue;
+            try {
+              if (symlink(p)) continue;
+              const stat = await io.stat(p);
+              if (stat.type === "directory") {
+                folders.push(p);
+                continue;
+              }
+              if (
+                stat.type !== "regular" ||
+                !/\.md$/i.test(base) ||
+                (strict && c.customFilter && !c.filter.test(base))
+              )
+                continue;
+              const stamp = stat.lastModified + ":" + stat.size;
+              const old = cache.get(p);
+              if (!strict && old?.stamp === stamp) {
+                next.set(p, old);
+                continue;
+              }
+              safePath(c.root, p, symlink);
+              next.set(p, { stamp, entry: record(c, p, await io.readUTF8(p)) });
+            } catch (e) {
+              if (strict) throw e;
+            }
+          }
+        }),
+      );
+      for (const folder of folders) {
+        try {
+          await visit(safePath(c.root, folder, symlink));
+        } catch (e) {
+          if (strict) throw e;
+        }
+      }
+    }
+    safePath(c.root, c.root + "/check", symlink);
+    await visit(c.root);
+    return next;
+  }
+  return {
+    symlink,
+    configured: () => !!config(z).root,
+    async match(c: Config, identity: string, cite: string) {
+      const fresh = await scan(c, true);
+      for (const [path, row] of fresh) cache.set(path, row);
+      return choose(
+        Array.from(fresh.values(), (v) => v.entry),
+        identity,
+        cite,
+      );
+    },
+    async entries() {
+      const c = config(z);
+      if (!c.root) return [];
+      if (root !== c.root) {
+        root = c.root;
+        current = [];
+        updated = 0;
+        scanning = undefined;
+        cache.clear();
+      }
+      if (Date.now() - updated > 20000 && !scanning) {
+        scanning = scan(c, false)
+          .then((result) => {
+            if (root !== c.root) return;
+            cache = result;
+            current = Array.from(cache.values(), (v) => v.entry);
+            updated = Date.now();
+          })
+          .catch((e) => {
+            if (root === c.root) updated = Date.now();
+            z.debug("[ObsidianLiveNote] index: " + e);
+          })
+          .finally(() => {
+            if (root === c.root) scanning = undefined;
+          });
+      }
+      if (!current.length) await scanning;
+      return root === c.root ? current : [];
+    },
+  };
+}
+export type Catalog = ReturnType<typeof catalog>;
+export function suggest(entries: Entry[], query: string, paper: boolean) {
+  const q = query.toLowerCase().trim();
+  const counts = new Map<string, number>();
+  const top: { label: string; detail: string; value: string; rank: number }[] =
+    [];
+  for (const e of entries) {
+    const key = e.name.toLowerCase();
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  for (const e of entries) {
+    const { name, rel, aliases } = e;
+    const key = paper ? e.paper : name;
+    if (
+      !key ||
+      /[\[\]|#^\n]/.test(rel + key) ||
+      (paper &&
+        (counts.get(name.toLowerCase()) !== 1 ||
+          !e.eligible))
+    )
+      continue;
+    if (q && !e.search.includes(q)) continue;
+    const alias =
+      q &&
+      aliases.find((a) => a.toLowerCase().includes(q) && !/[\[\]|\n]/.test(a));
+    const target = paper
+      ? name
+      : counts.get(name.toLowerCase())! > 1
+        ? rel
+        : name;
+    const label = paper
+      ? target
+      : alias && !name.toLowerCase().includes(q)
+        ? alias
+        : name;
+    const rank =
+      (key.toLowerCase() === q || (alias && alias.toLowerCase() === q)
+        ? 0
+        : key.toLowerCase().startsWith(q) ||
+            (alias && alias.toLowerCase().startsWith(q))
+          ? 2
+          : 4) + (paper && !e.links.length ? 1 : 0);
+    top.push({
+      rank,
+      label,
+      detail: paper
+        ? [aliases.join(", "), e.title || rel].filter(Boolean).join(" · ")
+        : rel + ".md",
+      value:
+        "[[" + target + (!paper && label !== name ? "|" + label : "") + "]]",
+    });
+  }
+  return top
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        a.label.localeCompare(b.label) ||
+        a.detail.localeCompare(b.detail),
+    )
+    .slice(0, 8);
+}

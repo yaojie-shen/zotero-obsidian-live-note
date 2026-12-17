@@ -96,12 +96,14 @@ export async function hostTest(browser) {
           e.stopImmediatePropagation();
       });
       window.Zotero = {
+        Profile: { dir: "/private-profile" },
         Notifier: { registerObserver: () => 1, unregisterObserver: () => {} },
         debug: (message) => messages.push(message),
         launchURL: (url) => {
           window.launched = url;
         },
         File: {
+          getResourceAsync: async (url) => (url.endsWith(".json") ? "{}" : ""),
           pathToFile: (path) => ({
             exists: () => path in disk,
             isSymlink: () => false,
@@ -122,6 +124,8 @@ export async function hostTest(browser) {
             })),
         },
         Prefs: {
+          registerObserver: () => 1,
+          unregisterObserver: () => {},
           get: (k) => (k === "mdbc.sourcedir" ? window.root : undefined),
         },
         logError: (e) => {

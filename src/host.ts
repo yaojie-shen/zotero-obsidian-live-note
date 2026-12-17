@@ -1,3 +1,4 @@
+import { mount } from "./native";
 import { channel, fromPeer, type ToEditor, type ToHost } from "./protocol";
 import { Vault, citation, settings } from "./core/locator";
 import { Note } from "./core/save";
@@ -570,6 +571,11 @@ function target(item: any) {
 const windows = new Map<any, () => void>();
 export function start(w: any) {
   if (windows.has(w)) return;
+  const detach = mount(w, serial, (path) =>
+    Array.from(frames.values()).some(
+      (p) => p.note?.path === path && (p.note.dirty || p.busy),
+    ),
+  );
   const doc: Document = w.document;
   const body = doc.createElementNS("http://www.w3.org/1999/xhtml", "div");
   body.style.cssText = "position:fixed;z-index:5;overflow:hidden;display:none";
@@ -714,6 +720,7 @@ export function start(w: any) {
   init.observe(doc.documentElement, { childList: true, subtree: true });
   update();
   windows.set(w, () => {
+    detach();
     init.disconnect();
     Zotero.Notifier.unregisterObserver(tabs);
     for (const cleanup of cleanups) cleanup();

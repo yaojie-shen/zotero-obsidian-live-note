@@ -1,0 +1,33 @@
+<vbox xmlns:html="http://www.w3.org/1999/xhtml" id="olv-settings" onload="Zotero_Preferences.getScope('obsidian-live-settings').ObsidianLiveSettings.init()">
+  <vbox class="main-section">
+    <html:h2>Obsidian Vault</html:h2>
+    <hbox align="center">
+      <html:input id="olv-path" readonly="readonly" placeholder="Not configured" style="flex:1;min-width:0"/>
+      <button id="olv-browse" label="Choose folder…"/>
+      <button id="olv-clear" label="Use MarkDB"/>
+    </hbox>
+    <groupbox>
+      <html:h2>Native child notes</html:h2>
+      <checkbox label="Obsidian typography" preference="extensions.zotero.obsidianlive.style"/>
+      <checkbox label="Markdown shortcuts for headings, emphasis, highlights and math" preference="extensions.zotero.obsidianlive.markdown"/>
+    </groupbox>
+    <groupbox>
+      <html:h2>LaTeX Suite</html:h2>
+      <checkbox label="Enable snippets · mk inline, dm display, Tab to advance" preference="extensions.zotero.obsidianlive.latex"/>
+      <checkbox label="Automatic fractions" preference="extensions.zotero.obsidianlive.fraction"/>
+      <checkbox label="Matrix shortcuts" preference="extensions.zotero.obsidianlive.matrix"/>
+      <checkbox label="Bracket pairs" preference="extensions.zotero.obsidianlive.brackets"/>
+      <checkbox label="Preview math while typing" preference="extensions.zotero.obsidianlive.preview"/>
+    </groupbox>
+    <groupbox>
+      <html:h2>Wikilink completion</html:h2>
+      <checkbox label="[[ Search vault notes and aliases" preference="extensions.zotero.obsidianlive.links"/>
+      <checkbox label="[[@ Search papers by citation key, title, author and aliases" preference="extensions.zotero.obsidianlive.papers"/>
+    </groupbox>
+    <groupbox>
+      <html:h2>One-way export</html:h2>
+      <checkbox label="Update the matching import area when Zotero saves a note" preference="extensions.zotero.obsidianlive.export"/>
+    </groupbox>
+    <description>No automatic note creation or reverse sync. Edits in the import area pause export. Backups are in the obsidian-live folder in your Zotero profile.</description>
+  </vbox>
+</vbox>

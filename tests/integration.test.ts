@@ -1,3 +1,4 @@
+
 import { expect, test, vi } from "vitest";
 import { Integration, configFile } from "../src/core/integration";
 import { Vault, settings } from "../src/core/locator";
