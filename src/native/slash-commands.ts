@@ -45,6 +45,16 @@ export function filterCommands(query: string) {
   );
 }
 
+// A bare amount followed by prose is a price. A spaced operator, grouping
+// symbol or TeX command continues an expression even after a numeric start.
+function startsPrice(text: string) {
+  const amount = /^\d+(?:,\d{3})*(?:\.\d+)?[.,;:!?]?(?:\s+|$)/.exec(text);
+  if (!amount) return false;
+  return !/^(?:[\p{Sm}·*\/^_({\[-]|\\[a-z])/iu.test(
+    text.slice(amount[0].length),
+  );
+}
+
 // The editor represents hard breaks and other inline leaves with U+FFFC.
 // A source delimiter on the far side of one cannot enclose this query.
 export function inInlineSource(before: string) {
@@ -52,19 +62,28 @@ export function inInlineSource(before: string) {
     Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\uFFFC")) + 1,
   );
   let open = "";
+  let possiblePrice = false;
   for (const { 0: token, index } of line.matchAll(/\\.|`+|\$\$?/g)) {
     if (token.startsWith("\\")) continue;
     if (open) {
       if (token === open) open = "";
       continue;
     }
-    // Treat a standalone price as prose. Leave expressions like $2+x
-    // and a closing dollar in an existing formula to the math parser.
-    if (
-      token === "$" &&
-      /^\d+(?:,\d{3})*(?:\.\d+)?[.,;:!?]?(?:\s|$)/.test(line.slice(index + 1))
-    )
-      continue;
+    if (token === "$") {
+      const rest = line.slice(index + 1);
+      // A trailing dollar can close an ambiguous span such as "$2 x$".
+      // A new opener in "$25 and $x" must still start its own formula.
+      if (
+        possiblePrice &&
+        /\S/.test(line[index - 1]) &&
+        /^(?:$|[\s\p{P}])/u.test(rest)
+      ) {
+        possiblePrice = false;
+        continue;
+      }
+      possiblePrice = startsPrice(rest);
+      if (possiblePrice) continue;
+    }
     open = token;
   }
   return !!open;

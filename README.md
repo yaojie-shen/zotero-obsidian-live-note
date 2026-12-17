@@ -52,6 +52,8 @@ The menu omits incompatible conversions, such as turning a paragraph with an ima
 
 The menu ignores slashes inside words, native links, code and formulas, as well as pasted triggers. An absolute path beginning with `/` can initially open the menu. Continue typing a path separator or press Esc to keep it literal. Filters are single words of up to 32 English letters or digits. In **Settings → Obsidian Live Note → Native child notes**, turn off **Slash command menu** independently of Markdown shortcuts, LaTeX snippets and export.
 
+In plain text, both slash and wiki completion treat a standalone amount such as `$25` as a price. An operator, grouping symbol or TeX command after the number can signal math. For example, `$2 + x ` keeps both menus closed until you type the closing `$`. A bare `$2 ` is ambiguous, so completion stays available there. Use Zotero’s native math editor for an expression that starts like a price.
+
 ### LaTeX Suite snippets
 
 The add-on reads literal snippets and variables from `.obsidian/plugins/obsidian-latex-suite/data.json`, supporting string triggers, bounded regular-expression captures, mode and priority flags, numbered tab stops, defaults, and visual selections. Typing, Markdown shortcuts, and links work while settings load, and suite shortcuts apply to new input once ready. Missing or unreadable files fall back to a small built-in set. JavaScript in the snippet list never runs. The add-on uses a built-in implementation when it recognizes the suite's `iden1`–`iden9` rule. External snippet files, arbitrary callbacks, complex regular expressions, linked editing of repeated placeholders, concealment, and full bracket colorization are unsupported. Reload the add-on after editing that file.

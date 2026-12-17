@@ -246,7 +246,9 @@ export function bindInput(
   function wiki(p: Point) {
     if (p.math || p.from !== p.to) return;
     const m = /\[\[([^\[\]\n|\uFFFC]*)$/.exec(p.before);
-    if (!m || inInlineSource(p.before)) return;
+    // Evaluate the same prefix as slash commands. The opening brackets
+    // and the search string are not part of a preceding expression.
+    if (!m || inInlineSource(p.before.slice(0, m.index))) return;
     const paper = m[1].startsWith("@");
     if (!enabled(paper ? "papers" : "links")) return;
     return {

@@ -1,6 +1,10 @@
 import { createRequire } from "node:module";
 import { afterEach, expect, test, vi } from "vitest";
-import { filterCommands, slashBoundary } from "../src/native/slash-commands";
+import {
+  filterCommands,
+  inInlineSource,
+  slashBoundary,
+} from "../src/native/slash-commands";
 import { slashMenu } from "../src/native/slash";
 import { bindStatus, type Status } from "../src/native/status";
 
@@ -94,7 +98,7 @@ test("a hard break starts a line, and English command prefixes ignore case", () 
   expect(ids("zzz")).toEqual([]);
 });
 
-function editor() {
+function editor(math = false) {
   const { doc, find } = fixture();
   const type = { name: "paragraph", validContent: () => true };
   const content = { cut: () => ({ append: () => ({ size: 0 }) }) };
@@ -149,7 +153,7 @@ function editor() {
     from: pos,
     to: pos,
     before: text,
-    math: null,
+    math: math ? {} : null,
     view,
   });
   const errors = vi.fn(),
@@ -316,6 +320,72 @@ test.each([
   "markup on the current line still suppresses commands after %j",
   (prefix) => {
     expect(slashBoundary(prefix, false)).toBe(false);
+  },
+);
+
+test.each([
+  "$2 + x ",
+  "$2 - 3 ",
+  "$2 * x ",
+  "$2 ≤ x ",
+  "$2 · x ",
+  "$2 [x + y] ",
+  "Price $25 then $ 2 + x ",
+  "$2.5 × x ",
+  "$1,000.00 ÷ y ",
+  "$2 / y ",
+  "$2 = x ",
+  "$2 ^ 3 ",
+  "$2 (x + y) ",
+  "$2 \\times x ",
+  "$2 \\leq y ",
+  "$2 + x\\$ ",
+  "Price $25, ratio $2 + x ",
+  "Price $25, ratio $2 + x$ then $4 − y ",
+  "$$2 + x ",
+  "$$2 + x$ ",
+  "Full price $25 and $$x + 2 ",
+  "`$2 + x$ ",
+])("unfinished math or code excludes slash and wiki after %j", (prefix) => {
+  expect(slashBoundary(prefix, false)).toBe(false);
+  expect(inInlineSource(prefix)).toBe(true);
+});
+
+test.each([
+  "$2 + x$ ",
+  "$2 x$ ",
+  "Price $25 then $ 2 + x $ ",
+  "$2 x$。Next ",
+  "$2 + x\\$ + z$ ",
+  "$2 + x$ then $5 ",
+  "A $25 price and a $2 + x$ formula ",
+  "Prices $25 and $3.50 ",
+  "$1,000.00 today ",
+  "$2 ",
+  "$2.50, ",
+  "\\$2 + x ",
+  "\\`plain ",
+  "`$2 + x` ",
+  "$$2 + x$$ ",
+  "Price $25 then $$2 + x$$ ",
+])(
+  "prices, escapes and closed source allow slash and wiki after %j",
+  (prefix) => {
+    expect(slashBoundary(prefix, false)).toBe(true);
+    expect(inInlineSource(prefix)).toBe(false);
+  },
+);
+
+test.each(["math", "codeBlock", "link"])(
+  "the menu stays out of native %s",
+  (context) => {
+    const { insert, find, view } = editor(context === "math");
+    if (context === "codeBlock")
+      view.state.selection.$from.parent.type.name = "codeBlock";
+    if (context === "link") view.state.schema.marks.link.isInSet = () => true;
+    insert("/");
+    expect(find(".olv-slash")).toBeNull();
+    expect(view.dispatch).not.toHaveBeenCalled();
   },
 );
 
