@@ -256,20 +256,19 @@ export function bindReading(
       undefined
     );
   }
+  // A selection owns one lookup and one deadline. React may replace the
+  // popup's DOM nodes while that selection and its outcome stay the same.
   type NativePopup = {
     card: HTMLElement;
     anchor: HTMLAnchorElement | null;
     node: HTMLElement;
     href: string;
     label: string;
+    outcome: "initial" | "loading" | "native" | Wiki;
     timer?: number;
   };
   let current: NativePopup | undefined;
-  function reset() {
-    if (!current) return;
-    const { card, anchor, timer } = current;
-    current = undefined;
-    w.clearTimeout(timer);
+  function clearPresentation({ card, anchor }: NativePopup) {
     card.classList.remove("olv-pending");
     if (!card.classList.contains("olv-native-link")) return;
     card.classList.remove("olv-native-link", "olv-outside");
@@ -278,50 +277,54 @@ export function bindReading(
     for (const key of ["width", "height", "x", "y"])
       card.style.removeProperty("--olv-" + key);
   }
-  function finish(item: NativePopup, rows: Reference[]) {
-    const { card, anchor, node, href, label, timer } = item;
-    item.timer = undefined;
-    w.clearTimeout(timer);
-    card.classList.remove("olv-pending");
-    if (
-      !anchor?.isConnected ||
-      !node.isConnected ||
-      view.state.link$?.popup?.node !== node ||
-      anchor.getAttribute("href") !== href ||
-      node.textContent !== label
-    )
+  function reset() {
+    if (!current) return;
+    w.clearTimeout(current.timer);
+    clearPresentation(current);
+    current = undefined;
+  }
+  function present(item: NativePopup) {
+    const { card, anchor, node, outcome } = item;
+    if (outcome === "initial" || outcome === "loading") {
+      card.classList.add("olv-pending");
+      if (item.timer === undefined)
+        item.timer = w.setTimeout(() => finish(item, []), 120);
       return;
-    const link = nativeLink(href, label, config(Zotero), rows);
-    if (!link) return;
+    }
+    w.clearTimeout(item.timer);
+    card.classList.remove("olv-pending");
+    if (outcome === "native" || !anchor) return;
     card.classList.add("olv-native-link");
-    anchor.dataset.title = title(link);
-    anchor.dataset.alias = alias(link);
+    anchor.dataset.title = title(outcome);
+    anchor.dataset.alias = alias(outcome);
     anchor.title = msg("Open in Obsidian");
     anchor.setAttribute(
       "aria-label",
-      [anchor.title, title(link), alias(link)].filter(Boolean).join(" · "),
+      [anchor.title, title(outcome), alias(outcome)]
+        .filter(Boolean)
+        .join(" · "),
     );
     position(card, node);
   }
-  // Zotero may briefly mount the URL input before the link buttons. Give
-  // that transition and a cold lookup one shared deadline. Never re-style
-  // a native fallback after the deadline, even if the lookup succeeds.
-  function resolvePopup(item: NativePopup) {
-    const rows = item.anchor && files.displayReferences();
-    if (Array.isArray(rows)) return finish(item, rows);
-    const settle = (entries: Reference[]) => {
-      if (current === item && item.timer !== undefined) finish(item, entries);
-    };
-    if (item.timer === undefined) {
-      item.card.classList.add("olv-pending");
-      item.timer = w.setTimeout(() => settle([]), 120);
-    }
-    void rows?.then(settle, (e) => {
-      settle([]);
-      log("link lookup: " + e);
-    });
+  function finish(item: NativePopup, rows: Reference[]) {
+    if (
+      current !== item ||
+      (item.outcome !== "loading" && item.outcome !== "initial")
+    )
+      return;
+    const { node, href, label } = item;
+    const state = view.state.link$?.popup;
+    if (
+      !node.isConnected ||
+      state?.node !== node ||
+      state.href !== href ||
+      node.textContent !== label
+    )
+      return reset();
+    item.outcome = nativeLink(href, label, config(Zotero), rows) ?? "native";
+    present(item);
   }
-  function update() {
+  function update(inherited = false) {
     if (disposed) return;
     const card = doc.querySelector<HTMLElement>(".link-popup");
     if (!card) return reset();
@@ -333,36 +336,57 @@ export function bindReading(
       return reset();
     const label = node.textContent || "";
     if (
-      current?.card === card &&
+      current &&
       current.node === node &&
       current.href === href &&
       current.label === label
     ) {
-      if (current.anchor === anchor) return;
-      if (!current.anchor) {
-        current.anchor = anchor;
-        if (current.timer !== undefined) resolvePopup(current);
-        return;
-      }
+      if (current.card === card && current.anchor === anchor) return;
+      // Only a transition from buttons to an input on the same selection
+      // is Edit. A newly selected link may initially render as an input.
+      if (current.anchor && !anchor && card.querySelector(".link input"))
+        current.outcome = "native";
+      clearPresentation(current);
+      current.card = card;
+      current.anchor = anchor;
+    } else {
+      reset();
+      close();
+      const target = nativeTarget(href, label, config(Zotero));
+      if (!target || !allowed(target)) return;
+      // A popup that predates binding may already have painted. Preserve
+      // Zotero's presentation for the remainder of that selection.
+      current = {
+        card,
+        anchor,
+        node,
+        href,
+        label,
+        outcome: inherited ? "native" : "initial",
+      };
     }
-    // Switching from the buttons to an input is a deliberate Edit.
-    const editing = !anchor && current?.card === card;
-    reset();
-    close();
-    const target = nativeTarget(href, label, config(Zotero));
-    if (!target || !allowed(target)) return;
-    current = { card, anchor, node, href, label };
-    // React may only reposition the existing popup when selecting a
-    // different label with the same href. Observe that card alone.
     observer.observe(card, {
       attributes: true,
       attributeFilter: ["style", "class"],
     });
-    if (!editing) resolvePopup(current);
+    const item = current;
+    if (item.outcome === "initial" && anchor) {
+      item.outcome = "loading";
+      const rows = files.displayReferences();
+      if (Array.isArray(rows)) return finish(item, rows);
+      void rows.then(
+        (entries) => finish(item, entries),
+        (e) => {
+          finish(item, []);
+          log("link lookup: " + e);
+        },
+      );
+    }
+    present(item);
   }
   // Mutation observers run before paint. Waiting for another animation
   // frame here allows Gecko to draw the unstyled native link first.
-  const observer = new w.MutationObserver(update);
+  const observer = new w.MutationObserver(() => update());
   observer.observe(doc.body, {
     childList: true,
     subtree: true,
@@ -470,7 +494,7 @@ export function bindReading(
       break;
     }
   }
-  update();
+  update(true);
   return () => {
     disposed = true;
     observer.disconnect();

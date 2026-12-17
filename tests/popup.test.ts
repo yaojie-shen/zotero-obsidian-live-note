@@ -69,7 +69,10 @@ test("an invalidated walk cannot overwrite a newer display result", async () => 
   expect(files.displayReferences()).toEqual([]);
 });
 
-function editor(lookup: () => Reference[] | Promise<Reference[]>) {
+function editor(
+  lookup: () => Reference[] | Promise<Reference[]>,
+  existing = false,
+) {
   const { z, files } = fixture();
   vi.stubGlobal("Zotero", z);
   const getNames = vi
@@ -93,7 +96,8 @@ function editor(lookup: () => Reference[] | Promise<Reference[]>) {
     width: 320,
     height: 320,
   });
-  const popup = { node, href: "" };
+  const popup = { node, href: existing ? name : "", edit: false };
+  if (existing) anchor.setAttribute("href", name);
   const view = { dom: node, state: { link$: { popup } } };
   w.wrappedJSObject = { _currentEditorInstance: { _editorCore: { view } } };
   w.cancelAnimationFrame = vi.fn();
@@ -110,10 +114,29 @@ function editor(lookup: () => Reference[] | Promise<Reference[]>) {
   const dispose = bindReading(doc, files, () => true, vi.fn());
   const select = (href: string) => {
     popup.href = href;
-    anchor.setAttribute("href", href);
+    (card.querySelector(".link a") ?? anchor).setAttribute("href", href);
     update();
   };
-  return { card, anchor, getNames, select, dispose, update };
+  const replaceAnchor = () => {
+    const next = doc.createElement("a");
+    next.dataset = {};
+    next.setAttribute("href", popup.href);
+    card
+      .querySelector(".link")
+      .replaceChild(next, card.querySelector(".link").firstChild);
+    update();
+    return next;
+  };
+  return {
+    card,
+    anchor,
+    getNames,
+    select,
+    dispose,
+    update,
+    popup,
+    replaceAnchor,
+  };
 }
 
 test("the native mutation callback labels the existing card synchronously and restores it on reuse", () => {
@@ -172,5 +195,121 @@ test("a transient URL input cannot flash, while Edit remains immediate", () => {
   update();
   expect(card.className).toBe("link-popup");
   expect(getNames).toHaveBeenCalledOnce();
+  dispose();
+});
+
+test.each(["warm", "deferred"])(
+  "a reused card resolves B after its initial input (%s)",
+  async (mode) => {
+    const task = deferred<Reference[]>();
+    const second = { name: "Second", rel: "Second", path: "/vault/Second.md" };
+    const { card, anchor, getNames, select, popup, replaceAnchor, dispose } =
+      editor(() => rows);
+    select(name);
+    getNames.mockImplementation(() =>
+      mode === "warm" ? [second] : task.promise,
+    );
+    const node = anchor.ownerDocument.createElement("a");
+    node.textContent = "Another";
+    node.getBoundingClientRect = popup.node.getBoundingClientRect;
+    popup.node.parentNode.appendChild(node);
+    popup.node = node;
+    anchor.parentNode.replaceChild(
+      anchor.ownerDocument.createElement("input"),
+      anchor,
+    );
+    select(second.name);
+    expect(card.className).toContain("olv-pending");
+    const b = replaceAnchor();
+    if (mode === "deferred") {
+      expect(card.className).toContain("olv-pending");
+      task.resolve([second]);
+      await task.promise;
+    }
+    expect(b.dataset.title).toBe("Obsidian note · Second");
+    expect(b.dataset.alias).toBe("Shown as Another");
+    expect(getNames).toHaveBeenCalledTimes(2);
+    dispose();
+  },
+);
+
+test("replacing a pending anchor at 110 ms preserves the 120 ms deadline", () => {
+  vi.useFakeTimers();
+  const task = deferred<Reference[]>();
+  const { card, getNames, select, replaceAnchor, dispose } = editor(
+    () => task.promise,
+  );
+  select(name);
+  vi.advanceTimersByTime(110);
+  replaceAnchor();
+  vi.advanceTimersByTime(9);
+  expect(card.className).toContain("olv-pending");
+  vi.advanceTimersByTime(1);
+  expect(card.className).toBe("link-popup");
+  expect(getNames).toHaveBeenCalledOnce();
+  dispose();
+});
+
+test("a timed-out selection stays native after the cache warms and the anchor changes", async () => {
+  vi.useFakeTimers();
+  const task = deferred<Reference[]>();
+  const { card, getNames, select, replaceAnchor, dispose } = editor(
+    () => task.promise,
+  );
+  select(name);
+  vi.advanceTimersByTime(120);
+  task.resolve(rows);
+  await task.promise;
+  getNames.mockReturnValue(rows);
+  const b = replaceAnchor();
+  expect(card.className).toBe("link-popup");
+  expect(b.dataset.title).toBeUndefined();
+  expect(getNames).toHaveBeenCalledOnce();
+  dispose();
+});
+
+test.each(["warm", "deferred"])(
+  "a replacement uses the original selection's result (%s)",
+  async (mode) => {
+    const task = deferred<Reference[]>();
+    const { card, getNames, select, replaceAnchor, dispose } = editor(() =>
+      mode === "warm" ? rows : task.promise,
+    );
+    select(name);
+    getNames.mockReturnValue([]);
+    const b = replaceAnchor();
+    task.resolve(rows);
+    await task.promise;
+    expect(card.className).toContain("olv-native-link");
+    expect(b.dataset.alias).toBe("Shown as Demo");
+    expect(getNames).toHaveBeenCalledOnce();
+    dispose();
+  },
+);
+
+test("binding late preserves a visible native popup until the selection changes", () => {
+  const { card, getNames, select, replaceAnchor, dispose } = editor(
+    () => rows,
+    true,
+  );
+  replaceAnchor();
+  expect(getNames).not.toHaveBeenCalled();
+  expect(card.className).toBe("link-popup");
+  select("https://example.org");
+  select(name);
+  expect(card.className).toContain("olv-native-link");
+  dispose();
+});
+
+test("an explicit Edit on a new selection bypasses pending treatment", () => {
+  const { popup, card, anchor, getNames, select, dispose } = editor(() => rows);
+  popup.edit = true;
+  anchor.parentNode.replaceChild(
+    anchor.ownerDocument.createElement("input"),
+    anchor,
+  );
+  select(name);
+  expect(card.className).toBe("link-popup");
+  expect(getNames).not.toHaveBeenCalled();
   dispose();
 });

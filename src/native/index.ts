@@ -118,7 +118,17 @@ export function mount(
     "ObsidianNativeNotes",
   );
   let suite = { ...fallback, options: {} as { mathPreviewEnabled?: boolean } };
+  let settingsVersion = 0;
+  function updatePreview(d: Document) {
+    d.documentElement.classList.toggle(
+      "olv-preview",
+      enabled("latex") &&
+        enabled("preview") &&
+        suite.options.mathPreviewEnabled !== false,
+    );
+  }
   async function settings() {
+    const version = ++settingsVersion;
     const root = config(Zotero).root;
     suite = { ...fallback, options: {} };
     if (!root || !enabled("latex")) return;
@@ -132,13 +142,21 @@ export function mount(
       if (!(await IOUtils.exists(path))) return;
       const data = JSON.parse(await IOUtils.readUTF8(path));
       const parsed = snippets(data.snippets, data.snippetVariables);
-      if (root !== config(Zotero).root || disposed) return;
+      if (
+        version !== settingsVersion ||
+        root !== config(Zotero).root ||
+        disposed
+      )
+        return;
       suite = {
         ...parsed,
         identity: parsed.identity && data.snippetsEnabled !== false,
         rules: data.snippetsEnabled === false ? [] : parsed.rules,
         options: data,
       };
+      // Input reads the current suite on demand. Update only the preview
+      // class so a late settings read cannot tear down an active popup.
+      for (const view of views.values()) updatePreview(view.doc);
       log(
         "LaTeX Suite " +
           suite.rules.length +
@@ -161,12 +179,7 @@ export function mount(
     style.textContent = css;
     d.head.append(style);
     d.documentElement.classList.toggle("olv-style", enabled("style"));
-    d.documentElement.classList.toggle(
-      "olv-preview",
-      enabled("latex") &&
-        enabled("preview") &&
-        suite.options.mathPreviewEnabled !== false,
-    );
+    updatePreview(d);
     const bar = doc.createElementNS(html, "div") as HTMLElement;
     bar.className = "olv-native-status";
     bar.style.cssText =
@@ -333,18 +346,17 @@ export function mount(
         jobs.clear();
         status.clear();
       }
-      if (key === "sourcedir" || key === "latex")
-        void settings().then(() => refresh(true));
+      if (key === "sourcedir" || key === "latex") void settings();
       refresh(true);
     }),
   );
+  void settings();
   void Promise.all([
-    settings(),
     Zotero.File.getResourceAsync(
       "chrome://obsidianlivenote/content/native.css",
     ),
     localize(Zotero),
-  ]).then(([, s]) => {
+  ]).then(([s]) => {
     css = s;
     refresh();
   });
