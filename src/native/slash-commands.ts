@@ -51,24 +51,32 @@ const texControl = /^\\[^$`]/u;
 // A TeX control sequence can be a word or a single symbol (including
 // whitespace). Postfix factorials can precede another operator, but a
 // sentence ending in "$25!" alone is still compatible with a price.
-function continuesMath(tail: string) {
+function continuesMath(tail: string, allowGroup = true) {
   const next = tail.trimStart().replace(/^!+\s*/, "");
   if (next.startsWith("[[")) return false;
   if (/^[({\[]/.test(next)) {
     // "$2 (x + y)" continues the expression. In "$25 ($x$)" the
     // group starts a new, independently delimited span.
-    return !/^(?:\$|`|\[\[)/.test(next.slice(1).trimStart());
+    return allowGroup && !/^(?:\$|`|\[\[)/.test(next.slice(1).trimStart());
   }
-  return /^[\p{Sm}·*\/^_-]/u.test(next) || texControl.test(next);
+  if (texControl.test(next)) return true;
+  // A separator between amounts ("$25 each + $10") or before a new
+  // formula does not join the two dollars into one math span.
+  return /^[\p{Sm}·*\/^_-](?!\s+\$)/u.test(next);
 }
 
-// Consider at most one operand. A price must not inherit an operator
-// from later prose, but " x + y" or " 12 + y" is evidence of math.
+// Read one contiguous operand, never searching through later prose.
+// A product like "xy" can also be a word, so require an explicit
+// continuation after it. "each (today)" alone is still ordinary prose.
 function startsExpression(text: string) {
   const next = text.trimStart();
   if (texControl.test(next)) return true;
-  const operand = numeral.exec(next) || /^\p{L}\p{M}*/u.exec(next);
-  return !!operand && continuesMath(next.slice(operand[0].length));
+  const number = numeral.exec(next);
+  if (number) return continuesMath(next.slice(number[0].length));
+  const product = /^\p{L}[\p{L}\p{M}\p{N}]*/u.exec(next)?.[0];
+  if (!product) return false;
+  const singleLetter = /^\p{L}\p{M}*$/u.test(product);
+  return continuesMath(next.slice(product.length), singleLetter);
 }
 
 function startsPrice(text: string) {

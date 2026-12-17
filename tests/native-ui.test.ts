@@ -445,6 +445,48 @@ test.each([
   expectCompletions(prefix, true);
 });
 
+test.each([
+  "2 xy + z",
+  "2 abc-d",
+  "2.5 αβ ≤ γ",
+  "1,250.50 x2y ÷ z",
+  "2 x\u0302y! = z",
+  "2 xyz \\cdot t",
+  "2 xy^2",
+  "2 xy / z",
+  "2 x + y",
+  "2! + x",
+  "2\\,x + y",
+])("adjacent formulas keep independent menu boundaries after %j", (body) => {
+  for (const prefix of ["", "Cost $25 each then ", "价格 $25，设"]) {
+    const first = prefix + "$" + body;
+    const closed = first + "$ ";
+    expectCompletions(first + " ", false);
+    expectCompletions(closed, true);
+    for (const second of ["then $a + b", "设$ xy + z ", "then $3 uv + w"]) {
+      expectCompletions(closed + second.trimEnd() + " ", false);
+      expectCompletions(closed + second + "$ ", true);
+    }
+  }
+});
+
+test.each([
+  "Cost $25 each ",
+  "Cost $25 each (today) ",
+  "Cost $25 + $10 shipping ",
+  "Cost $25 each + $10 shipping ",
+  "Cost $25 [[Evidence|Value $x]] ",
+  "Cost $25 each, then ",
+  "Cost $25 each - ",
+])("a price leaves the next formula independent after %j", (prefix) => {
+  for (const formula of ["$a + b", "$ xy + z", "$2 xy + z"]) {
+    const source = prefix + formula;
+    expectCompletions(source + " ", false);
+    expectCompletions(source + "$ ", true);
+    expectCompletions(source + "$ then $x + y ", false);
+  }
+});
+
 const pricePrefixes = ["", "Cost $25 ", "Cost $25 each ", "价格 $25， "];
 const linkPrefixes = ["", "[[Evidence]] ", "[[Evidence|Proof]] "];
 
