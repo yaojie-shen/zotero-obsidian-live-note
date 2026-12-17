@@ -48,7 +48,9 @@ Run the unmodified XPI inside a disposable, offline Zotero profile with a separa
 
 At 490 and 320 CSS pixels, compare toolbar button rectangles and editor height with export on and off. Confirm the document icon appears once, the native search and arrow keys still work, and the editor has no extra bottom row. Check hover, focus, keyboard dismissal, a long error, copying proposed text and read-only recheck. Switch notes and disable the plugin with details open.
 
-Capture the first visible frame after typing `/`, check that IME composition hides the menu, then start a new query and apply a heading with `/h2` in the middle of formatted text. Check the model, cursor, undo, redo, save, reopen and exported bytes. Exercise both math modes, lists, code and link completion. Repeat after cancelling, pasting, scrolling away and toggling the slash setting. Check that disabling other modules leaves the menu usable without their actions.
+At 320 px, add and remove the native Return button and replace its slot without resizing. Check that the export icon appears once, geometry returns to its original bounds and arrow and Tab navigation follow the visible order. In two library windows, switch the inherited vault and toggle export off and on. Repeat with the second window idle and with a different parent selected. Each open note should show its own verified filename.
+
+Type `Cost $25 ` followed by `/h2`. Repeat after a hard break and after a line with an unmatched backtick. Verify ordinary math, code and link contexts still suppress the menu. Capture the first visible frame after typing `/`, check that IME composition hides the menu, then start a new query and apply a heading with `/h2` in the middle of formatted text. Check the model, cursor, undo, redo, save, reopen and exported bytes. Exercise both math modes, lists, code and link completion. Repeat after cancelling, pasting, scrolling away and toggling the slash setting. Check that disabling other modules leaves the menu usable without their actions.
 
 ### First-paint regression
 

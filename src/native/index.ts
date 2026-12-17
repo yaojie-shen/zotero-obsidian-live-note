@@ -32,6 +32,20 @@ const editors = new Map<
 const jobs = new Map<number, { owner: Window }>();
 let epoch = 0;
 const displays = new Set<() => void>();
+let exportContext: { root: string; active: boolean } | undefined;
+
+// Preferences notify each window separately. Only the first observer for
+// a change may discard shared jobs, before any window queues fresh checks.
+function syncExportContext(root: string) {
+  const active = enabled("export");
+  if (exportContext?.root !== root || exportContext.active !== active) {
+    exportContext = { root, active };
+    epoch++;
+    jobs.clear();
+    status.clear();
+  }
+}
+
 function show(id: number, value: Status) {
   status.set(id, value);
   if (status.size > 64) status.delete(status.keys().next().value!);
@@ -53,6 +67,7 @@ export function mount(
   });
   let disposed = false;
   let activeRoot = config(Zotero).root;
+  syncExportContext(activeRoot);
   let vaultVersion = 0;
   // Check both boundaries of the serial queue. A change away and back
   // must not revive an action intended for the previous binding.
@@ -310,24 +325,19 @@ export function mount(
     for (const v of views.values()) v.paint();
   };
   displays.add(paint);
-  function cancelExports() {
-    epoch++;
-    jobs.clear();
-    status.clear();
-  }
   function sourceChanged() {
     const next = config(Zotero).root;
     if (next === activeRoot) return;
     activeRoot = next;
+    syncExportContext(activeRoot);
     vaultVersion++;
     files.invalidateVault();
-    cancelExports();
     void settings();
     refresh(true);
   }
   const prefs = features.map((key) =>
     Zotero.Prefs.registerObserver("obsidianlive." + key, () => {
-      if (key === "export") cancelExports();
+      if (key === "export") syncExportContext(activeRoot);
       if (key === "latex") void settings();
       refresh(true);
     }),
@@ -383,6 +393,7 @@ export function mount(
     for (const v of views.values()) v.clean();
     Zotero.Notifier.unregisterObserver(observer);
     if (!displays.size) {
+      exportContext = undefined;
       epoch++;
       jobs.clear();
       status.clear();

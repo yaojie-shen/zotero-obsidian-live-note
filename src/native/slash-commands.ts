@@ -45,12 +45,37 @@ export function filterCommands(query: string) {
   );
 }
 
+// The editor represents hard breaks and other inline leaves with U+FFFC.
+// A source delimiter on the far side of one cannot enclose this query.
+export function inInlineSource(before: string) {
+  const line = before.slice(
+    Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\uFFFC")) + 1,
+  );
+  let open = "";
+  for (const { 0: token, index } of line.matchAll(/\\.|`+|\$\$?/g)) {
+    if (token.startsWith("\\")) continue;
+    if (open) {
+      if (token === open) open = "";
+      continue;
+    }
+    // Treat a standalone price as prose. Leave expressions like $2+x
+    // and a closing dollar in an existing formula to the math parser.
+    if (
+      token === "$" &&
+      /^\d+(?:,\d{3})*(?:\.\d+)?[.,;:!?]?(?:\s|$)/.test(line.slice(index + 1))
+    )
+      continue;
+    open = token;
+  }
+  return !!open;
+}
+
 export function slashBoundary(before: string, hardBreak: boolean) {
+  if (hardBreak) return true;
   return (
-    (!before || hardBreak || /\s$/.test(before)) &&
-    !/\[\[[^\]]*$|\]\([^)]*$/.test(before) &&
-    before.split("`").length % 2 === 1 &&
-    before.split("$").length % 2 === 1
+    (!before || /\s$/.test(before)) &&
+    !/\[\[[^\]\n\uFFFC]*$|\]\([^)\n\uFFFC]*$/.test(before) &&
+    !inInlineSource(before)
   );
 }
 

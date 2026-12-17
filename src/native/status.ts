@@ -145,7 +145,11 @@ export function bindStatus(
   const observer = new w.MutationObserver((changes) => {
     if (
       !button.isConnected ||
-      changes.some(({ target }) => target === button.parentElement)
+      changes.some(({ target }) =>
+        (target as Element).matches(
+          ".toolbar, .toolbar > .start, .toolbar > .end",
+        ),
+      )
     )
       attach();
   });

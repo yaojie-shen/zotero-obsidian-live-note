@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { afterEach, expect, test, vi } from "vitest";
 import { mount } from "../src/native";
+import { bindStatus } from "../src/native/status";
 import { bindReading } from "../src/native/reading";
 
 const run = vi.hoisted(() =>
@@ -46,7 +47,10 @@ async function editor(missing = false, inherited = false) {
   const queue: (() => Promise<void>)[] = [];
   const first = deferred();
   const readUTF8 = vi.fn((_path: string) => first.promise);
-  const observers = new Map<string, () => void>();
+  const observers = new Map<string, Set<() => void>>();
+  const notify = (name: string) => {
+    for (const f of observers.get(name) ?? []) f();
+  };
   const z = {
     Profile: { dir: "/profile" },
     File: {
@@ -63,8 +67,10 @@ async function editor(missing = false, inherited = false) {
             : key === "obsidianlive.export"
               ? exporting
               : true,
-      registerObserver: (key: string, callback: () => void) =>
-        observers.set(key, callback),
+      registerObserver: (key: string, callback: () => void) => {
+        if (!observers.has(key)) observers.set(key, new Set());
+        observers.get(key)!.add(callback);
+      },
       unregisterObserver: vi.fn(),
     },
     Notifier: { registerObserver: vi.fn(), unregisterObserver: vi.fn() },
@@ -186,7 +192,7 @@ async function editor(missing = false, inherited = false) {
   const setSource = (dir: string, inherited = false) => {
     if (inherited) markDB = dir;
     else local = dir;
-    observers.get(inherited ? "mdbc.sourcedir" : "obsidianlive.sourcedir")?.();
+    notify(inherited ? "mdbc.sourcedir" : "obsidianlive.sourcedir");
   };
   const reload = async (
     dir = "/vault" + readUTF8.mock.calls.length,
@@ -235,6 +241,10 @@ async function editor(missing = false, inherited = false) {
     queue,
     host,
     parent: editor.item.parentItem,
+    setExport(value: boolean) {
+      exporting = value;
+      notify("obsidianlive.export");
+    },
   };
 }
 
@@ -471,3 +481,68 @@ test("a newer inherited suite enables input after an unfinished first read", asy
   type("mk");
   expect(view.dispatch).toHaveBeenCalledOnce();
 });
+
+test.each([
+  { idle: true, parents: [2] },
+  { idle: false, parents: [2, 4] },
+])(
+  "vault changes and export re-enable keep checks in both mounts (second idle=$idle)",
+  async ({ idle, parents }) => {
+    const first = await editor(true, true);
+    const second = createWindow(
+      '<div id="zotero-item-pane-content"><note-editor id="zotero-note-editor"></note-editor></div>',
+    );
+    const frame = createWindow(
+      '<div class="primary-editor"></div>',
+      "resource://zotero/note-editor/editor.html",
+    );
+    frame.document.head.append = frame.document.head.appendChild;
+    const instance = { instanceID: "second" };
+    frame.wrappedJSObject = { _currentEditorInstance: instance };
+    if (!idle)
+      Object.assign(second.document.querySelector("note-editor"), {
+        item: {
+          id: 3,
+          isNote: () => true,
+          parentItem: { id: 4, isRegularItem: () => true },
+        },
+        getCurrentInstance: () => instance,
+        _iframe: { contentDocument: frame.document },
+      });
+    second.setInterval = vi.fn();
+    second.clearInterval = vi.fn();
+    const other = mount(second, async (fn) => {
+      first.queue.push(fn);
+    });
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
+      run.mockResolvedValue("Verified · note.md");
+      async function check() {
+        await new Promise((ok) => setTimeout(ok, 0));
+        for (const work of first.queue.splice(0)) await work();
+        expect(
+          run.mock.calls.map(([item, action]) => [
+            (item as { id: number }).id,
+            action,
+          ]),
+        ).toEqual(parents.map((id) => [id, "check"]));
+        for (const [, read] of vi
+          .mocked(bindStatus)
+          .mock.calls.slice(-parents.length))
+          expect(read()?.kind).toBe("verified");
+        run.mockClear();
+      }
+      first.setExport(true);
+      await check();
+      first.setSource("/other", true);
+      await check();
+      first.setExport(false);
+      first.setExport(true);
+      await check();
+    } finally {
+      other.detach();
+      run.mockResolvedValue("");
+    }
+  },
+);

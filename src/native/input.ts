@@ -1,4 +1,5 @@
 import { slashMenu } from "./slash";
+import { inInlineSource } from "./slash-commands";
 import { msg } from "./locale";
 import { type Catalog, suggest } from "./catalog";
 import {
@@ -243,15 +244,9 @@ export function bindInput(
     return true;
   }
   function wiki(p: Point) {
-    if (
-      p.math ||
-      p.from !== p.to ||
-      p.before.split("`").length % 2 === 0 ||
-      p.before.split("$").length % 2 === 0
-    )
-      return;
+    if (p.math || p.from !== p.to) return;
     const m = /\[\[([^\[\]\n|\uFFFC]*)$/.exec(p.before);
-    if (!m) return;
+    if (!m || inInlineSource(p.before)) return;
     const paper = m[1].startsWith("@");
     if (!enabled(paper ? "papers" : "links")) return;
     return {

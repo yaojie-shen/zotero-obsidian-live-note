@@ -21,10 +21,10 @@ function fixture() {
   w.clearTimeout = clearTimeout;
   const media = { matches: false };
   w.matchMedia = () => media;
-  let update!: () => void;
+  let update!: (target?: Node) => void;
   w.MutationObserver = class {
     constructor(fn: Function) {
-      update = () => fn([]);
+      update = (target) => fn(target ? [{ target }] : []);
     }
     observe() {}
     disconnect() {}
@@ -58,7 +58,7 @@ function fixture() {
       while (this.lastChild) this.lastChild.remove();
     };
   }
-  return { w, doc, find, media, rerender: () => update() };
+  return { w, doc, find, media, rerender: (target?: Node) => update(target) };
 }
 
 test.each(["", "after ", "after\t", "中文　", "[[target]] "])(
@@ -289,3 +289,63 @@ test("toolbar status follows the native slots, preserves warnings, and only runs
   expect(find(".olv-status,.olv-status-panel")).toBeNull();
   expect(find(".end button").textContent).toBe("More");
 });
+
+test.each([
+  "Cost $25 ",
+  "Total $1,234.50 today ",
+  "$3.50, ",
+  "Price $25\uFFFCMore ",
+  "`previous\nNew ",
+  "[[previous\uFFFCNew ",
+])("literal prices and prior lines allow commands after %j", (prefix) => {
+  expect(slashBoundary(prefix, false)).toBe(true);
+});
+
+test("a hard break ends unfinished markup even after a price", () => {
+  expect(slashBoundary("Cost $25\uFFFC", true)).toBe(true);
+  expect(slashBoundary("`unclosed\uFFFC", true)).toBe(true);
+  expect(slashBoundary("$x\uFFFC", true)).toBe(true);
+});
+
+test.each([
+  "Cost $25, ratio $x ",
+  "$2+3 ",
+  "before\uFFFC`source ",
+  "Cost $25 [[folder ",
+])(
+  "markup on the current line still suppresses commands after %j",
+  (prefix) => {
+    expect(slashBoundary(prefix, false)).toBe(false);
+  },
+);
+
+test.each(["remove", "replace"])(
+  "narrow toolbar restores the leading slot when Return disappears (%s)",
+  (action) => {
+    const { doc, media, find, rerender } = fixture();
+    media.matches = true;
+    const toolbar = bindStatus(doc, () => undefined, vi.fn(), vi.fn());
+    const start = find(".start"),
+      returnButton = doc.createElement("button");
+    const status = find(".start .olv-status");
+    start.appendChild(returnButton);
+    rerender(start);
+    expect(find(".end .olv-status")).toBe(status);
+    expect(Array.from(doc.querySelectorAll(".toolbar button"))).toEqual([
+      returnButton,
+      status,
+      find(".end button:last-child"),
+    ]);
+    if (action === "replace") {
+      find(".toolbar").replaceChild(start.cloneNode(false), start);
+      rerender(find(".toolbar"));
+    } else {
+      returnButton.remove();
+      rerender(start);
+    }
+    expect(find(".start .olv-status")).toBe(status);
+    expect(doc.querySelectorAll(".olv-status")).toHaveLength(1);
+    expect(doc.querySelector(".toolbar button")).toBe(status);
+    toolbar.clean();
+  },
+);
