@@ -238,6 +238,9 @@ async function editor(missing = false, inherited = false) {
     first,
     view,
     type,
+    seed(value: string) {
+      text = value;
+    },
     reload,
     tr,
     math,
@@ -573,6 +576,7 @@ test.each([
   "（“总计 $300 服务费 + 运费。”）设",
   "「费用 $10 保费 + 其他?」 设",
   "「总计 $300 服务费 + 运费。」",
+  "原价 $25 每件。「现价 $10 每件。总计 $300 服务费 + 运费。」",
   "「总计 $300 服务费 + 运费。」 ",
   "此前：“价格 $25 每件 + 运费！”",
   "此前：“价格 $25 每件 + 运费！” ",
@@ -617,6 +621,7 @@ test.each([
 
 test.each([
   ["「前文」 ", "2 xy + z。」"],
+  ["「原价 $25 每件。」现价 $10 每件。例 ", "2 xy + z。」"],
   ["前文 “", "2 xy + z。」"],
   ["「例子 ", "2 xy + 「z。」"],
   ["\\「例子 ", "2 xy + z。」"],
@@ -626,13 +631,44 @@ test.each([
 ])(
   "Markdown preserves an attached formula closer after %j",
   async (prefix, body) => {
-    const { type, tr } = await editor(true);
-    type(prefix + "$" + body + "$");
+    const { type, tr, view } = await editor(true);
+    expect(type(prefix + "$" + body)).toBe(prefix + "$" + body);
+    expect(view.dispatch).not.toHaveBeenCalled();
+    type("$");
     expect(tr.replaceWith).toHaveBeenCalledWith(
       prefix.length + 1,
       prefix.length + body.length + 2,
       "math",
     );
+  },
+);
+
+test.each([
+  ["「原价 $25 每件。」$x + 「y$ 现价 $10 每件。例 ", "2 xy + z。」", true],
+  ["「原价 $25 每件。」`「` 现价 $10 每件。例 ", "2 xy + z。」", true],
+  [
+    "原价 $25 每件。「$x + 」y$ 现价 $10 每件。总计 ",
+    "300 服务费 + 运费。」",
+    false,
+  ],
+  [
+    "原价 $25 每件。「[[Example|」]] 现价 $10 每件。总计 ",
+    "300 服务费 + 运费。」",
+    false,
+  ],
+])(
+  "Markdown reads prior prices and markup in %j",
+  async (prefix, body, math) => {
+    const { seed, type, tr } = await editor(true);
+    seed(prefix);
+    type("$" + body + "$");
+    if (math)
+      expect(tr.replaceWith).toHaveBeenCalledWith(
+        prefix.length + 1,
+        prefix.length + body.length + 2,
+        "math",
+      );
+    else expect(tr.replaceWith).not.toHaveBeenCalled();
   },
 );
 

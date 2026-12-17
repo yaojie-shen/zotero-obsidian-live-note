@@ -89,16 +89,17 @@ export function crossesPriceSentence(text: string, before = "") {
   return (
     /^[\s\p{P}]/u.test(tail) &&
     !continuesMath(tail) &&
-    sentenceEnds(tail, before)
+    sentenceEnds(tail, scanSource(before).quotes)
   );
 }
 
-// Skip code, wiki labels, escapes and apostrophes within Latin words.
+// Consume wiki labels, escapes and apostrophes within Latin words whole.
+const sourceTokens =
+  /\\.|\[\[[^\[\]]*\]\]|`+|\p{Script=Latin}['’](?=\p{Script=Latin})|\$\$?|[(){}[\].!?。！？"'「」『』“”‘’«»‹›]/gu;
+
 function* sentenceTokens(text: string) {
   let code = "";
-  for (const match of text.matchAll(
-    /\\.|\[\[[^\[\]]*\]\]|`+|\p{Script=Latin}['’](?=\p{Script=Latin})|\$\$?|[(){}[\].!?。！？"'「」『』“”‘’«»‹›]/gu,
-  )) {
+  for (const match of text.matchAll(sourceTokens)) {
     const token = match[0];
     if (token.startsWith("`")) {
       if (!code) code = token;
@@ -118,33 +119,30 @@ const quotePairs: Record<string, string> = {
   "‹": "›",
 };
 
-// A quote opened in "$2 xy + 「z。」$" belongs to the formula. Only a
-// matching quote from before the amount can introduce a new adjacent span.
-function closesOuterQuote(before: string, body: string, marks: string) {
-  const left = sourceLine(before);
-  const text = left + "$" + body + marks;
-  const stack: { close: string; index: number }[] = [];
-  let math = "";
-  for (const { 0: token, index } of sentenceTokens(text)) {
-    // Ignore quote marks in earlier paired math without losing outer prose.
-    if (index < left.length && token.startsWith("$")) {
-      if (math === token) math = "";
-      else if (!math && left.includes(token, index + token.length))
-        math = token;
-    }
-    if (math && index < left.length) continue;
-    const opener = stack.at(-1);
-    if (opener?.close === token) {
-      stack.pop();
-      if (index >= text.length - marks.length && opener.index < left.length)
-        return true;
-    } else if (quotePairs[token])
-      stack.push({ close: quotePairs[token], index });
+function trackQuote(quotes: string[], token: string) {
+  if (quotes.at(-1) === token) quotes.pop();
+  else if (quotePairs[token]) quotes.push(quotePairs[token]);
+}
+
+// Look ahead only within this candidate. A quote opened in "$2 xy + 「z。」$"
+// belongs to the formula and cannot close an earlier quotation.
+function closesOuterQuote(
+  outer: readonly string[],
+  body: string,
+  marks: string,
+) {
+  let remaining = outer.length;
+  const inner: string[] = [];
+  for (const { 0: token, index } of sentenceTokens(body + marks)) {
+    if (!inner.length && token === outer[remaining - 1]) {
+      if (index >= body.length) return true;
+      remaining--;
+    } else trackQuote(inner, token);
   }
   return false;
 }
 
-function sentenceEnds(tail: string, before: string) {
+function sentenceEnds(tail: string, quotes: readonly string[]) {
   let depth = 0;
   for (const { 0: token, index } of sentenceTokens(tail)) {
     if (token.startsWith("$")) break;
@@ -161,7 +159,8 @@ function sentenceEnds(tail: string, before: string) {
         if (
           fullWidth &&
           marks &&
-          closesOuterQuote(before, tail.slice(0, index + 1), marks)
+          quotes.length &&
+          closesOuterQuote(quotes, tail.slice(0, index + 1), marks)
         )
           return true;
         continue;
@@ -194,7 +193,7 @@ export function completionPrefix({ parent, parentOffset }: any) {
   return text;
 }
 
-function startsPrice(text: string, before: string) {
+function startsPrice(text: string, quotes: readonly string[]) {
   const amount = numeral.exec(text);
   if (!amount) return false;
   // Consume the whole numeral before checking its boundary. A decimal
@@ -202,7 +201,7 @@ function startsPrice(text: string, before: string) {
   const tail = text.slice(amount[0].length);
   if (tail && !/^[\s\p{P}]/u.test(tail)) return false;
   if (continuesMath(tail)) return false;
-  if (startsExpression(tail)) return sentenceEnds(tail, before);
+  if (startsExpression(tail)) return sentenceEnds(tail, quotes);
 
   // A closing dollar on a single adjacent term disambiguates "$2 x$".
   // Keep the exception local to this amount. In "$25 each$ x + y" the
@@ -223,24 +222,26 @@ function sourceLine(before: string) {
   );
 }
 
-export function inInlineSource(before: string) {
+// Use the same price decisions for completion and for the quotation context
+// passed to Markdown. Earlier amounts leave intervening prose visible.
+function scanSource(before: string) {
   const line = sourceLine(before);
+  const quotes: string[] = [];
   let open = "";
-  // Consume escapes and complete wikilinks whole, including their labels.
-  for (const { 0: token, index } of line.matchAll(
-    /\\.|\[\[[^\[\]]*\]\]|`+|\$\$?/g,
-  )) {
-    if (token.startsWith("\\") || token.startsWith("[[")) continue;
+  for (const { 0: token, index } of line.matchAll(sourceTokens)) {
     if (open) {
       if (token === open) open = "";
-    } else if (
-      token !== "$" ||
-      !startsPrice(line.slice(index + 1), line.slice(0, index))
-    ) {
+    } else if (token.startsWith("`") || token === "$$") {
       open = token;
-    }
+    } else if (token === "$") {
+      if (!startsPrice(line.slice(index + 1), quotes)) open = token;
+    } else if (token.length === 1) trackQuote(quotes, token);
   }
-  return !!open;
+  return { open, quotes };
+}
+
+export function inInlineSource(before: string) {
+  return !!scanSource(before).open;
 }
 
 export function slashBoundary(before: string, hardBreak: boolean) {
