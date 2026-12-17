@@ -1,0 +1,69 @@
+import fs from "node:fs";
+import { build } from "esbuild";
+import { zipSync, unzipSync } from "fflate";
+import assert from "node:assert/strict";
+const root = "dist/package/",
+  content = root + "chrome/content/";
+fs.rmSync(root, { recursive: true, force: true });
+fs.cpSync("addon", root, { recursive: true });
+fs.cpSync("addon/chrome/locale", root + "locale", { recursive: true });
+for (const name of ["host", "editor"])
+  await build({
+    entryPoints: [name === "host" ? "src/host.ts" : "src/editor/index.ts"],
+    outfile: content + "scripts/" + name + ".js",
+    bundle: true,
+    globalName: name === "host" ? "LiveHost" : undefined,
+    target: "firefox115",
+    minify: true,
+    legalComments: "inline",
+  });
+const katex = "node_modules/katex/dist/";
+fs.mkdirSync(content + "fonts");
+const css = fs
+  .readFileSync(katex + "katex.min.css", "utf8")
+  .replace(/,url\([^)]+\.(woff|ttf)\) format\("[^"]+"\)/g, "");
+for (const [, path] of css.matchAll(/url\(([^)]+)\)/g)) {
+  assert(path.endsWith(".woff2"));
+  fs.copyFileSync(katex + path, content + path);
+}
+fs.writeFileSync(content + "katex.css", css);
+fs.copyFileSync("node_modules/katex/LICENSE", content + "KaTeX-LICENSE");
+const files = {};
+for (const path of fs.readdirSync(root, { recursive: true }))
+  if (fs.statSync(root + path).isFile())
+    files[path] = fs.readFileSync(root + path);
+const dest = "dist/zotero-obsidian-live.xpi";
+fs.writeFileSync(dest, zipSync(files));
+const data = unzipSync(fs.readFileSync(dest));
+assert.equal(
+  JSON.parse(Buffer.from(data["manifest.json"])).applications.zotero
+    .strict_max_version,
+  "10.*",
+);
+for (const path of [
+  "bootstrap.js",
+  ...["en-US", "zh-CN"].map(
+    (l) => "chrome/locale/" + l + "/obsidianlivenote.ftl",
+  ),
+  ...[
+    "editor.html",
+    "scripts/host.js",
+    "scripts/editor.js",
+    "katex.css",
+    "editor.css",
+    ...["16", "20", "16-dark", "20-dark"].map(
+      (n) => "icons/obsidian-" + n + ".svg",
+    ),
+    ...Array.from(css.matchAll(/url\(([^)]+)\)/g), (m) => m[1]),
+  ].map((p) => "chrome/content/" + p),
+])
+  assert(data[path]?.length, path);
+console.log(
+  dest,
+  Object.keys(data).length,
+  "entries",
+  Object.keys(data).filter((p) => p.endsWith("woff2")).length,
+  "fonts",
+  fs.statSync(dest).size,
+  "bytes",
+);

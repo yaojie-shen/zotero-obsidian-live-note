@@ -1,0 +1,16 @@
+{
+  "manifest_version": 2,
+  "name": "Obsidian Live Note",
+  "version": "1.0.0",
+  "applications": {
+    "zotero": {
+      "id": "obsidian-live-note@yaojie.local",
+      "strict_min_version": "7.0",
+      "strict_max_version": "10.*"
+    }
+  },
+  "icons": {
+    "16": "chrome/content/icons/obsidian-16.svg",
+    "20": "chrome/content/icons/obsidian-20.svg"
+  }
+}
