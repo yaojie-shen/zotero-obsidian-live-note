@@ -101,6 +101,16 @@ export function bindReading(
   let disposed = false,
     frame = 0;
   let active: HTMLElement | undefined;
+  let pending:
+    | {
+        el: HTMLElement;
+        raw: string;
+        start: number;
+        offset: number;
+        model: object;
+        retiring: Element | null;
+      }
+    | undefined;
   const source = doc.createElement("style");
   doc.head.append(source);
   let exposed: string | undefined;
@@ -125,9 +135,13 @@ export function bindReading(
     const file = safePath(c.root, entry.path, files.symlink);
     Zotero.launchURL(obsidianURI(c, file));
   }
-  function close() {
-    w.cancelAnimationFrame(frame);
+  function cancelClick() {
+    pending = undefined;
+    if (frame) w.cancelAnimationFrame(frame);
     frame = 0;
+  }
+  function close() {
+    cancelClick();
     active = undefined;
     popup.remove();
   }
@@ -177,6 +191,7 @@ export function bindReading(
     const el = s?.anchorNode?.parentElement?.closest<HTMLElement>(
       ".olv-syntax,.olv-wiki",
     );
+    if (pending && !sameCaret()) cancelClick();
     if (active && el !== active && !popup.contains(doc.activeElement)) close();
     if (!el) return reveal();
     const raw = el.firstChild;
@@ -255,6 +270,49 @@ export function bindReading(
       s.anchorNode?.parentElement?.closest<HTMLElement>(".olv-wiki") ??
       undefined
     );
+  }
+  function sameCaret() {
+    return (
+      pending &&
+      literalAtSelection() === pending.el &&
+      doc.getSelection()?.anchorOffset === pending.offset
+    );
+  }
+  // The first frame can precede Zotero's selection notification. In that
+  // order keep just this click until the old native popup is removed.
+  function reconcileClick() {
+    if (!pending || disposed) return;
+    const { el, raw, start, retiring } = pending;
+    const card = doc.querySelector(".link-popup");
+    if (
+      !sameCaret() ||
+      !el.isConnected ||
+      !view.dom.contains(el) ||
+      view.isDestroyed ||
+      view.state.doc !== pending.model ||
+      w.wrappedJSObject._currentEditorInstance?._editorCore?.view !== view ||
+      el.dataset.source !== raw ||
+      Number(el.dataset.start) !== start ||
+      doc.querySelector(".olv-menu") ||
+      (card && card !== retiring)
+    )
+      return cancelClick();
+    if (frame || card) return;
+    pending = undefined;
+    const link = literals(raw)[0];
+    const { doc: model, selection } = view.state;
+    const end = start + raw.length;
+    if (
+      !link ||
+      el.textContent !== link.label ||
+      !allowed(link.target) ||
+      selection.from !== selection.to ||
+      selection.from < end - 2 - link.label.length ||
+      selection.to > end - 2 ||
+      model.textBetween(start, end) !== raw
+    )
+      return;
+    show(el);
   }
   // A selection owns one lookup and one deadline. React may replace the
   // popup's DOM nodes while that selection and its outcome stay the same.
@@ -364,7 +422,12 @@ export function bindReading(
   function update(inherited = false) {
     if (disposed) return;
     const card = doc.querySelector<HTMLElement>(".link-popup");
-    if (!card) return reset();
+    if (!card) {
+      reset();
+      reconcileClick();
+      return;
+    }
+    if (pending) reconcileClick();
     const state = view.state.link$?.popup;
     const node = state?.node as HTMLElement | undefined;
     const anchor = card.querySelector<HTMLAnchorElement>(".link a");
@@ -388,7 +451,7 @@ export function bindReading(
       current.anchor = anchor;
     } else {
       reset();
-      close();
+      if (!pending) close();
       const target = nativeTarget(href, label, config(Zotero));
       if (!target || !allowed(target)) return;
       // A popup that predates binding may already have painted. Preserve
@@ -432,19 +495,30 @@ export function bindReading(
   });
   const click = (e: MouseEvent) => {
     const el = (e.target as Element).closest<HTMLElement>(".olv-wiki");
+    cancelClick();
     if (el && !e.shiftKey && doc.getSelection()?.isCollapsed) {
       if (e.ctrlKey || e.metaKey) {
         openLiteral(el);
-      } else {
+      } else if (!e.altKey && !e.button && el.dataset.source) {
         close();
+        pending = {
+          el,
+          raw: el.dataset.source,
+          start: Number(el.dataset.start),
+          offset: doc.getSelection()!.anchorOffset,
+          model: view.state.doc,
+          retiring: doc.querySelector(".link-popup"),
+        };
         frame = w.requestAnimationFrame(() => {
           frame = 0;
-          if (!disposed && literalAtSelection() === el) show(el);
+          reconcileClick();
         });
       }
     } else if (!popup.contains(e.target as Node)) close();
   };
   const key = (e: KeyboardEvent) => {
+    const waiting = !!pending;
+    if (e.key === "Escape") cancelClick();
     if (e.isComposing) return;
     if (
       e.key === "Escape" &&
@@ -459,7 +533,7 @@ export function bindReading(
       current.outcome = "native";
       state.cancel();
       view.focus();
-    } else if (e.key === "Escape" && (frame || popup.isConnected)) {
+    } else if (e.key === "Escape" && (waiting || popup.isConnected)) {
       close();
       view.focus();
     } else if (
@@ -517,6 +591,9 @@ export function bindReading(
   doc.addEventListener("click", click, true);
   doc.addEventListener("keydown", key, true);
   doc.addEventListener("beforeinput", input, true);
+  doc.addEventListener("input", cancelClick, true);
+  doc.addEventListener("blur", cancelClick, true);
+  w.addEventListener("blur", cancelClick);
   doc.addEventListener("scroll", scroll, true);
   w.addEventListener("resize", scroll);
   w.addEventListener("message", route, true);
@@ -547,6 +624,9 @@ export function bindReading(
     doc.removeEventListener("click", click, true);
     doc.removeEventListener("keydown", key, true);
     doc.removeEventListener("beforeinput", input, true);
+    doc.removeEventListener("input", cancelClick, true);
+    doc.removeEventListener("blur", cancelClick, true);
+    w.removeEventListener("blur", cancelClick);
     doc.removeEventListener("scroll", scroll, true);
     w.removeEventListener("resize", scroll);
     w.removeEventListener("message", route, true);

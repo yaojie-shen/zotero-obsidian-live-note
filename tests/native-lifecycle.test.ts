@@ -108,6 +108,7 @@ async function editor(missing = false, inherited = false) {
   };
   let text = "",
     suffix = "";
+  const runs: any[] = [];
   const parent = {
     type: { name: "paragraph", spec: {} },
     content: {
@@ -116,8 +117,19 @@ async function editor(missing = false, inherited = false) {
       },
     },
     textBetween: (from: number, to: number) => (text + suffix).slice(from, to),
-    childCount: 1,
-    child: () => ({ isText: true, text, marks: [], nodeSize: text.length }),
+    get childCount() {
+      return runs.length + 1;
+    },
+    child: (i: number) => {
+      if (i < runs.length) return runs[i];
+      const start = runs.reduce((n, node) => n + node.nodeSize, 0);
+      return {
+        isText: true,
+        text: text.slice(start),
+        marks: [],
+        nodeSize: text.length - start,
+      };
+    },
   };
   const point = {
     parent,
@@ -238,7 +250,8 @@ async function editor(missing = false, inherited = false) {
     first,
     view,
     type,
-    seed(value: string) {
+    seed(value: string, ...children: unknown[]) {
+      runs.splice(0, runs.length, ...children);
       text = value;
     },
     reload,
@@ -772,6 +785,111 @@ test("typing the leading formula before Han prose converts only the formula", as
     "的值。「原价 $25 每件。现价 $10 每件。总计 $300 服务费 + 运费。」$a + b ";
   expect(type(rest)).toBe("计算\uFFFC" + rest);
   expect(view.dispatch).toHaveBeenCalledOnce();
+});
+
+test.each(["「单价 $25/件。」设", "“Cost $25/ea.” Let ", "Cost $25/ea. Let "])(
+  "Markdown types or resumes after a complete unit price %j",
+  async (price) => {
+    const { seed, type, view, tr } = await editor(true);
+    expect(type(price + "$a + b ")).toBe(price + "$a + b ");
+    expect(view.dispatch).not.toHaveBeenCalled();
+    seed(price + "$a + b");
+    type("$");
+    expect(tr.replaceWith).toHaveBeenCalledWith(
+      price.length + 1,
+      price.length + 7,
+      "math",
+    );
+    seed(price + "$a + b$");
+    type(" then $c + d ");
+    expect(view.dispatch).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(["math_inline", "code", "link"])(
+  "Markdown retains the outer quote across native %s",
+  async (kind) => {
+    const { seed, type, view, tr } = await editor(true);
+    const left = "「先看 ";
+    const marked = kind !== "math_inline";
+    const size = marked ? 3 : 5;
+    const price = "，总计 $300 服务费 + 运费。」";
+    seed(
+      left + "\uFFFC".repeat(size),
+      { isText: true, text: left, nodeSize: left.length, marks: [] },
+      {
+        isText: marked,
+        text: "」$x",
+        nodeSize: size,
+        type: { name: kind },
+        marks: [{ type: { name: kind } }],
+      },
+    );
+    type(price + "$a + b");
+    expect(view.dispatch).not.toHaveBeenCalled();
+    type("$");
+    const start = left.length + size + price.length + 1;
+    expect(tr.replaceWith).toHaveBeenCalledWith(start, start + 6, "math");
+  },
+);
+
+test.each([
+  "$x$ “Cost ",
+  "$2 x$ “Cost ",
+  "“Cost $25 each + tax.” [[Evidence|Value $x]] Let ",
+  "[[Evidence|Value $x]] Let ",
+  "`$x` Let ",
+  "price \\$5 then ",
+])(
+  "Markdown cannot reuse a protected or paired dollar after %j",
+  async (prefix) => {
+    const { seed, type, tr, view } = await editor(true);
+    seed(prefix);
+    expect(type("$")).toBe(prefix + "$");
+    expect(view.dispatch).not.toHaveBeenCalled();
+    type(" ");
+    expect(tr.replaceWith).not.toHaveBeenCalled();
+    seed(prefix + "$ a + b");
+    type("$");
+    expect(tr.replaceWith).toHaveBeenCalledWith(
+      prefix.length + 1,
+      prefix.length + 8,
+      "math",
+    );
+  },
+);
+
+test.each([
+  "x + \\$5",
+  "x + \\$5 + \\$8",
+  "2/y",
+  "2 / y",
+  "2/y。",
+  "2/y\\. t",
+  "2/y + z",
+  "2/\\text{a。b}",
+  "x + \\\\",
+])("Markdown waits for two eligible delimiters around %j", async (body) => {
+  const { type, tr, view } = await editor(true);
+  const left = "“Cost $25 each + tax.” Let ";
+  expect(type(left + "$" + body)).toBe(left + "$" + body);
+  expect(view.dispatch).not.toHaveBeenCalled();
+  type("$");
+  expect(tr.replaceWith).toHaveBeenCalledWith(
+    left.length + 1,
+    left.length + body.length + 2,
+    "math",
+  );
+});
+
+test("a space cannot retry a protected dollar as a closer", async () => {
+  const { seed, type, tr, view } = await editor(true);
+  seed("Let $x + \\");
+  expect(type("$")).toBe("Let $x + \\$");
+  expect(view.dispatch).not.toHaveBeenCalled();
+  type(" ");
+  expect(tr.insertText).toHaveBeenCalledWith(" ", 12, 12);
+  expect(tr.replaceWith).not.toHaveBeenCalled();
 });
 
 test("plain operational errors fail instead of pausing a native check", async () => {

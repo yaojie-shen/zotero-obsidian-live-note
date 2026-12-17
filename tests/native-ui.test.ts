@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  completionPrefix,
   filterCommands,
   inInlineSource,
   slashBoundary,
@@ -732,6 +733,63 @@ test.each(["2 x", "2 xy", "2.5 α", "1,250.50 x2", "2 x!", "2 + x"])(
       expectCompletions(price + "$a + b$ ", true);
       expectCompletions(price + "$a + b$ then $c + d ", false);
     }
+  },
+);
+
+test.each([
+  "「单价 $25/件。」设",
+  "“Cost $25/ea.” Let ",
+  "Cost $25/ea. Let ",
+  "「单价 $1,200.50/件。」",
+  '("Fee $2.50/mo!") Next ',
+])("a complete unit price leaves both menus independent after %j", (price) => {
+  expectCompletions(price.trimEnd() + " ", true);
+  expectCompletions(price + "$a + b ", false);
+  expectCompletions(price + "$a + b$ ", true);
+  expectCompletions(price + "$a + b$ then $c + d ", false);
+});
+
+test.each([
+  "2/y",
+  "2 / y",
+  "2/y + z",
+  "2/y\\. t",
+  "2/\\text{a. b}",
+  "2/(x。y)",
+])("division remains math in %j", (expr) => {
+  expectCompletions("$" + expr + " ", false);
+  expectCompletions("$" + expr + "$ ", true);
+  expectCompletions("$" + expr + "。」$ ", true);
+});
+
+test.each(["math_inline", "code", "link", "hardBreak"])(
+  "a native %s bounds source without exposing its contents",
+  (kind) => {
+    function masked(left: string) {
+      const marked = kind === "code" || kind === "link";
+      const nodes = [
+        { isText: true, text: left, nodeSize: left.length, marks: [] },
+        {
+          isText: marked,
+          text: "」$x",
+          marks: [{ type: { name: kind } }],
+          type: { name: kind },
+          nodeSize: marked ? 3 : kind === "hardBreak" ? 1 : 5,
+        },
+      ];
+      const parentOffset = left.length + nodes[1].nodeSize;
+      const source = completionPrefix({
+        parentOffset,
+        parent: { childCount: 2, child: (i: number) => nodes[i] },
+      });
+      expect(source).toHaveLength(parentOffset);
+      return source;
+    }
+    expectCompletions(masked("unfinished $x") + " plain ", true);
+    const prefix = masked("「先看 ") + "，总计 $300 服务费 + 运费。」";
+    expectCompletions(prefix + "$a + b ", kind === "hardBreak");
+    expectCompletions(prefix + "$a + b$ ", kind !== "hardBreak");
+    expectCompletions(masked("先看 ") + " 例 $2 xy + z。」$ ", true);
   },
 );
 

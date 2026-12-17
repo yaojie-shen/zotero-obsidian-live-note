@@ -46,6 +46,10 @@ export function filterCommands(query: string) {
 }
 
 const numeral = /^\d+(?:,\d{3})*(?:\.\d+)?/;
+// A compact unit is also legal division. Only a real sentence ending
+// immediately after the unit can override the operator interpretation.
+const unitEnding = /^\/\p{L}[\p{L}\p{M}]*[.!?。！？]/u;
+const variable = /^\p{L}\p{M}*\p{N}*!*$/u;
 const listPrefix = /^(?:[\p{L}\p{M}\p{N}]+\s*[,，、;；:：]\s*)+/u;
 const texControl = /^\\[^$`]/u;
 
@@ -80,16 +84,30 @@ function startsExpression(text: string) {
   return continuesMath(next.slice(product.length), singleLetter);
 }
 
-// A dollar tightly joining seeded math to prose can only be used once.
-// With a gap on either side, keep the existing price-sentence check:
-// "Cost $25 each$ 2 xy + z$" can still have an independent opener.
 export function crossesPriceSentence(text: string, before = "") {
+  const { open, opener, quotes } = scanSource(before, "$" + text);
+  // The nearest dollar can already be the closer of a seeded pair.
+  // Only a price-like left side with a gap can still yield its dollar
+  // to an independent formula, as in "Cost $25 each$ 2 xy + z$".
+  if (open === "$") {
+    const value = numeral.exec(opener);
+    if (!value) return true;
+    const unit = opener.slice(value[0].length);
+    const spacedPrice =
+      /\s$/.test(unit) ||
+      (/^\s/.test(text) &&
+        /^\s+[\p{L}\p{M}]+$/u.test(unit) &&
+        !variable.test(unit.trimStart()));
+    if (!spacedPrice) return true;
+  }
   const amount = numeral.exec(text);
   const tail = text.slice(amount?.[0].length ?? 0);
-  if (amount && (!/^[\s\p{P}]/u.test(tail) || continuesMath(tail)))
+  if (
+    amount &&
+    !unitEnding.test(tail) &&
+    (!/^[\s\p{P}]/u.test(tail) || continuesMath(tail))
+  )
     return false;
-  const { open, quotes } = scanSource(before, "$" + text);
-  if (open === "$" && /\S$/.test(before) && /^\S/.test(text)) return true;
   return (!!amount || open === "$") && sentenceEnds(tail, quotes);
 }
 
@@ -195,7 +213,8 @@ function sentenceEnds(
 }
 
 // Use ProseMirror offsets, including the full size of atoms with content.
-// An opaque run ends the preceding source context. Emphasis stays transparent.
+// U+0000 masks same-line native content without ending prose quotes.
+// Hard breaks and other opaque leaves still reset all source context.
 export function completionPrefix({ parent, parentOffset }: any) {
   let text = "";
   // Get children directly from the editor. Gecko hides ProseMirror
@@ -203,12 +222,13 @@ export function completionPrefix({ parent, parentOffset }: any) {
   for (let i = 0; text.length < parentOffset && i < parent.childCount; i++) {
     const node = parent.child(i);
     const size = Math.min(node.nodeSize, parentOffset - text.length);
-    const opaque =
-      !node.isText ||
-      node.marks.some(
-        (m: any) => m.type.name === "code" || m.type.name === "link",
-      );
-    text += opaque ? "\uFFFC".repeat(size) : node.text.slice(0, size);
+    const masked = node.isText
+      ? node.marks.some(
+          (m: any) => m.type.name === "code" || m.type.name === "link",
+        )
+      : node.type?.name === "math_inline";
+    if (masked) text += "\0".repeat(size);
+    else text += node.isText ? node.text.slice(0, size) : "\uFFFC".repeat(size);
   }
   return text;
 }
@@ -221,6 +241,7 @@ function startsPrice(source: string, index: number, quotes: readonly string[]) {
   // point in "$2.5x" must not be reinterpreted as trailing punctuation.
   const tail = text.slice(amount[0].length);
   if (tail && !/^[\s\p{P}]/u.test(tail)) return false;
+  if (unitEnding.test(tail)) return sentenceEnds(tail, quotes);
   if (continuesMath(tail)) return false;
   if (startsExpression(tail)) return sentenceEnds(tail, quotes);
 
@@ -239,7 +260,7 @@ function startsPrice(source: string, index: number, quotes: readonly string[]) {
   const after = tail.slice(term[0].length);
   if (
     !/\p{Script=Han}/u.test(term[1]) &&
-    (/^\p{L}\p{M}*\p{N}*!*$/u.test(term[1]) ||
+    (variable.test(term[1]) ||
       (/^\p{Script=Han}/u.test(after) &&
         /\p{Script=Han}$/u.test(source.slice(Math.max(0, index - 2), index))))
   )
@@ -271,22 +292,59 @@ function sourceLine(before: string) {
 // Use the same price decisions for completion and for the quotation context
 // passed to Markdown. Earlier amounts leave intervening prose visible.
 function scanSource(before: string, lookahead = "") {
-  const line = sourceLine(before);
-  // Classify the last amount with the same right context as completion,
-  // but stop tracking quotes and delimiters at the candidate dollar.
-  const source = line + lookahead;
+  const runs = sourceLine(before).split(/\0+/);
   const quotes: string[] = [];
-  let open = "";
-  for (const { 0: token, index } of line.matchAll(sourceTokens)) {
-    if (open) {
-      if (token === open) open = "";
-    } else if (token.startsWith("`") || token === "$$") {
-      open = token;
-    } else if (token === "$") {
-      if (!startsPrice(source, index, quotes)) open = token;
-    } else if (token.length === 1) trackQuote(quotes, token);
+  let open = "",
+    start = 0;
+  for (let i = 0; i < runs.length; i++) {
+    // Native runs are opaque to delimiters, but a quotation outside
+    // an inline atom can still close on the other side of it.
+    open = "";
+    const line = runs[i];
+    const source = i === runs.length - 1 ? line + lookahead : line;
+    for (const { 0: token, index } of line.matchAll(sourceTokens)) {
+      if (open) {
+        if (token === open) open = "";
+      } else if (token.startsWith("`") || token === "$$") {
+        open = token;
+      } else if (token === "$") {
+        if (!startsPrice(source, index, quotes)) {
+          open = token;
+          start = index + 1;
+        }
+      } else if (token.length === 1) trackQuote(quotes, token);
+    }
   }
-  return { open, quotes };
+  const opener = open === "$" ? runs[runs.length - 1].slice(start) : "";
+  return { open, opener, quotes };
+}
+
+// Find both endpoints among source tokens. A protected dollar can be
+// inside the expression but can never start or finish it. An empty body
+// tells the caller to suppress Zotero's retry of a rejected pair on space.
+export function inlineMathBody(source: string) {
+  const line = sourceLine(source);
+  const offset = line.lastIndexOf("\0") + 1;
+  const run = line.slice(offset);
+  const end = run.length - 1;
+  if (run[end] !== "$" || run.indexOf("$") === end) return;
+  let start = -1,
+    display = false;
+  for (const { 0: token, index } of sentenceTokens(run)) {
+    if (token === "$$") {
+      display = !display;
+      start = -1;
+    } else if (!display && token === "$") {
+      if (index === end && start >= 0) {
+        const body = run.slice(start + 1, end);
+        return crossesPriceSentence(body + "$", line.slice(0, offset + start))
+          ? ""
+          : body;
+      }
+      start = index;
+    }
+  }
+  if (!display && !run.endsWith("$$")) return "";
 }
 
 export function inInlineSource(before: string) {
@@ -297,7 +355,7 @@ export function slashBoundary(before: string, hardBreak: boolean) {
   if (hardBreak) return true;
   return (
     (!before || /\s$/.test(before)) &&
-    !/\[\[[^\]\n\uFFFC]*$|\]\([^)\n\uFFFC]*$/.test(before) &&
+    !/\[\[[^\]\n\0\uFFFC]*$|\]\([^)\n\0\uFFFC]*$/.test(before) &&
     !inInlineSource(before)
   );
 }

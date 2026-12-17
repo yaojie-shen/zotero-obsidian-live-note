@@ -116,6 +116,15 @@ function editor(
     observe() {}
     disconnect() {}
   };
+  const create = doc.createElement.bind(doc);
+  doc.createElement = (tag: string) => {
+    const el = create(tag);
+    el.append = el.appendChild;
+    el.replaceChildren = () => {
+      el.textContent = "";
+    };
+    return el;
+  };
   const dispose = bindReading(doc, files, () => true, vi.fn());
   const select = (href: string) => {
     popup.href = href;
@@ -140,6 +149,9 @@ function editor(
   };
   return {
     escape,
+    w,
+    doc,
+    view,
     card,
     anchor,
     getNames,
@@ -150,6 +162,204 @@ function editor(
     replaceAnchor,
   };
 }
+
+// Keep DOM selection, ProseMirror selection, the frame and native
+// teardown independent so either ordering can be forced synchronously.
+function handoff() {
+  const env = editor(() => rows);
+  const { doc, w, card, view, update } = env;
+  const events = (type: string, target = doc) =>
+    target.dispatchEvent(new w.Event(type, { bubbles: true }));
+  const frames = new Map<number, () => void>();
+  let id = 0;
+  w.requestAnimationFrame = (fn: () => void) => {
+    frames.set(++id, fn);
+    return id;
+  };
+  w.cancelAnimationFrame = (n: number) => frames.delete(n);
+  const frame = () => {
+    for (const [n, fn] of [...frames]) {
+      frames.delete(n);
+      fn();
+    }
+  };
+  const host = view.dom.parentNode;
+  view.dom = host;
+  const raw = "[[Second|Same]]";
+  const elements = [2, 25].map((start) => {
+    const el = doc.createElement("span");
+    el.className = "olv-wiki";
+    el.dataset = { start: String(start), source: raw };
+    el.textContent = "Same";
+    el.getBoundingClientRect = host.getBoundingClientRect;
+    host.appendChild(el);
+    return el;
+  });
+  const selection = {
+    anchorNode: elements[0].firstChild,
+    anchorOffset: 1,
+    isCollapsed: true,
+  };
+  doc.getSelection = () => selection;
+  const textBetween = vi.fn((a: number, b: number): string =>
+    [2, 25].includes(a) && b === a + raw.length ? raw : "",
+  );
+  const model = { from: 14, to: 14, empty: true };
+  Object.assign(view, { editable: true });
+  Object.assign(view.state, { doc: { textBetween }, selection: model });
+  const move = (i: number) => {
+    selection.anchorNode = elements[i].firstChild;
+    model.from = model.to = Number(elements[i].dataset.start) + raw.length - 5;
+  };
+  const click = (i = 0) => {
+    move(i);
+    events("click", elements[i]);
+  };
+  const remove = () => {
+    card.remove();
+    update();
+  };
+  const literal = () => doc.querySelector(".olv-card");
+  const append = vi.fn((n: any) => doc.body.appendChild(n));
+  doc.body.append = append;
+  env.select(name);
+  return {
+    ...env,
+    events,
+    frame,
+    elements,
+    selection,
+    model,
+    move,
+    click,
+    remove,
+    literal,
+    textBetween,
+    append,
+  };
+}
+
+test.each(["remove first", "frame first", "delayed removal", "state reset"])(
+  "a literal handoff consumes one click (%s)",
+  (order) => {
+    const h = handoff();
+    h.click();
+    if (order !== "remove first") h.frame();
+    if (order === "state reset") {
+      h.popup.edit = true;
+      h.update();
+    }
+    h.events("selectionchange");
+    if (order === "delayed removal") h.frame();
+    expect(!!h.literal()).toBe(false);
+    h.remove();
+    h.frame();
+    h.update();
+    h.frame();
+    expect(h.literal()?.querySelector("button").textContent).toContain(
+      "Second",
+    );
+    expect(h.literal()?.querySelectorAll("button")).toHaveLength(3);
+    expect(h.append).toHaveBeenCalledOnce();
+    expect(h.view.focus).not.toHaveBeenCalled();
+    expect(h.getNames).toHaveBeenCalledOnce();
+    h.dispose();
+  },
+);
+
+test.each([
+  "away",
+  "offset",
+  "expanded",
+  "model range",
+  "new document",
+  "new native card",
+  "label",
+  "other editor",
+  "input",
+  "beforeinput",
+  "blur",
+  "removed",
+  "source",
+  "position",
+  "model",
+  "competing menu",
+  "dispose",
+])("pending literal cannot reopen after %s", (reason) => {
+  const h = handoff();
+  h.click();
+  h.frame();
+  const el = h.elements[0];
+  if (reason === "away") h.move(1);
+  if (reason === "offset") h.selection.anchorOffset++;
+  if (reason === "expanded") h.selection.isCollapsed = false;
+  if (reason === "model range") h.model.to++;
+  if (reason === "new document")
+    Object.assign(h.view.state, { doc: { textBetween: h.textBetween } });
+  if (reason === "label") el.textContent = "Changed";
+  if (reason === "new native card") {
+    const next = h.card.cloneNode(true);
+    next.querySelector("a").dataset = {};
+    h.card.parentNode.replaceChild(next, h.card);
+    h.update();
+    next.remove();
+  }
+  if (reason === "other editor")
+    h.w.wrappedJSObject._currentEditorInstance._editorCore.view = {};
+  if (reason === "input" || reason === "beforeinput") h.events(reason);
+  if (reason === "blur") h.events("blur", h.w);
+  if (reason === "removed") el.remove();
+  if (reason === "source") el.dataset.source = "[[Wrong|Same]]";
+  if (reason === "position") el.dataset.start = "25";
+  if (reason === "model") h.textBetween.mockReturnValue("changed");
+  if (reason === "competing menu") {
+    const menu = h.doc.createElement("div");
+    menu.className = "olv-menu";
+    h.doc.body.appendChild(menu);
+  }
+  if (reason === "dispose") h.dispose();
+  h.events("selectionchange");
+  if (reason === "away") h.move(0);
+  h.remove();
+  h.frame();
+  h.doc.querySelector(".olv-menu")?.remove();
+  h.update();
+  expect(!!h.literal()).toBe(false);
+  expect(h.append).not.toHaveBeenCalled();
+  if (reason !== "dispose") h.dispose();
+});
+
+test.each(["before", "after", "missing cancel before", "missing cancel after"])(
+  "Escape cancels literal intent even with native popup (%s)",
+  (mode) => {
+    const h = handoff();
+    const cancel = vi.fn();
+    if (!mode.startsWith("missing")) Object.assign(h.popup, { cancel });
+    h.click();
+    if (!mode.endsWith("before")) h.frame();
+    expect(h.escape()).toBe(!mode.startsWith("missing"));
+    if (!mode.startsWith("missing")) expect(cancel).toHaveBeenCalledOnce();
+    h.remove();
+    h.frame();
+    h.update();
+    expect(!!h.literal()).toBe(false);
+    h.dispose();
+  },
+);
+
+test("the last of two identical labels owns the handoff", () => {
+  const h = handoff();
+  h.click();
+  h.frame();
+  h.click(1);
+  h.frame();
+  h.remove();
+  h.frame();
+  expect(h.literal()).toBeTruthy();
+  expect(h.textBetween).toHaveBeenLastCalledWith(25, 40);
+  expect(h.append).toHaveBeenCalledOnce();
+  h.dispose();
+});
 
 test("the native mutation callback labels the existing card synchronously and restores it on reuse", () => {
   const { select, card, anchor, getNames, dispose } = editor(() => rows);

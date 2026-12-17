@@ -2,7 +2,7 @@ import { slashMenu } from "./slash";
 import {
   completionPrefix,
   inInlineSource,
-  crossesPriceSentence,
+  inlineMathBody,
 } from "./slash-commands";
 import { msg } from "./locale";
 import { type Catalog, suggest } from "./catalog";
@@ -27,7 +27,7 @@ type SuiteOptions = {
 declare function into(value: object, w: any): any;
 
 export function wikiQuery(before: string) {
-  const m = /\[\[([^\[\]\n|\uFFFC]*)$/.exec(before);
+  const m = /\[\[([^\[\]\n|\0\uFFFC]*)$/.exec(before);
   // Evaluate the same prefix as slash commands. The opening brackets
   // and the search string are not part of a preceding expression.
   return m && !inInlineSource(before.slice(0, m.index)) ? m : undefined;
@@ -222,18 +222,13 @@ export function bindInput(
     if (key === "$" || (key === " " && p.before.endsWith("$"))) {
       const source =
         completionPrefix(p.selection.$from) + (key === "$" ? key : "");
-      const inline = /(?:^|[^\\$])\$([^$\n\uFFFC]+)\$$/.exec(source);
-      if (inline) {
-        const body = inline[1];
-        const before = source.slice(0, -body.length - 2);
-        if (crossesPriceSentence(body + "$", before)) {
-          // Zotero retries the same pair on space. Insert just that
-          // space so an independent opener stays literal.
-          if (key === "$") return false;
-          replace(p, p.from, p.to, key);
-          return true;
-        }
-        if (key === "$") return formula(p, body.length + 1, false, body);
+      const body = inlineMathBody(source);
+      if (body && key === "$") return formula(p, body.length + 1, false, body);
+      if (body === "" && key === " ") {
+        // Zotero retries dollar conversion on space, even for a
+        // protected endpoint. Keep only the requested space.
+        replace(p, p.from, p.to, key);
+        return true;
       }
     }
     if (input === "$$ ") return formula(p, 2, true);
