@@ -46,6 +46,7 @@ export function filterCommands(query: string) {
 }
 
 const numeral = /^\d+(?:,\d{3})*(?:\.\d+)?/;
+const listPrefix = /^(?:[\p{L}\p{M}\p{N}]+\s*[,，、;；:：]\s*)+/u;
 const texControl = /^\\[^$`]/u;
 
 // A TeX control sequence can be a word or a single symbol (including
@@ -79,18 +80,16 @@ function startsExpression(text: string) {
   return continuesMath(next.slice(product.length), singleLetter);
 }
 
-// Only an amount followed by prose-like text needs this disambiguation.
-// Look no farther than its first unescaped dollar. Ignore punctuation in
-// groups, wiki labels and code, and keep punctuation attached to a closer.
+// Only a price or a dollar already closing seeded math can put a prose
+// sentence inside the Markdown candidate. Ignore punctuation in groups,
+// wiki labels and code, and keep punctuation attached to a math closer.
 export function crossesPriceSentence(text: string, before = "") {
   const amount = numeral.exec(text);
-  if (!amount) return false;
-  const tail = text.slice(amount[0].length);
-  return (
-    /^[\s\p{P}]/u.test(tail) &&
-    !continuesMath(tail) &&
-    sentenceEnds(tail, scanSource(before).quotes)
-  );
+  const tail = text.slice(amount?.[0].length ?? 0);
+  if (amount && (!/^[\s\p{P}]/u.test(tail) || continuesMath(tail)))
+    return false;
+  const { open, quotes } = scanSource(before, "$" + text);
+  return (!!amount || open === "$") && sentenceEnds(tail, quotes);
 }
 
 // Consume wiki labels, escapes and apostrophes within Latin words whole.
@@ -142,7 +141,24 @@ function closesOuterQuote(
   return false;
 }
 
-function sentenceEnds(tail: string, quotes: readonly string[]) {
+// When either side of a dollar could be math, require a clear closer
+// on the right. In "$2 x$的值$ (a + b)$" the third dollar opens a group.
+function clearCloser(rest: string) {
+  if (!/^\$(?=$|[\s\p{Pe}\p{Pf}\p{Terminal_Punctuation}])/u.test(rest))
+    return false;
+  const after = rest.slice(1).trimStart();
+  return (
+    !numeral.test(after) &&
+    !continuesMath(after) &&
+    !startsExpression(after.replace(listPrefix, ""))
+  );
+}
+
+function sentenceEnds(
+  tail: string,
+  quotes: readonly string[],
+  competing = false,
+) {
   let depth = 0;
   for (const { 0: token, index } of sentenceTokens(tail)) {
     if (token.startsWith("$")) break;
@@ -156,6 +172,9 @@ function sentenceEnds(tail: string, quotes: readonly string[]) {
       const rest = after.slice(marks.length);
       const fullWidth = /[。！？]/.test(token);
       if (rest.startsWith("$")) {
+        // A competing numeric span may already have closed before Han
+        // prose. A new opener after that sentence cannot close it again.
+        if (competing && fullWidth && !clearCloser(rest)) return true;
         if (
           fullWidth &&
           marks &&
@@ -212,7 +231,20 @@ function startsPrice(text: string, quotes: readonly string[]) {
       tail,
     );
   if (!term) return true;
-  return startsExpression(tail.slice(term[0].length));
+  const right = tail.slice(term[0].length).trimStart();
+  if (startsExpression(right)) return true;
+  if (!/^\p{Script=Han}/u.test(right)) return false;
+
+  // The same dollar can open a Han formula after a price. Read a list
+  // of operands as a unit: "$甲,乙 \in S$" continues just like "$甲 \in S$".
+  // Stop at the first unrelated token, including another delimiter.
+  const last = right.replace(listPrefix, "");
+  if (last !== right && startsExpression(last))
+    return !sentenceEnds(right, quotes, true);
+
+  // A tight single closer can also settle "$甲,乙$".
+  const rest = last.replace(/^[\p{L}\p{M}\p{N}]+/u, "");
+  return last !== rest && clearCloser(rest);
 }
 
 // The editor represents hard breaks and other inline leaves with U+FFFC.
@@ -225,8 +257,11 @@ function sourceLine(before: string) {
 
 // Use the same price decisions for completion and for the quotation context
 // passed to Markdown. Earlier amounts leave intervening prose visible.
-function scanSource(before: string) {
+function scanSource(before: string, lookahead = "") {
   const line = sourceLine(before);
+  // Classify the last amount with the same right context as completion,
+  // but stop tracking quotes and delimiters at the candidate dollar.
+  const source = line + lookahead;
   const quotes: string[] = [];
   let open = "";
   for (const { 0: token, index } of line.matchAll(sourceTokens)) {
@@ -235,7 +270,7 @@ function scanSource(before: string) {
     } else if (token.startsWith("`") || token === "$$") {
       open = token;
     } else if (token === "$") {
-      if (!startsPrice(line.slice(index + 1), quotes)) open = token;
+      if (!startsPrice(source.slice(index + 1), quotes)) open = token;
     } else if (token.length === 1) trackQuote(quotes, token);
   }
   return { open, quotes };

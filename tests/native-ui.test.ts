@@ -732,6 +732,39 @@ test.each(["2 x", "2 xy", "2.5 α", "1,250.50 x2", "2 x!", "2 + x"])(
 );
 
 test.each([
+  "甲,乙 \\in S",
+  "甲，乙、丙 ≤ 丁",
+  "甲 ; 乙 (x + y)",
+  "甲,乙 \\! + γ",
+  "甲,乙 \\in \\text{a。b!} + \\frac{1}{2}",
+  "甲,乙 \\in \\{x,y\\}",
+  "甲,乙 \\in \\text{a。b!}",
+  "甲,乙 \\in (x! + y)",
+  "甲,乙 \\in S + \\$5",
+])("a price leaves the Han expression %j independent", (body) => {
+  const open = "价格 $25 每件$" + body;
+  const closed = open + "$";
+  const price =
+    closed + "。「原价 $25 每件。现价 $10 每件。总计 $300 服务费 + 运费。」";
+  expectCompletions(open + " ", false);
+  expectCompletions(closed + " ", true);
+  expectCompletions(price + " ", true);
+  expectCompletions(price + "$a + b ", false);
+  expectCompletions(price + "$a + b$ ", true);
+  expectCompletions(price + "$a + b$ then $c + d ", false);
+});
+
+test.each(["甲", "甲,乙", "甲，乙、丙"])(
+  "a single closing dollar after %j is independent of an earlier price",
+  (body) => {
+    const prefix = "价格 $25 每件$" + body + "$";
+    expectCompletions(prefix + " ", true);
+    expectCompletions(prefix + " then $a + b ", false);
+    expectCompletions(prefix + " then $a + b$ ", true);
+  },
+);
+
+test.each([
   "原价 $25 每件。现价 $10 每件。",
   "原价 $25 每件$10 每件。",
   "计算\\$2 x\\$的值。",
@@ -739,6 +772,21 @@ test.each([
   "计算[[Example|$2 x$]]的值。",
   "计算\uFFFC的值。",
   "计算$2 x$与$3 y$的值。",
+  "计算$2 x$的值，另有$25 每件。",
+  "计算$2 x$的值，另有$1,234.50 每件。",
+  "计算$2 x$的值$ a + b$。",
+  "计算$2 x$的值$ (a + b)$。",
+  "计算$2 x$的值$ 2 xy + z$。",
+  "计算$2 x$的值，甲 + 乙。$ \\alpha$。",
+  "计算$2 x$的值$ 甲,乙 \\in S$。",
+  "计算$2 x$的值，甲 + 乙。",
+  "计算$2 x$的值，甲 \\$5。",
+  "计算$2 x$的值 (today) ",
+  "计算$2 x$的值，另有$甲 + 乙$。",
+  "计算$2 x$的值。$ 甲,乙 \\in S $。",
+  "计算$2 x$的值与$$甲,乙 \\in S$$。",
+  "计算$2 x$的值与`甲,乙 \\in S$`。",
+  "计算$2 x$的值与[[Example|甲,乙 \\in S$]]。",
 ])(
   "price and protected prefixes stay independent before Han prose in %j",
   (prefix) => {

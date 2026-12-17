@@ -688,6 +688,46 @@ test.each(["2 x", "2 xy", "2.5 α", "2 x!", "2 + x"])(
   },
 );
 
+test.each([
+  "价格 $25 每件$甲,乙 \\in S$。「原价 $25 每件。现价 $10 每件。总计 ",
+  "价格 $1,234.50 每件$甲,乙 \\in \\text{a。b!}$。「总计 ",
+  "计算$2 x$的值。「总计 ",
+  "计算$x + y$。「总计 ",
+])(
+  "Markdown leaves the seeded formula and quoted price intact after %j",
+  async (prefix) => {
+    const { seed, type, tr, view } = await editor(true);
+    const price = "$300 服务费 + 运费。」";
+    seed(prefix);
+    expect(type(price + "$a + b ")).toBe(prefix + price + "$a + b ");
+    expect(view.dispatch).not.toHaveBeenCalled();
+    type("$");
+    const start = prefix.length + price.length + 1;
+    expect(tr.replaceWith).toHaveBeenCalledWith(start, start + 7, "math");
+  },
+);
+
+test.each([
+  ["价格 $25 每件", "甲,乙 \\in S"],
+  ["计算$2 x$的值", " a + b"],
+  ["计算$2 x$的值", " (x + y)"],
+  ["Cost $25 each", " 2 xy + z"],
+  ["计算$2 x$的值", " 甲,乙 \\in S"],
+])(
+  "Markdown converts just the next delimited expression after %j",
+  async (prefix, body) => {
+    const { seed, type, tr, view } = await editor(true);
+    seed(prefix + "$" + body);
+    type("$");
+    expect(view.dispatch).toHaveBeenCalledOnce();
+    expect(tr.replaceWith).toHaveBeenCalledWith(
+      prefix.length + 1,
+      prefix.length + body.length + 2,
+      "math",
+    );
+  },
+);
+
 test("typing the leading formula before Han prose converts only the formula", async () => {
   const { type, seed, tr, view } = await editor(true);
   type("计算$2 x$");
