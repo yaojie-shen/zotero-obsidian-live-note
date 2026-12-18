@@ -206,7 +206,10 @@ function handoff() {
   );
   const model = { from: 14, to: 14, empty: true };
   Object.assign(view, { editable: true });
-  Object.assign(view.state, { doc: { textBetween }, selection: model });
+  Object.assign(view.state, {
+    doc: { textBetween, content: { size: 48 } },
+    selection: model,
+  });
   const move = (i: number) => {
     selection.anchorNode = elements[i].firstChild;
     model.from = model.to = Number(elements[i].dataset.start) + raw.length - 5;
@@ -676,3 +679,38 @@ test.each([300, -300])(
     dispose();
   },
 );
+
+test("a primary Cmd press reserves only a current literal, leaving opening to click", () => {
+  const h = handoff();
+  const press = (node = h.elements[0], props = {}) => {
+    const event = new h.w.Event("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.assign(event, { button: 0, metaKey: true, ...props });
+    node.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  h.move(1);
+  expect(press()).toBe(true);
+  expect(h.literal()).toBeNull();
+  expect(press(h.doc.querySelector("a"))).toBe(false);
+  for (const props of [
+    { metaKey: false },
+    { button: 2 },
+    { shiftKey: true },
+    { altKey: true },
+  ])
+    expect(press(h.elements[0], props)).toBe(false);
+  h.selection.isCollapsed = false;
+  expect(press()).toBe(false);
+  h.selection.isCollapsed = true;
+  h.elements[0].textContent = "Other";
+  expect(press()).toBe(false);
+  h.elements[0].textContent = "Same";
+  h.textBetween.mockReturnValue("stale");
+  expect(press()).toBe(false);
+  h.textBetween.mockReturnValue("[[Second|Same]]");
+  h.dispose();
+  expect(press()).toBe(false);
+});

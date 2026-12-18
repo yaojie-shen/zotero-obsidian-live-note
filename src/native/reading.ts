@@ -581,12 +581,49 @@ export function bindReading(
     attributes: true,
     attributeFilter: ["href"],
   });
+  function modifiedLiteral(e: MouseEvent) {
+    if (
+      !(e.metaKey || e.ctrlKey) ||
+      e.button !== 0 ||
+      e.shiftKey ||
+      e.altKey ||
+      view.composing ||
+      view.isDestroyed ||
+      w.wrappedJSObject._currentEditorInstance?._editorCore?.view !== view ||
+      !doc.getSelection()?.isCollapsed
+    )
+      return;
+    const el = (e.target as Element).closest<HTMLElement>(".olv-wiki");
+    if (!el || !view.dom.contains(el)) return;
+    const raw = el.dataset.source,
+      start = Number(el.dataset.start),
+      link = raw && literals(raw)[0];
+    if (
+      !link ||
+      link.raw !== raw ||
+      link.label !== el.textContent ||
+      !allowed(link.target) ||
+      !Number.isInteger(start) ||
+      start < 0 ||
+      start + raw.length > view.state.doc.content.size ||
+      view.state.doc.textBetween(start, start + raw.length) !== raw
+    )
+      return;
+    return el;
+  }
+  // ProseMirror treats a modifier press as a request to select the
+  // paragraph. Reserve the press, but open only on a real click.
+  const down = (e: MouseEvent) => {
+    if (!modifiedLiteral(e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
   const click = (e: MouseEvent) => {
     const el = (e.target as Element).closest<HTMLElement>(".olv-wiki");
     cancelClick();
     if (el && !e.shiftKey && doc.getSelection()?.isCollapsed) {
       if (e.ctrlKey || e.metaKey) {
-        openLiteral(el);
+        if (modifiedLiteral(e)) openLiteral(el);
       } else if (!e.altKey && !e.button && el.dataset.source) {
         close();
         pending = {
@@ -676,6 +713,7 @@ export function bindReading(
     if (el) reveal(el.dataset.start);
   };
   doc.addEventListener("selectionchange", selectionChanged);
+  doc.addEventListener("mousedown", down, true);
   doc.addEventListener("click", click, true);
   doc.addEventListener("keydown", key, true);
   doc.addEventListener("beforeinput", input, true);
@@ -709,6 +747,7 @@ export function bindReading(
     close();
     source.remove();
     doc.removeEventListener("selectionchange", selectionChanged);
+    doc.removeEventListener("mousedown", down, true);
     doc.removeEventListener("click", click, true);
     doc.removeEventListener("keydown", key, true);
     doc.removeEventListener("beforeinput", input, true);
