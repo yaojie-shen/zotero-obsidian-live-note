@@ -73,7 +73,10 @@ function decorate(view: any, w: any, enabled: Enabled) {
             to = from + link.raw.length;
           const a = to - 2 - link.label.length;
           const attrs = { class: "olv-syntax", "data-start": String(from) };
-          span(from, a, attrs);
+          // The opening edge can hold Gecko's caret and IME preedit.
+          // Keep an alias's hidden target and pipe out of that text run.
+          span(from, from + 2, { ...attrs, class: "olv-syntax olv-open" });
+          if (a > from + 2) span(from + 2, a, attrs);
           span(a, to - 2, {
             class: "olv-wiki",
             "data-start": String(from),
@@ -275,20 +278,29 @@ export function bindReading(
     );
     if (pending && !sameCaret()) cancelClick();
     if (active && el !== active && !popup.contains(doc.activeElement)) close();
-    if (!el) return reveal();
+    if (!s || !el) return reveal();
     const raw = el.firstChild;
-    if (
-      el.classList.contains("olv-syntax") &&
-      raw &&
-      s?.anchorOffset !== 0 &&
-      s?.anchorOffset !== raw.textContent?.length
-    )
-      reveal(el.dataset.start);
+    if (el.classList.contains("olv-syntax") && raw) {
+      const opening = el.classList.contains("olv-open");
+      const offset = s.anchorOffset;
+      // Gecko can prepend preedit to the opening brackets. The caret
+      // remains outside the link while both brackets are to its right.
+      if (opening && raw.textContent?.slice(offset).endsWith("[["))
+        return reveal();
+      // The joint between [[ and target| is still inside the source.
+      // Gecko can put the selection on either side of that DOM boundary.
+      const atTarget = opening
+        ? el.nextElementSibling?.classList.contains("olv-syntax")
+        : offset === 0 &&
+          el.previousElementSibling?.classList.contains("olv-open");
+      if (atTarget || (offset !== 0 && offset !== raw.textContent?.length))
+        return reveal(el.dataset.start);
+    }
     // A completion can move directly from the exposed target to the
     // outside of the same link without ever leaving its decorations.
-    else if (
+    if (
       el.dataset.start !== exposed ||
-      (raw?.textContent === "]]" && s?.anchorOffset === 2)
+      (raw?.textContent === "]]" && s.anchorOffset === 2)
     )
       reveal();
   }

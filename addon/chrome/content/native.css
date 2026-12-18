@@ -130,19 +130,20 @@ html.olv-style #editor-container .editor .editor-core {
   font-size: 0;
   letter-spacing: 0;
 }
-/* Gecko can put both the caret and IME preedit in the closing ]] span.
+/* Gecko can put both the caret and IME preedit in either delimiter.
    Collapse just the bracket glyphs. Keep the run inline so arrows and
    wrapping work normally and preedit uses the full-size fallback. */
 @font-face {
-  font-family: olv-close;
+  font-family: olv-bracket;
   src:
     local("Arial"), local("Liberation Sans"), local("DejaVu Sans"),
     local("Noto Sans");
-  unicode-range: U+005D;
+  unicode-range: U+005B, U+005D;
   size-adjust: 0%;
 }
+:where(.primary-editor) .olv-open[data-start],
 :where(.primary-editor .olv-wiki) + .olv-syntax[data-start] {
-  font-family: olv-close, system-ui;
+  font-family: olv-bracket, system-ui;
   font-size: inherit;
 }
 .olv-wiki {

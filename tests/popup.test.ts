@@ -714,3 +714,36 @@ test("a primary Cmd press reserves only a current literal, leaving opening to cl
   h.dispose();
   expect(press()).toBe(false);
 });
+
+test("the opening edge and its IME preedit stay outside source editing", () => {
+  const h = handoff();
+  const opening = h.doc.createElement("span");
+  opening.className = "olv-syntax olv-open";
+  opening.dataset = { start: "2" };
+  h.view.dom.insertBefore(opening, h.elements[0]);
+  const move = (text: string, offset: number) => {
+    opening.textContent = text;
+    h.selection.anchorNode = opening.firstChild;
+    h.selection.anchorOffset = offset;
+    h.events("selectionchange");
+    return h.doc.head.querySelector("style").textContent;
+  };
+  expect(move("[[", 1)).toContain('data-start="2"');
+  expect(move("[[", 0)).toBe("");
+  expect(move("林[[", 1)).toBe("");
+  expect(move("林间[[", 2)).toBe("");
+  expect(move("[[", 2)).toBe("");
+  const target = h.doc.createElement("span");
+  target.className = "olv-syntax";
+  target.dataset = { start: "2" };
+  target.textContent = "Second|";
+  h.view.dom.insertBefore(target, h.elements[0]);
+  expect(move("[[", 2)).toContain('data-start="2"');
+  expect(move("[[", 0)).toBe("");
+  h.selection.anchorNode = target.firstChild;
+  h.events("selectionchange");
+  expect(h.doc.head.querySelector("style").textContent).toContain(
+    'data-start="2"',
+  );
+  h.dispose();
+});
