@@ -68,7 +68,7 @@ export function bindInput(
       !outer?.editable ||
       outer.composing ||
       composing ||
-      doc.activeElement?.classList.contains("olv-fold") ||
+      doc.activeElement?.matches(".olv-fold,.olv-type") ||
       !outer.dom.contains(doc.activeElement)
     )
       return;

@@ -1,3 +1,4 @@
+import { bindCalloutMenu } from "./callout-menu";
 import { presentation } from "./presentation";
 import { msg } from "./locale";
 import {
@@ -124,7 +125,7 @@ function decorate(view: any, w: any, enabled: Enabled) {
   return () => {
     view.dom.removeEventListener("mousedown", editMarker, true);
     if (!view.isDestroyed && view.props.decorations === installed) {
-      const focused = w.document.activeElement?.classList.contains("olv-fold");
+      const focused = w.document.activeElement?.matches(".olv-fold,.olv-type");
       view.setProps(into({ decorations: undefined }, w).wrappedJSObject);
       if (focused) view.focus();
     }
@@ -142,6 +143,14 @@ export function bindReading(
   let clean = () => {};
   try {
     clean = decorate(view, w, enabled);
+    if (enabled("callouts") && view.editable) {
+      const clear = clean;
+      const menu = bindCalloutMenu(doc, view, log);
+      clean = () => {
+        menu();
+        clear();
+      };
+    }
   } catch (e) {
     log("decorations: " + e);
   }

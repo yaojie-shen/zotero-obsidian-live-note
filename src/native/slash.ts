@@ -1,7 +1,9 @@
+import { paintIcon, types } from "./presentation";
 import { msg } from "./locale";
 import type { Enabled } from "./input";
 import {
   available,
+  typeCommand,
   type Command,
   completionPrefix,
   runCommand,
@@ -34,11 +36,13 @@ export function slashMenu(
     index = 0;
   let model: any;
   let items: Command[] = [];
+  let main: Command[] | undefined;
 
   let commit: object | undefined;
   function close() {
     commit = undefined;
     start = end = 0;
+    main = undefined;
     model = undefined;
     panel.remove();
   }
@@ -85,14 +89,19 @@ export function slashMenu(
     if (height < 40) return close();
     const previousHeight = list.clientHeight;
     const flip = (panel.style.top === "auto") !== up;
-    hints.hidden = height < 80;
+    const compact = height < 260;
+    hints.hidden = height < 218;
+    panel.classList.toggle("olv-compact", compact);
+    const row = (list.firstElementChild as HTMLElement)?.offsetHeight;
+    const chrome = 12 + (hints.hidden ? 0 : hints.offsetHeight);
+    const rows = row ? Math.floor((height - chrome) / row) : 0;
     Object.assign(panel.style, {
       left:
         Math.max(6, Math.min(r.left, w.innerWidth - panel.offsetWidth - 6)) +
         "px",
       top: up ? "auto" : r.bottom + 4 + "px",
       bottom: up ? w.innerHeight - r.top + 4 + "px" : "auto",
-      maxHeight: height + "px",
+      maxHeight: (rows > 0 ? rows * row + chrome : height) + "px",
     });
     if (items.length && (flip || previousHeight !== list.clientHeight))
       reveal();
@@ -158,31 +167,59 @@ export function slashMenu(
       if (!results) return close();
       end = p.from;
       model = p.view.state.doc;
-      items = results;
-      list.replaceChildren();
-      items.forEach((item, i) => {
-        const [id, label, icon] = item;
-        const row = doc.createElement("span"),
-          symbol = doc.createElement("b");
-        row.dataset.command = id;
-        row.setAttribute("role", "option");
-        row.setAttribute("aria-selected", "false");
-        symbol.setAttribute("aria-hidden", "true");
-        symbol.textContent = icon;
-        row.append(symbol, msg(label));
-        row.onmousemove = () => activate(i);
-        row.onclick = () => choose(item);
-        list.append(row);
-      });
-      if (!items.length) list.textContent = msg("No matching commands");
-      list.scrollTop = 0;
-      if (items.length) activate(0);
-      if (!panel.isConnected) doc.body.append(panel);
-      position(p);
+      main = undefined;
+      render(p, results);
     } catch (e) {
       close();
       log("slash: " + e);
     }
+  }
+  function render(p: Point, results: Command[], selected = 0) {
+    items = results;
+    list.replaceChildren();
+    items.forEach((item, i) => {
+      const [id, label, icon] = item;
+      const row = doc.createElement("span"),
+        symbol = doc.createElement("b");
+      row.dataset.command = id;
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", "false");
+      symbol.setAttribute("aria-hidden", "true");
+      symbol.textContent = icon;
+      if (id === "callout") {
+        paintIcon(symbol, item[4] ?? "note");
+        row.append(symbol, item[4] ? label : msg(label));
+        if (!item[4]) {
+          const more = doc.createElement("strong");
+          more.textContent = "›";
+          more.title = msg("Choose type") + " (→)";
+          more.onclick = (e) => {
+            e.stopPropagation();
+            expand();
+          };
+          row.append(more);
+        } else if (!main) {
+          const hint = doc.createElement("em");
+          hint.textContent = msg("Callout");
+          row.append(hint);
+        }
+      } else row.append(symbol, msg(label));
+      row.onmousemove = () => activate(i);
+      row.onclick = () => choose(item);
+      list.append(row);
+    });
+    if (!items.length) list.textContent = msg("No matching commands");
+    list.scrollTop = 0;
+    if (items.length) activate(selected);
+    if (!panel.isConnected) doc.body.append(panel);
+    position(p);
+    if (selected) reveal();
+  }
+  function expand() {
+    const p = current();
+    if (!matches(p)) return close();
+    main = items;
+    render(p, types.map(typeCommand));
   }
   function key(p: Point, e: KeyboardEvent) {
     if (!start) return;
@@ -193,6 +230,24 @@ export function slashMenu(
       return true;
     }
     if (!e.shiftKey && items.length) {
+      if (
+        e.key === "ArrowRight" &&
+        items[index][0] === "callout" &&
+        !items[index][4]
+      ) {
+        expand();
+        return true;
+      }
+      if (e.key === "ArrowLeft" && main) {
+        const rows = main;
+        main = undefined;
+        render(
+          p,
+          rows,
+          rows.findIndex((item) => item[0] === "callout"),
+        );
+        return true;
+      }
       if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         activate(
           (index + items.length + (e.key === "ArrowDown" ? 1 : -1)) %

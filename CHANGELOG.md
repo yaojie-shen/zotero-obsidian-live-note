@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Create native callouts from the slash menu or convert existing paragraphs and quotes with Format Text. Edit titles, switch types and folding defaults, or convert back in place.
+
 ## 1.2.0
 
 - Display Obsidian callouts and Minimal task markers in native Notes. Fold nested callouts, edit task markers and preserve their Markdown on export.

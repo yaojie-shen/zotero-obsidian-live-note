@@ -1,0 +1,184 @@
+import { calloutMarker } from "../core/markers";
+
+export function firstLine(p: any) {
+  let size = 0;
+  for (let i = 0; i < p.childCount; i++) {
+    const child = p.child(i);
+    if (child.type.name === "hardBreak") break;
+    size += child.nodeSize;
+  }
+  const line = p.textBetween(0, size, "", "\uFFFC");
+  return { line, size };
+}
+
+// Only a plain prefix in the first paragraph of a native quote is syntax.
+// Positions are document offsets, even for titles containing inline atoms.
+export function header(node: any, pos: number) {
+  const p = node?.firstChild,
+    first = p?.firstChild;
+  if (
+    node?.type.name !== "blockquote" ||
+    p?.type.name !== "paragraph" ||
+    !first?.isText ||
+    first.marks.length
+  )
+    return;
+  const { line, size } = firstLine(p);
+  const match = calloutMarker(line);
+  if (!match || !first.text.startsWith(match[0])) return;
+  const [raw, id, fold] = match;
+  const length =
+    raw.length + /^\s*/.exec(first.text.slice(raw.length))![0].length;
+  const start = pos + 2;
+  return {
+    node,
+    pos,
+    p,
+    start,
+    raw,
+    id,
+    fold,
+    title: start + length,
+    end: start + size,
+    label: line.slice(length).trim(),
+  };
+}
+export type Header = NonNullable<ReturnType<typeof header>>;
+
+export function enclosing($pos: any) {
+  for (let depth = $pos.depth - 1; depth > 0; depth--) {
+    const node = $pos.node(depth);
+    if (node.type.name === "blockquote")
+      return header(node, $pos.before(depth));
+  }
+}
+
+// A single replacement can be followed immediately by ordinary typing.
+// Close both history boundaries without creating a second undo event.
+export function apply(view: any, tr: any, scroll = false) {
+  view.dispatch(
+    (scroll ? tr.scrollIntoView() : tr).setMeta("closeHistory$", true),
+  );
+  view.dispatch(view.state.tr.setMeta("closeHistory$", true));
+}
+
+export function select(view: any, tr: any, anchor: number, head = anchor) {
+  return tr.setSelection(
+    view.state.selection.constructor.create(tr.doc, anchor, head),
+  );
+}
+
+function fragment(node: any) {
+  return node.content.constructor.from(node);
+}
+
+// At a plain quote convert the whole quote. In an existing callout a body
+// paragraph can instead become a nested callout. Never replace half a list,
+// a task's leading paragraph or the title of an enclosing callout.
+export function target(selection: any) {
+  const { $from, $to, node } = selection;
+  if (
+    node ||
+    $from.depth < 1 ||
+    $from.parent.type.name !== "paragraph" ||
+    $to.parent.type.name !== "paragraph" ||
+    (!$from.sameParent($to) &&
+      ($from.depth !== $to.depth || $from.start(-1) !== $to.start(-1)))
+  )
+    return;
+  const parent = $from.node(-1),
+    first = $from.index(-1),
+    last = $to.index(-1);
+  if (parent.type.name === "blockquote") {
+    const pos = $from.before(-1);
+    if (!header(parent, pos)) {
+      // Keep malformed or styled source available for manual repair.
+      if (parent.firstChild?.textContent.startsWith("[!")) return;
+      return { pos, end: pos + parent.nodeSize, quote: true };
+    }
+    if (!first) return;
+  } else if (
+    parent.type.name !== "doc" &&
+    !(parent.type.name === "listItem" && first > 0)
+  )
+    return;
+  if (
+    !parent.canReplaceWith(first, last + 1, parent.type.schema.nodes.blockquote)
+  )
+    return;
+  return { pos: $from.before(), end: $to.after(), quote: false };
+}
+
+export function insertCallout(view: any, id: string, start?: number) {
+  const { selection, tr, schema } = view.state;
+  const range = target(selection);
+  if (!range) return;
+  const { pos, end, quote } = range;
+  const to = end - (start === undefined ? 0 : selection.from - start);
+  if (start !== undefined) tr.delete(start, selection.from);
+  const block = tr.doc.nodeAt(pos);
+  let body = quote ? block.content : tr.doc.slice(pos, to).content;
+  if (
+    body.childCount === 1 &&
+    body.firstChild.type === schema.nodes.paragraph &&
+    !body.firstChild.content.size
+  )
+    body = body.cut(0, 0);
+  const title = schema.nodes.paragraph.createChecked(
+    null,
+    schema.text("[!" + id + "] "),
+  );
+  const result = schema.nodes.blockquote.createChecked(
+    quote ? block.attrs : null,
+    fragment(title).append(body),
+  );
+  tr.replaceWith(pos, to, result);
+  apply(view, select(view, tr, pos + title.nodeSize), true);
+}
+
+export function change(view: any, h: Header, id: string, fold = h.fold) {
+  if (id === h.id && fold === h.fold) return;
+  const { tr, schema, selection } = view.state;
+  const next = "[!" + id + "]" + fold;
+  tr.replaceWith(h.start, h.start + h.raw.length, schema.text(next));
+  // Preserve even a backwards range, including an endpoint immediately
+  // after a marker without a space. Native node selections map themselves.
+  if (selection.$cursor !== undefined) {
+    const map = (pos: number) =>
+      pos < h.start ? pos : Math.max(pos, h.title) + next.length - h.raw.length;
+    select(view, tr, map(selection.anchor), map(selection.head));
+  }
+  apply(view, tr);
+}
+
+export function remove(view: any, h: Header, quote: boolean) {
+  const { tr, selection } = view.state;
+  const { p, node, pos, start, title, end } = h;
+  const body = node.content.cut(p.nodeSize);
+  // A hard break underneath an empty title is a separator, not body text.
+  const skip = title === end && end < start + p.content.size ? 1 : 0;
+  const text = p.content.cut(title - start + skip);
+  const keep = text.size || !body.size;
+  const content = keep ? fragment(p.copy(text)).append(body) : body;
+  const parent = tr.doc.resolve(pos);
+  const result = quote ? fragment(node.copy(content)) : content;
+  if (!parent.parent.canReplace(parent.index(), parent.index() + 1, result))
+    return;
+  tr.replaceWith(pos, pos + node.nodeSize, result);
+  const first = pos + (quote ? 2 : 1);
+  const map = (n: number) => {
+    if (n < pos || n >= pos + node.nodeSize) return tr.mapping.map(n);
+    if (n <= start + p.content.size)
+      return first + Math.max(0, n - title - skip);
+    return n + result.size - node.nodeSize;
+  };
+  if (
+    selection.$cursor !== undefined &&
+    tr.doc.resolve(map(selection.anchor)).parent.inlineContent &&
+    tr.doc.resolve(map(selection.head)).parent.inlineContent
+  )
+    select(view, tr, map(selection.anchor), map(selection.head));
+  else if (selection.from >= pos && selection.to < pos + node.nodeSize)
+    tr.setSelection(selection.constructor.near(tr.doc.resolve(first)));
+  apply(view, tr);
+}

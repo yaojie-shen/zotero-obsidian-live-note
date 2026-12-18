@@ -100,7 +100,7 @@ test("a hard break starts a line, and English command prefixes ignore case", () 
   expect(ids("zzz")).toEqual([]);
 });
 
-function editor(math = false) {
+function editor(math = false, callouts = true) {
   const { doc, find } = fixture();
   const type = { name: "paragraph", spec: {}, validContent: () => true };
   const content = { cut: () => ({ append: () => ({ size: 0 }) }) };
@@ -113,7 +113,13 @@ function editor(math = false) {
     content,
     canReplaceWith: () => true,
   };
+  const root = {
+    type: { name: "doc", schema: { nodes: { blockquote: {} } } },
+    canReplaceWith: () => true,
+  };
   const point = {
+    before: () => 0,
+    after: () => pos + 1,
     parent: block,
     get parentOffset() {
       return text.length;
@@ -123,7 +129,7 @@ function editor(math = false) {
     start: () => 1,
     depth: 1,
     index: () => 0,
-    node: () => block,
+    node: () => root,
   };
   let text = "",
     pos = 1;
@@ -181,7 +187,7 @@ function editor(math = false) {
   const slash = slashMenu(
     doc,
     current,
-    (key) => key !== "papers",
+    (key) => key !== "papers" && (key !== "callouts" || callouts),
     () => true,
     changed,
     errors,
@@ -1160,4 +1166,47 @@ test("literal task quote and star survive native input rules without affecting p
   e.setText("Prose [");
   expect(quote()).toBe(false);
   e.unbind();
+});
+
+test("one Callout beside Quote, keyboard submenu, cancel and independent preference", () => {
+  const { insert, key, find, view } = editor();
+  insert("/");
+  const command = (find: any) =>
+    Array.from<any>(find(".olv-slash section").children).find(
+      (row) => row.dataset?.command === "callout",
+    );
+  const row = command(find);
+  expect(row.previousSibling.dataset.command).toBe("blockquote");
+  expect(row.nextSibling.dataset.command).not.toBe("callout");
+  expect(row.textContent).toContain("Callout");
+  expect(row.firstChild.getAttribute("data-olv-color")).toBe("blue");
+  for (let r = row.previousSibling; r; r = r.previousSibling) key("ArrowDown");
+  expect(key("ArrowRight")).toBe(true);
+  expect(find(".olv-slash section").children.length).toBe(13);
+  expect(find('[aria-selected="true"]').textContent).toBe("Note");
+  key("ArrowDown");
+  expect(find('[aria-selected="true"]').textContent).toBe("Abstract");
+  expect(key("ArrowLeft")).toBe(true);
+  expect(find('[aria-selected="true"]').dataset.command).toBe("callout");
+  expect(key("Escape")).toBe(true);
+  expect(view.dispatch).not.toHaveBeenCalled();
+  const off = editor(false, false);
+  off.insert("/");
+  expect(command(off.find)).toBeUndefined();
+  off.insert("tip");
+  expect(command(off.find)).toBeUndefined();
+});
+
+test("English callout names and aliases route to the requested marker", () => {
+  for (const name of "note abstract info todo tip success question warning failure danger bug example summary tldr hint important check done help faq caution attention fail missing error cite".split(
+    " ",
+  )) {
+    expect(filterCommands(name.toUpperCase())[0][4]).toBe(name);
+  }
+  expect(filterCommands("quote").map((row) => row[0])).toEqual([
+    "blockquote",
+    "callout",
+  ]);
+  expect(filterCommands("callout").map((row) => row[0])).toEqual(["callout"]);
+  expect(filterCommands("warn")[0][4]).toBe("warning");
 });

@@ -1,3 +1,4 @@
+import { bindCalloutInput } from "./callout-input";
 import { bindReading } from "./reading";
 import { localize, msg } from "./locale";
 import { catalog, config, ExportPaused, safePath } from "./catalog";
@@ -265,13 +266,27 @@ export function mount(
     )
       ? bindInput(d, files, enabled, () => suite, log)
       : () => {};
+    const unbindCallouts = enabled("callouts")
+      ? bindCalloutInput(d, log)
+      : () => {};
+    // Closing a PDF tab can invalidate the whole editor compartment before
+    // the next refresh. Release its document and widgets while still live.
+    const hide = () => {
+      const binding = views.get(editor);
+      if (binding?.doc !== d) return;
+      views.delete(editor);
+      binding.clean();
+    };
+    d.defaultView!.addEventListener("pagehide", hide);
     views.set(editor, {
       doc: d,
       instance,
       paint: () => toolbar?.paint(),
       clean() {
+        d.defaultView?.removeEventListener("pagehide", hide);
         toolbar?.clean();
         unbind();
+        unbindCallouts();
         unbindReading();
         d.defaultView?.removeEventListener("message", track, true);
         style.remove();

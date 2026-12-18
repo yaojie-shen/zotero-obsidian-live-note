@@ -1,4 +1,5 @@
-import { calloutMarker, taskMarker } from "../core/markers";
+import { firstLine, header } from "./callout";
+import { taskMarker } from "../core/markers";
 import { msg } from "./locale";
 import type { Enabled } from "./input";
 
@@ -96,9 +97,24 @@ const aliases = new Map(
     cite: "quote",
   }),
 );
+export const types = Object.keys(callouts);
+export function canonicalType(id: string) {
+  const name = id.toLowerCase();
+  return aliases.get(name) ?? name;
+}
+export function typeName(id: string) {
+  const name = id[0].toUpperCase() + id.slice(1).toLowerCase();
+  return types.includes(id.toLowerCase()) || aliases.has(id.toLowerCase())
+    ? msg(name)
+    : name;
+}
+export function typeQuery(query: string) {
+  const q = query.toLowerCase();
+  return [...types, ...aliases.keys()].filter((id) => id.startsWith(q));
+}
+
 export function calloutStyle(type: string) {
-  const name = type.toLowerCase();
-  const canonical = aliases.get(name) ?? name;
+  const canonical = canonicalType(type);
   return Object.hasOwn(callouts, canonical)
     ? callouts[canonical]
     : callouts.note;
@@ -117,6 +133,13 @@ function attributes([icon, color]: Style) {
     style:
       '--olv-icon:url("data:image/svg+xml,' + encodeURIComponent(svg) + '")',
   };
+}
+
+export function paintIcon(element: HTMLElement, id: string) {
+  const attrs = attributes(calloutStyle(id));
+  for (const [key, value] of Object.entries(attrs))
+    element.setAttribute(key, value);
+  element.classList.add("olv-symbol-icon");
 }
 
 function protectedText(node: any) {
@@ -181,26 +204,20 @@ export function presentation(
     const task = node.type.name === "listItem";
     if (task ? !tasksOn || parent.type.name !== "bulletList" : !calloutsOn)
       return;
+    const info = task ? undefined : header(node, pos);
     const p = node.firstChild,
       first = p?.firstChild;
-    // Keep a marked or split prefix visible exactly as it will export.
-    if (p?.type.name !== "paragraph" || !first?.isText || first.marks.length)
+    if (
+      !info &&
+      (!task ||
+        p?.type.name !== "paragraph" ||
+        !first?.isText ||
+        first.marks.length)
+    )
       return;
-    // A hard break can separate a one-line title and its body inside
-    // the same paragraph. Keep native inline atom offsets intact.
-    let lineEnd = p.content.size;
-    for (let i = 0, offset = 0; i < p.childCount; i++) {
-      const child = p.child(i);
-      if (child.type.name === "hardBreak") {
-        lineEnd = offset;
-        break;
-      }
-      offset += child.nodeSize;
-    }
-    const line = p.textBetween(0, lineEnd, "", "\uFFFC");
-    const match = (task ? taskMarker : calloutMarker)(line);
-    if (!match || !first.text.startsWith(match[0])) return;
-    const [raw, id, fold] = match,
+    const match = task ? taskMarker(firstLine(p).line) : undefined;
+    if (!info && (!match || !first.text.startsWith(match[0]))) return;
+    const id = info?.id ?? match![1],
       start = pos + 2;
     const attrs = task ? tasks[id === "X" ? "x" : id] : calloutStyle(id);
     spans.push(
@@ -213,11 +230,13 @@ export function presentation(
         ),
       ),
     );
-    const marker =
-      raw.length + /^\s*/.exec(first.text.slice(raw.length))![0].length;
+    const marker = info
+      ? info.title - start
+      : match![0].length +
+        /^\s*/.exec(first.text.slice(match![0].length))![0].length;
     // Search and editing can split an inline decoration into many DOM
     // fragments. A widget stays unique and never enters the saved text.
-    span(start, start + marker, { class: "olv-marker" });
+    span(start, start + marker, { class: "olv-marker", spellcheck: "false" });
     if (task) {
       const icon = w.document.createElement("span");
       icon.className = "olv-task-icon";
@@ -228,14 +247,30 @@ export function presentation(
       );
       return;
     }
+    if (!info) return;
+    const { fold, label: title } = info,
+      lineEnd = info.end - start;
+    if (view.editable) {
+      const icon = w.document.createElement("button");
+      icon.className = "olv-type";
+      icon.type = "button";
+      icon.title = msg("Change callout") + " · " + typeName(id);
+      icon.setAttribute("aria-label", icon.title);
+      icon.setAttribute("aria-haspopup", "menu");
+      spans.push(
+        Decoration.widget(
+          start,
+          icon,
+          into({ key: "olv-type-" + id, side: -1 }, w),
+        ),
+      );
+    }
     if (lineEnd < p.content.size)
       span(start + lineEnd, start + p.content.size, {
         class: "olv-callout-body",
       });
-    const title = line.slice(marker).trim();
-    const fallback = title
-      ? ""
-      : id[0].toUpperCase() + id.slice(1).toLowerCase();
+
+    const fallback = title ? "" : typeName(id);
     if (fallback) {
       const label = w.document.createElement("span");
       label.className = "olv-label";
@@ -284,8 +319,6 @@ export function presentation(
         msg("Toggle callout") + " " + (title || fallback),
       );
       button.setAttribute("aria-expanded", String(state.expanded));
-      // A focused button must keep Enter out of the editor's keymap.
-      button.onkeydown = (event: KeyboardEvent) => event.stopPropagation();
       button.onclick = (e: MouseEvent) => {
         e.stopPropagation();
         // Never retain a selection under a fold. Moving to the end of

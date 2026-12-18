@@ -45,6 +45,7 @@ At the start of a paragraph or heading, after a hard line break, or after whites
 | --- | --- |
 | `/h1`, `/h2`, `/h3`, `/paragraph` | Change heading level or return a heading to a paragraph |
 | `/ul`, `/ol`, `/quote` | Wrap one top-level paragraph in a bullet list, numbered list or quote |
+| `/callout`, `/tip`, `/tldr`, `/warning` | Start a callout with a title and keep existing text as the body |
 | `/code` | Convert the current text block to a code block |
 | `/inline`, `/display` | Enter inline math at the caret or display math on an otherwise empty paragraph |
 | `/wiki`, `/paper` | Start the corresponding `[[` or `[[@` completion with a configured vault and that search enabled |
@@ -65,11 +66,15 @@ Slash and wiki completion pause inside unfinished dollar spans and backtick code
 
 ### Callouts and task markers
 
+Choose **Callout** next to **Quote** and press Enter to start a note callout. Use → or click › for more types, or type a type or alias directly. For example, `/cite` creates a quote callout and `/quote` still starts an ordinary quote. Type over the displayed type name to add your own title. Press Enter to reach the body. Press Enter again on an empty final body paragraph to continue outside one level. Shift+Enter inserts a line break.
+
+For existing text, put the caret in a paragraph or a plain quote, or select sibling paragraphs, then choose **Format Text → Callout** and a type. The original blocks become the body. In a callout body, use `/callout` in a separate paragraph to nest one. Click the title icon to switch types, choose a folding default, or turn the block back into a quote or regular blocks. Press Esc to dismiss the picker. Backspace at the beginning of the title removes the callout marker. Undo restores it.
+
 Type `> ` to start a native quote. Begin its first paragraph with `[!tldr] Title` to show a teal abstract callout. Replace `Title` with your own text or leave it out to show the type name. Existing and nested quotes use the same [Obsidian callout types and aliases](https://help.obsidian.md/callouts). Unrecognized types use the note style. Use `[!tip]+` for an initially expanded callout or `[!tip]-` for a collapsed one. Click the chevron or focus it and press Space or Enter. Entering the body by typing, moving the caret or navigating search results opens any enclosing folds. Collapsing over a selection moves the caret to the end of the title. Folding is local to the open editor. Reopening uses the sign in the note.
 
 Type `- ` to start a native bullet list, then type a marker and a space before the text. For example, `[b] Read later` shows an amber bookmark. All 22 [Minimal checklist markers](https://minimal.guide/checklists) are supported. Case matters, so `[i]` means information and `[I]` means idea. Click an icon to select the character between the brackets, then type its replacement. Use Space for an empty checkbox. Nothing toggles automatically. Numbered lists keep their numbers and export literal brackets. A nested bullet can still have a task marker.
 
-Keep the marker itself in one plain text run, followed by whitespace or the end of the line. You can format the title or task text separately. A bold, linked, code-formatted or split marker stays visible as source. To edit the source directly, turn off **Obsidian callouts** or **Minimal task markers** in **Settings → Obsidian Live Note → Native child notes**. These independent switches affect display only. The markers stay in Zotero and are preserved on Markdown export. If the old export contains escaped brackets, follow the export recovery instructions below before changing it.
+Keep the marker itself in one plain text run, followed by whitespace or the end of the line. You can format the title or task text separately. A bold, linked, code-formatted or split marker stays visible as source. To edit the source directly, turn off **Obsidian callouts** or **Minimal task markers** in **Settings → Obsidian Live Note → Native child notes**. Turning off callouts also removes their commands and editing shortcuts. The markers stay in Zotero and are preserved on Markdown export. If the old export contains escaped brackets, follow the export recovery instructions below before changing it.
 
 With **Preview math while typing** on, callout prose can also display simple inline source such as `$f$` and `$h_{seg}$` in math italics with a subscript. This is a visual aid for a single letter with an optional braced alphanumeric subscript within one text run. Use native math for more complex TeX. Opening a note leaves the source unchanged.
 

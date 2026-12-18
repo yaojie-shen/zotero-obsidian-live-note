@@ -1,3 +1,5 @@
+import { insertCallout, target, enclosing } from "./callout";
+import { typeName, typeQuery } from "./presentation";
 import type { Enabled } from "./input";
 
 declare function into(value: object, w: Window): any;
@@ -12,6 +14,7 @@ const commands = [
   ["bulletList", "Bullet list", "•", "ul unordered list"],
   ["orderedList", "Numbered list", "1.", "ol ordered list"],
   ["blockquote", "Quote", "❝", "blockquote"],
+  ["callout", "Callout", "", "callouts"],
   ["codeBlock", "Code block", "<>", "codeblock pre"],
   [
     "math_inline",
@@ -34,15 +37,29 @@ const commands = [
   ["papers", "Paper link", "@", "paperlink cite citation"],
 ] as const;
 
-export type Command = (typeof commands)[number];
+export type Command =
+  (typeof commands)[number] | readonly ["callout", string, "", "", string];
+
+export function typeCommand(id: string): Command {
+  return ["callout", typeName(id), "", "", id];
+}
 
 export function filterCommands(query: string) {
   const q = query.toLowerCase();
-  return commands.filter(([, label, , synonyms]) =>
+  const rows: Command[] = commands.filter(([, label, , synonyms]) =>
     (label.toLowerCase() + " " + synonyms)
       .split(" ")
       .some((word) => word.startsWith(q)),
   );
+  if (q) {
+    const ids = typeQuery(q);
+    for (const id of ids) {
+      if (id === q && id !== "quote") rows.unshift(typeCommand(id));
+      else if (!rows.some((row) => row[0] === "callout" && !row[4]))
+        rows.push(typeCommand(id));
+    }
+  }
+  return rows;
 }
 
 // Use ProseMirror offsets, including the full size of atoms with content.
@@ -118,7 +135,17 @@ export function available(
     .cut(0, start - $from.start())
     .append(block.content.cut($from.parentOffset));
   return filterCommands(query.slice(1)).filter(([id]) => {
+    if (
+      enabled("callouts") &&
+      $from.depth > 1 &&
+      $from.index(-1) === 0 &&
+      enclosing($from)?.p === block &&
+      !["math_inline", "papers", "links"].includes(id)
+    )
+      return false;
     switch (id) {
+      case "callout":
+        return enabled("callouts") && nodes.blockquote && !!target(selection);
       case "links":
       case "papers":
         return configured && enabled(id);
@@ -156,7 +183,13 @@ export function available(
   });
 }
 
-export function runCommand(view: any, start: number, [id]: Command, w: Window) {
+export function runCommand(
+  view: any,
+  start: number,
+  [id, , , , kind]: Command,
+  w: Window,
+) {
+  if (id === "callout") return insertCallout(view, kind ?? "note", start);
   const {
     tr,
     selection,

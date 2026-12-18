@@ -336,25 +336,25 @@ html.olv-style #editor-container .editor .editor-core {
 }
 
 /* View-only decorations. Marker text remains in the editor's model. */
-.primary-editor [data-olv-color="teal"] {
+:is(.primary-editor, .olv-menu, .olv-format) [data-olv-color="teal"] {
   --olv-color: light-dark(#087980, #57bdc7);
 }
-.primary-editor [data-olv-color="gray"] {
+:is(.primary-editor, .olv-menu, .olv-format) [data-olv-color="gray"] {
   --olv-color: light-dark(#68727e, #adb7c3);
 }
-.primary-editor [data-olv-color="blue"] {
+:is(.primary-editor, .olv-menu, .olv-format) [data-olv-color="blue"] {
   --olv-color: light-dark(#3365bd, #7eaaff);
 }
-.primary-editor [data-olv-color="violet"] {
+:is(.primary-editor, .olv-menu, .olv-format) [data-olv-color="violet"] {
   --olv-color: light-dark(#754fbb, #bf9bf5);
 }
-.primary-editor [data-olv-color="green"] {
+:is(.primary-editor, .olv-menu, .olv-format) [data-olv-color="green"] {
   --olv-color: light-dark(#15805b, #6dcc9b);
 }
-.primary-editor [data-olv-color="red"] {
+:is(.primary-editor, .olv-menu, .olv-format) [data-olv-color="red"] {
   --olv-color: light-dark(#bd444b, #ff8088);
 }
-.primary-editor [data-olv-color="amber"] {
+:is(.primary-editor, .olv-menu, .olv-format) [data-olv-color="amber"] {
   --olv-color: light-dark(#b57121, #dba269);
 }
 .primary-editor .olv-task {
@@ -369,7 +369,7 @@ html.olv-style #editor-container .editor .editor-core {
   letter-spacing: 0;
 }
 .primary-editor .olv-task > p:first-child > .olv-task-icon,
-.primary-editor .olv-title::before {
+.primary-editor .olv-title:not(:has(> .olv-type))::before {
   content: "";
   position: absolute;
   inset-inline-start: -1.48em;
@@ -400,7 +400,7 @@ html.olv-style #editor-container .editor .editor-core {
   font-weight: 650;
   margin: 0;
 }
-.primary-editor p.olv-title::before {
+.primary-editor p.olv-title:not(:has(> .olv-type))::before {
   position: static;
   display: inline-block;
   vertical-align: -0.2em;
@@ -460,4 +460,127 @@ html.olv-style #editor-container .editor .editor-core {
 .primary-editor .olv-fold:focus-visible {
   outline: 2px solid currentColor;
   border-radius: 4px;
+}
+
+/* Keep real text metrics for the caret at the right edge of the source.
+   End alignment puts that edge right at the start of the editable title. */
+.primary-editor .olv-title > .olv-marker {
+  display: inline-flex;
+  inline-size: 0;
+  justify-content: flex-end;
+  white-space: pre;
+  pointer-events: none;
+  font-size: inherit;
+  color: transparent;
+  caret-color: var(--olv-color);
+}
+.primary-editor .olv-title .olv-label {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  max-width: calc(100% - 3.5em);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.primary-editor .olv-type {
+  all: unset;
+  display: inline-flex;
+  width: 1.4em;
+  height: 1.4em;
+  margin-inline: -0.16em 0.26em;
+  vertical-align: -0.36em;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.primary-editor .olv-type:is(:hover, [aria-expanded]),
+.primary-editor .olv-fold:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.primary-editor .olv-type:focus-visible {
+  outline: 2px solid currentColor;
+}
+.primary-editor .olv-type::before,
+.olv-symbol-icon::before {
+  content: "";
+  display: inline-block;
+  height: 1.1em;
+  width: 1.1em;
+  background: var(--olv-color);
+  mask: var(--olv-icon) center/contain no-repeat;
+}
+.olv-symbol-icon {
+  font: 14px/1 system-ui;
+  display: inline-flex;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.olv-format i {
+  margin-inline-end: 5px;
+  vertical-align: middle;
+}
+.text-dropdown .popup:has(.olv-format) {
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+.olv-slash.olv-compact [role="option"] {
+  padding-block: 3px;
+}
+.olv-slash strong,
+.olv-slash em {
+  margin-inline-start: auto;
+  color: var(--fill-secondary);
+  font: 11px/1 system-ui;
+}
+.olv-slash strong {
+  font: 18px/20px system-ui;
+  padding: 3px 10px;
+  margin-block: -3px;
+  border-radius: 4px;
+}
+.olv-slash strong:hover {
+  background: var(--olv-tint);
+  color: var(--olv-accent);
+}
+.olv-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(254px, calc(100vw - 10px));
+  overscroll-behavior: contain;
+}
+.olv-picker button {
+  all: unset;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font: 13px/18px system-ui;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.olv-picker button:is(:hover, :focus-visible) {
+  background: var(--olv-tint);
+  color: var(--olv-accent);
+}
+.olv-picker button:focus-visible {
+  outline: 1px solid var(--olv-accent);
+  outline-offset: -1px;
+}
+.olv-picker [aria-checked="true"]::after {
+  content: "✓";
+  margin-inline-start: auto;
+  color: var(--olv-accent);
+}
+.olv-picker hr {
+  grid-column: 1/-1;
+  border: 0;
+  border-top: 1px solid var(--fill-quarternary);
+  width: 100%;
+  margin: 3px 0;
+}
+.olv-picker [data-fold] {
+  grid-column: 1/-1;
 }
