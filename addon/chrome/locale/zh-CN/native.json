@@ -103,6 +103,7 @@
   "No matching commands": "没有匹配的命令",
   "Export failed · ": "导出失败 · ",
   "Markdown shortcuts for headings, emphasis and highlights": "Markdown 输入增强（标题、强调、高亮）",
+  "A quote would turn your text into a callout. Use Unwrap to keep it literal.": "普通引用会将原文识别为提示块。请选择“移除外框”以保留原文。",
   "Plain quote": "普通引用",
   "Unwrap": "移除外框",
   "Callout": "提示块",

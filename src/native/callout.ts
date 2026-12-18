@@ -151,34 +151,75 @@ export function change(view: any, h: Header, id: string, fold = h.fold) {
   apply(view, tr);
 }
 
-export function remove(view: any, h: Header, quote: boolean) {
-  const { tr, selection } = view.state;
-  const { p, node, pos, start, title, end } = h;
+// In a plain quote the first paragraph is syntax-sensitive again. A
+// blank title can expose a marker in the body, or the title itself can
+// start with one. Check the proposed first block before changing history.
+export function wouldBeCallout(p: any) {
+  return (
+    p?.type.name === "paragraph" &&
+    !!calloutMarker(firstLine(p).line.trimStart())
+  );
+}
+function unmarked(h: Header) {
+  const { p, node, start, title, end } = h;
   const body = node.content.cut(p.nodeSize);
   // A hard break underneath an empty title is a separator, not body text.
   const skip = title === end && end < start + p.content.size ? 1 : 0;
   const text = p.content.cut(title - start + skip);
   const keep = text.size || !body.size;
   const content = keep ? fragment(p.copy(text)).append(body) : body;
+  return { content, skip, keep };
+}
+
+export function canQuote(h: Header) {
+  return !wouldBeCallout(unmarked(h).content.firstChild);
+}
+
+export function remove(view: any, h: Header, quote: boolean) {
+  const { tr, selection } = view.state;
+  const { p, node, pos, start, title } = h;
+  const { content, skip, keep } = unmarked(h);
+  if (quote && wouldBeCallout(content.firstChild)) return;
   const parent = tr.doc.resolve(pos);
   const result = quote ? fragment(node.copy(content)) : content;
   if (!parent.parent.canReplace(parent.index(), parent.index() + 1, result))
     return;
   tr.replaceWith(pos, pos + node.nodeSize, result);
-  const first = pos + (quote ? 2 : 1);
+  const boundary = pos + (quote ? 1 : 0);
+  const first = boundary + 1;
+  // Searching from the outside of the first block preserves NodeSelection
+  // for a display formula. Its TeX content must not receive an outer caret.
+  const atStart = () => selection.constructor.near(tr.doc.resolve(boundary), 1);
+  const dropped = (n: number) =>
+    !keep && n >= start && n <= start + p.content.size;
   const map = (n: number) => {
     if (n < pos || n >= pos + node.nodeSize) return tr.mapping.map(n);
     if (n <= start + p.content.size)
       return first + Math.max(0, n - title - skip);
     return n + result.size - node.nodeSize;
   };
-  if (
-    selection.$cursor !== undefined &&
-    tr.doc.resolve(map(selection.anchor)).parent.inlineContent &&
-    tr.doc.resolve(map(selection.head)).parent.inlineContent
-  )
-    select(view, tr, map(selection.anchor), map(selection.head));
-  else if (selection.from >= pos && selection.to < pos + node.nodeSize)
-    tr.setSelection(selection.constructor.near(tr.doc.resolve(first)));
+  if (selection.empty && dropped(selection.head)) tr.setSelection(atStart());
+  else if (selection.$cursor !== undefined) {
+    const mapped = (n: number) => (dropped(n) ? atStart().from : map(n));
+    const a = mapped(selection.anchor),
+      b = mapped(selection.head);
+    if (
+      tr.doc.resolve(a).parent.isTextblock &&
+      tr.doc.resolve(b).parent.isTextblock
+    )
+      select(view, tr, a, b);
+    else tr.setSelection(atStart());
+  } else if (
+    selection.node &&
+    selection.from >= pos &&
+    selection.to <= pos + node.nodeSize
+  ) {
+    tr.setSelection(
+      selection.constructor.near(
+        tr.doc.resolve(selection.from === pos ? boundary : map(selection.from)),
+        1,
+      ),
+    );
+  }
   apply(view, tr);
 }

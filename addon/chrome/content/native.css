@@ -582,3 +582,17 @@ html.olv-style #editor-container .editor .editor-core {
 .olv-picker [data-fold] {
   grid-column: 1/-1;
 }
+.olv-picker button[aria-disabled="true"] {
+  color: var(--fill-secondary);
+  cursor: not-allowed;
+}
+.olv-picker .olv-quote-reason {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  order: 1;
+  white-space: normal;
+  padding: 4px 8px;
+}
+.olv-picker:has(.olv-quote-reason) button {
+  padding-block: 3px;
+}

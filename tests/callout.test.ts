@@ -100,6 +100,7 @@ function input(source: string, body = false) {
   const position = 2 + source.length;
   const cursor = {
     parent: paragraph,
+    nodeBefore: paragraph.firstChild,
     depth: 2,
     start: () => 2,
     end: () => position,
@@ -140,7 +141,7 @@ function input(source: string, body = false) {
     throw Error(error);
   });
   const event = (type: string, data: any) =>
-    listeners.get(type)({
+    listeners.get(type)?.({
       cancelable: true,
       target: doc.activeElement,
       preventDefault: vi.fn(),
@@ -148,7 +149,7 @@ function input(source: string, body = false) {
       stopImmediatePropagation: vi.fn(),
       ...data,
     });
-  return { event, clean, view, tr, position, listeners };
+  return { event, clean, view, tr, position, listeners, doc };
 }
 
 test("title Enter reuses the first body paragraph or splits exactly once", () => {
@@ -196,4 +197,122 @@ test("the title and completed links share the visible task caret geometry", asyn
   expect(css).toMatch(
     /\.olv-title \.olv-marker,\s*\.primary-editor \.olv-task > p:first-child \.olv-marker\s*\{[^}]*font-size: inherit/,
   );
+});
+
+test("Left returns a real native math selection at the preceding boundary", () => {
+  const { view, tr, event } = input("[!tip] ");
+  const equation = { from: 1, node: { type: { name: "math_display" } } };
+  const s = view.state.selection;
+  Object.assign(s.constructor, { near: () => equation });
+  Object.assign(s.$head, { before: () => 4, start: () => 6 });
+  Object.assign(s, { head: 13 });
+  Object.assign(view.state, { doc: { resolve: () => ({}) } });
+  event("keydown", { key: "ArrowLeft" });
+  expect(tr.setSelection).toHaveBeenCalledWith(equation);
+});
+test("a reverse title range collapses at the start rather than crossing the quote", () => {
+  const { view, event, tr } = input("[!tip] Title");
+  const s = view.state.selection;
+  Object.assign(s.constructor, {
+    near: () => ({ from: -1, head: -1, $cursor: {} }),
+  });
+  Object.assign(s, {
+    empty: false,
+    head: 9,
+    anchor: 14,
+    from: 9,
+    to: 14,
+    $cursor: null,
+  });
+  Object.assign(view.state, { doc: { resolve: () => ({}) } });
+  event("keydown", { key: "ArrowLeft" });
+  expect(tr.setSelection).toHaveBeenCalledWith(9);
+});
+test("composition updates never dispatch a separator into a bare title", () => {
+  const { view, event } = input("[!note]");
+  event("compositionupdate", { data: "preedit" });
+  expect(view.dispatch).not.toHaveBeenCalled();
+});
+test("the title Enter key lets the native formula keymap provide the transaction", () => {
+  vi.stubGlobal("into", () => ({ wrappedJSObject: {} }));
+  vi.stubGlobal("expose", (fn: Function) => fn);
+  try {
+    const { view, event, tr, position } = input("[!tip] $x+y$", true);
+    const math = { type: { name: "math_inline" } };
+    Object.assign(view.state.schema.nodes, { math_inline: math.type });
+    const converted = {
+      ...tr,
+      selection: { $head: { nodeBefore: math }, head: position },
+      docChanged: true,
+      before: undefined,
+    };
+    const key = vi.fn((editor) => {
+      editor.dispatch(converted);
+      return false;
+    });
+    Object.assign(view.state, {
+      plugins: [
+        { spec: { isInputRules: true } },
+        { props: { handleKeyDown: key } },
+      ],
+    });
+    event("keydown", { key: "Enter" });
+    expect(key).toHaveBeenCalledOnce();
+    expect(tr.setSelection).toHaveBeenCalledWith(position + 2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each(["cancel", "commit", "disable"])(
+  "bare title preedit isolation on %s",
+  (outcome) => {
+    const { view, event, tr, doc, clean } = input("[!note]");
+    const label = { hidden: false };
+    const start = vi.fn(),
+      stop = vi.fn();
+    Object.assign(view.domObserver, { start, stop });
+    Object.assign(view.state.selection, { eq: () => true });
+    Object.assign(view, {
+      docView: { markDirty: vi.fn() },
+      nodeDOM: () => ({
+        querySelector: () => label,
+        querySelectorAll: () => [{}],
+      }),
+    });
+    Object.assign(doc, {
+      getSelection: () => ({ removeAllRanges: vi.fn(), addRange: vi.fn() }),
+      createRange: () => ({ setStartAfter: vi.fn(), collapse: vi.fn() }),
+    });
+    event("compositionstart", {});
+    expect(stop).toHaveBeenCalledOnce();
+    expect(label.hidden).toBe(true);
+    expect(view.dispatch).not.toHaveBeenCalled();
+    if (outcome === "disable") clean();
+    else event("compositionend", { data: outcome === "commit" ? "尝试" : "" });
+    expect(start).toHaveBeenCalledOnce();
+    expect(label.hidden).toBe(false);
+    if (outcome === "commit") {
+      expect(tr.insertText).toHaveBeenCalledExactlyOnceWith(" 尝试");
+      expect(tr.setMeta).toHaveBeenCalledWith("closeHistory$", true);
+    } else expect(view.dispatch).not.toHaveBeenCalled();
+  },
+);
+
+test("a range starting inside a marker is clipped to the visible title", () => {
+  const { view, event, tr } = input("[!tip] Title");
+  const selection = view.state.selection;
+  Object.assign(selection, {
+    empty: false,
+    head: 3,
+    anchor: 13,
+    $cursor: null,
+    $anchor: { ...selection.$head, pos: 13 },
+    $head: { ...selection.$head, pos: 3 },
+  });
+  const create = vi.fn();
+  Object.assign(selection.constructor, { create });
+  event("selectionchange", {});
+  expect(create).toHaveBeenCalledWith(undefined, 13, 9);
+  expect(tr.setSelection).toHaveBeenCalledOnce();
 });

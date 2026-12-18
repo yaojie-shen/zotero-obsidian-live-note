@@ -1,3 +1,4 @@
+import { enterTitle } from "./callout-input";
 import { taskMarker, calloutMarker } from "../core/markers";
 import { slashMenu } from "./slash";
 import { completionPrefix, inInlineSource } from "./slash-commands";
@@ -599,6 +600,11 @@ export function bindInput(
         // Let Gecko move the caret. Its default paragraph insertion, however,
         // replays the same Enter keymap, so split with a native transaction.
         if (e.key === "Enter") {
+          if (enabled("callouts") && enterTitle(p.view)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+          }
           const { $from } = p.selection;
           const list =
             $from.depth > 1 && $from.node(-1).type === p.schema.nodes.listItem;

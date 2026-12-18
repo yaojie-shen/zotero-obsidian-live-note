@@ -1210,3 +1210,18 @@ test("English callout names and aliases route to the requested marker", () => {
   expect(filterCommands("callout").map((row) => row[0])).toEqual(["callout"]);
   expect(filterCommands("warn")[0][4]).toBe("warning");
 });
+
+test("a plain quote choice identifies a marker that would hide literal text", async () => {
+  const { wouldBeCallout } = await import("../src/native/callout");
+  const paragraph = (text: string) => ({
+    type: { name: "paragraph" },
+    firstChild: { isText: true, marks: [], text },
+    childCount: 1,
+    child: () => ({ type: { name: "text" }, nodeSize: text.length }),
+    textBetween: () => text,
+  });
+  expect(wouldBeCallout(paragraph("[!tip] Literal"))).toBe(true);
+  expect(wouldBeCallout(paragraph("[!tip]- Folded"))).toBe(true);
+  expect(wouldBeCallout(paragraph("ordinary"))).toBe(false);
+  expect(wouldBeCallout(paragraph("[!tip]Literal"))).toBe(false);
+});

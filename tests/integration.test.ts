@@ -3041,3 +3041,12 @@ test("formatted separator restores only the nested bullet in a numbered list", (
     ),
   ).toBe("4.  \\[b\\] **Number**\n    -   [b] _Inside_\n5.  Other");
 });
+
+test("unwrapping ambiguous marker prose preserves literal brackets on export", () => {
+  expect(toMarkdown("<p>[!tip] Literal</p><p>Body</p>")).toBe(
+    "\\[!tip\\] Literal\n\nBody",
+  );
+  expect(
+    toMarkdown("<blockquote><p>[!note]</p><p>[!tip] Literal</p></blockquote>"),
+  ).toContain("> \\[!tip\\] Literal");
+});

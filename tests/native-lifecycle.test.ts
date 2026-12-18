@@ -929,3 +929,41 @@ test("a declared safety stop pauses and preserves its recovery message", async (
     text: "Paused · No match. Check Open in Zotero and MarkDB.",
   });
 });
+
+test("escaped title Enter moves to an existing paragraph with no generic split", async () => {
+  const { seed, key, view, tr } = await editor(true);
+  const text = "[!tip] \\$x$";
+  seed(text);
+  const point = view.state.selection.$from;
+  const p = point.parent;
+  const quote = {
+    type: { name: "blockquote" },
+    firstChild: p,
+    childCount: 2,
+    child: () => p,
+  };
+  const first = {
+    type: { name: "text" },
+    marks: [],
+    isText: true,
+    nodeSize: text.length,
+    text,
+  };
+  Object.assign(p, { firstChild: first, child: () => first });
+  Object.assign(point, {
+    node: () => quote,
+    depth: 2,
+    start: () => 2,
+    end: () => text.length + 2,
+    before: () => 0,
+  });
+  Object.assign(view.state.selection, {
+    empty: true,
+    head: 2 + text.length,
+    $head: point,
+  });
+  Object.assign(view.state.schema.nodes, { paragraph: p.type });
+  expect(key("Enter")).toBe(true);
+  expect(tr.split).not.toHaveBeenCalled();
+  expect(view.dispatch).toHaveBeenCalledOnce();
+});

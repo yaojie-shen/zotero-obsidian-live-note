@@ -1,7 +1,66 @@
-import { apply, enclosing, header, remove, select } from "./callout";
+import { apply, canQuote, enclosing, header, remove, select } from "./callout";
 
 declare function into(value: object, w: Window): any;
 declare function expose(fn: Function, w: Window): any;
+
+// Zotero 10 runs a formula keymap immediately after its input rules. It
+// dispatches a conversion and returns false to let the next keymap split
+// the paragraph. Capture that native transaction so the title transition
+// can finish it without invoking the generic split or parsing TeX here.
+function convertOnEnter(view: any, event: KeyboardEvent, w: Window) {
+  const { state } = view;
+  const plugins = state.plugins;
+  for (let i = 1; i < plugins?.length; i++) {
+    if (!plugins[i - 1].spec.isInputRules) continue;
+    const run = plugins[i].props.handleKeyDown;
+    if (!run) return;
+    let result: any;
+    const sink = into({}, w).wrappedJSObject;
+    sink.state = state;
+    sink.dispatch = expose((wrapped: any) => {
+      const tr = wrapped.wrappedJSObject || wrapped;
+      if (
+        tr.docChanged &&
+        tr.before === state.doc &&
+        tr.selection.$head.nodeBefore?.type === state.schema.nodes.math_inline
+      )
+        result = tr;
+    }, w);
+    run(sink, event);
+    return result;
+  }
+}
+
+// Escaped dollars already classified by the input layer use this same
+// transition without replaying Zotero's Enter keymap.
+export function enterTitle(
+  view: any,
+  native?: { event: KeyboardEvent; w: Window },
+) {
+  const { selection, schema } = view.state;
+  const { $head, head } = selection;
+  if (!selection.empty || !$head || $head.depth < 2 || $head.index(-1) !== 0)
+    return false;
+  const h = enclosing($head);
+  if (!h || $head.start() !== h.start || head > h.end) return false;
+  const converted =
+    native && $head.nodeBefore?.text?.endsWith("$")
+      ? convertOnEnter(view, native.event, native.w)
+      : undefined;
+  const tr = converted || view.state.tr;
+  const pos = converted?.selection.head ?? Math.max(head, h.title);
+  if (
+    head === h.end &&
+    (head < $head.end() ||
+      (h.node.childCount > 1 &&
+        h.node.child(1).type === schema.nodes.paragraph))
+  ) {
+    select(view, tr, pos + (head < $head.end() ? 1 : 2));
+    if (converted) apply(view, tr, true);
+    else view.dispatch(tr.scrollIntoView());
+  } else apply(view, select(view, tr.split(pos), pos + 2), true);
+  return true;
+}
 
 // Let the document's slash and link handlers run first. Handle only native
 // paragraph boundaries, never the nested editor inside a math atom.
@@ -17,49 +76,59 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
       doc.activeElement?.classList.contains("primary-editor")
     );
   }
-  function move(pos: number, extend = false) {
-    const { tr, selection } = view.state;
-    view.dispatch(
-      select(view, tr, extend ? selection.anchor : pos, pos).scrollIntoView(),
-    );
+  function move(pos: number) {
+    const { tr } = view.state;
+    view.dispatch(select(view, tr, pos).scrollIntoView());
     return true;
   }
   function command(e: KeyboardEvent) {
     const { selection, tr, doc: model, schema } = view.state;
     const { $head, head, empty } = selection;
-    if (!$head || $head.parent.type !== schema.nodes.paragraph) return;
+    if (
+      !$head ||
+      selection.node ||
+      !["paragraph", "heading", "codeBlock"].includes($head.parent.type.name)
+    )
+      return;
     const h = enclosing($head),
       p = $head.parent;
     const atTitle = h && $head.start() === h.start;
+    // Gecko can use two DOM endpoints for this same offset. Start on the
+    // visible run so Shift+Right selects the first real character.
+    if (atTitle && empty && e.key === "ArrowRight" && head === h.title) {
+      const range = doc.getSelection();
+      const el = range?.focusNode?.parentElement;
+      if (
+        el?.classList.contains("olv-marker") &&
+        el.nextSibling?.nodeType === 3
+      )
+        range?.collapse(el.nextSibling, 0);
+      return;
+    }
     if (atTitle && head <= h.title && e.key === "ArrowLeft") {
+      if (!empty && !e.shiftKey) return move(selection.from);
+      // There is no visible character to select between the marker and
+      // the title. Do not extend a text replacement across hidden syntax.
+      if (e.shiftKey) return true;
       const before = selection.constructor.near(model.resolve(h.pos), -1);
-      if (before.from < h.pos && before.$cursor)
-        return move(before.head, e.shiftKey);
-      return move(h.title, e.shiftKey);
+      if (before.from < h.pos)
+        view.dispatch(tr.setSelection(before).scrollIntoView());
+      else return move(h.title);
+      return true;
     }
     if (!empty) return;
     if (atTitle && head <= h.title && e.key === "Backspace") {
       remove(
         view,
         h,
-        !!(h.label || h.node.childCount > 1 || h.end < $head.end()),
+        !!(h.label || h.node.childCount > 1 || h.end < $head.end()) &&
+          canQuote(h),
       );
       return true;
     }
     if (e.key === "Enter" && !e.shiftKey && h) {
-      if (atTitle && head <= h.end) {
-        if (head === h.end) {
-          if (head < $head.end()) return move(head + 1);
-          if (
-            h.node.childCount > 1 &&
-            h.node.child(1).type === schema.nodes.paragraph
-          )
-            return move(head + 2);
-        }
-        const pos = Math.max(head, h.title);
-        apply(view, select(view, tr.split(pos), pos + 2), true);
-        return true;
-      }
+      if (atTitle && head <= h.end) return enterTitle(view, { event: e, w });
+      if (p.type !== schema.nodes.paragraph) return;
       if (
         !p.content.size &&
         $head.node(-1) === h.node &&
@@ -78,7 +147,8 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
     }
     if (e.key === "Backspace" && !$head.parentOffset) {
       if (h && h.node === $head.node(-1) && $head.index(-1) === 1) {
-        if (p.content.size) return move($head.before() - 1);
+        if (p.content.size || p.type !== schema.nodes.paragraph)
+          return move($head.before() - 1);
         apply(
           view,
           select(
@@ -93,7 +163,8 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
       const prev = model.resolve($head.before()).nodeBefore;
       const last = prev && header(prev, $head.before() - prev.nodeSize);
       if (last) {
-        if (p.content.size) return move(last.end);
+        if (p.content.size || p.type !== schema.nodes.paragraph)
+          return move(last.end);
         apply(
           view,
           select(view, tr.delete($head.before(), $head.after()), last.end),
@@ -122,12 +193,15 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
       e.ctrlKey ||
       e.metaKey ||
       e.altKey ||
-      !["Backspace", "Delete", "Enter", "ArrowLeft"].includes(e.key) ||
+      !["Backspace", "Delete", "Enter", "ArrowLeft", "ArrowRight"].includes(
+        e.key,
+      ) ||
       !active()
     )
       return;
     try {
-      view.domObserver.flush();
+      view.domObserver?.flush();
+      normalize();
       if (command(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -150,10 +224,27 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
   }
   function normalize() {
     if (!active()) return;
-    const { selection } = view.state;
-    const h = titleCursor();
-    if (h && selection.head >= h.start && selection.head < h.title)
-      move(h.title);
+    const { selection, tr } = view.state;
+    if (
+      selection.$cursor === undefined ||
+      !selection.$head ||
+      !selection.$anchor
+    )
+      return;
+    const safe = (point: any, other: number) => {
+      if (point.depth < 2 || point.index(-1) !== 0) return point.pos;
+      const h = enclosing(point);
+      if (!h || point.pos < h.start || point.pos >= h.title) return point.pos;
+      // Leave a whole block selection intact. Never start a title-only
+      // cut or replacement in the middle of its source prefix.
+      if (other < h.start || (point.pos === h.start && other > h.end))
+        return h.start;
+      return h.title;
+    };
+    const a = safe(selection.$anchor, selection.head),
+      b = safe(selection.$head, selection.anchor);
+    if (a !== selection.anchor || b !== selection.head)
+      view.dispatch(select(view, tr, a, b));
   }
   function needsSpace(data: string) {
     const { selection } = view.state;
@@ -167,16 +258,65 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
       h.raw.length === h.end - h.start
     );
   }
-  // Older notes can end directly after "]". Supply the separator only on
-  // actual input. Let Gecko insert and update the composition string itself.
-  function composition(e: CompositionEvent) {
+  // A reopened title can end directly after "]". Gecko would otherwise
+  // compose inside the invisible marker and send provisional, malformed
+  // source to history. Place the real DOM caret just outside that run.
+  // Keep the preedit in Gecko and observe it as one edit only on commit.
+  let finish: ((text: string) => void) | undefined;
+  function startComposition(e: CompositionEvent) {
+    if (finish || e.target !== doc.activeElement || !active()) return;
+    const h = titleCursor();
+    if (!h || h.title !== h.end || view.state.selection.head !== h.end) return;
+    const title = view.nodeDOM(h.pos + 1) as HTMLElement;
+    const label = title?.querySelector<HTMLElement>(".olv-label");
+    const marker = title?.querySelectorAll(".olv-marker");
+    const last = marker?.[marker.length - 1];
+    const range = doc.getSelection();
     if (
-      e.target === doc.activeElement &&
-      doc.activeElement?.classList.contains("primary-editor") &&
-      e.data &&
-      needsSpace(e.data)
+      !label ||
+      !last ||
+      !range ||
+      !view.domObserver?.stop ||
+      !view.domObserver?.start ||
+      !view.docView?.markDirty
     )
-      view.dispatch(view.state.tr.insertText(" "));
+      return;
+    const { doc: model, selection } = view.state;
+    finish = (text) => {
+      finish = undefined;
+      label.hidden = false;
+      if (view.isDestroyed) return;
+      view.domObserver.start();
+      if (
+        !text ||
+        view.state.doc !== model ||
+        !selection.eq(view.state.selection)
+      )
+        return;
+      const gap =
+        h.title > h.start + h.raw.length || /^\s/.test(text) ? "" : " ";
+      view.docView.markDirty(h.start, h.end);
+      apply(view, view.state.tr.insertText(gap + text), true);
+    };
+    try {
+      view.domObserver.stop();
+      label.hidden = true;
+      const r = doc.createRange();
+      r.setStartAfter(last);
+      r.collapse(true);
+      range.removeAllRanges();
+      range.addRange(r);
+    } catch (error) {
+      finish("");
+      log("callout composition: " + error);
+    }
+  }
+  function endComposition(e: CompositionEvent) {
+    // ProseMirror has cleared its composition flag in the target listener.
+    finish?.(e.data);
+  }
+  function resume() {
+    finish?.("");
   }
   function before(e: InputEvent) {
     if (
@@ -188,6 +328,7 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
       !e.data
     )
       return;
+    normalize();
     if (!needsSpace(e.data)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -196,12 +337,28 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
   // Modify only the incoming inline slice. This preserves the host paste
   // transaction (including rich marks and undo) on older, unspaced titles.
   const w = doc.defaultView!;
+  // transformPasted also runs for a drop. Only the actual destination
+  // can need a separator, irrespective of the current selection.
+  let drop: { bare: boolean } | undefined;
+  function dropping(e: DragEvent) {
+    const token = (drop = { bare: false });
+    w.setTimeout(() => {
+      if (drop === token) drop = undefined;
+    }, 0);
+    if (!view.dom.contains(e.target)) return;
+    const pos = view.posAtCoords(
+      into({ left: e.clientX, top: e.clientY }, w),
+    )?.pos;
+    if (pos === undefined) return;
+    const h = enclosing(view.state.doc.resolve(pos));
+    drop.bare = !!h && pos === h.end && h.end === h.start + h.raw.length;
+  }
   let installed: any;
   if (view.props && !view.props.transformPasted) {
     const props = into({}, w).wrappedJSObject;
     props.transformPasted = expose((wrapped: any) => {
       const slice = wrapped.wrappedJSObject || wrapped;
-      if (!active() || !needsSpace("text")) return slice;
+      if (drop ? !drop.bare : !active() || !needsSpace("text")) return slice;
       const first = slice.content.firstChild;
       const inline =
         slice.openStart === 1 && first?.type.name === "paragraph"
@@ -214,18 +371,29 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
     view.setProps(props);
     installed = view.props.transformPasted;
   }
-  doc.addEventListener("compositionupdate", composition, true);
+  doc.addEventListener("drop", dropping, true);
+  doc.addEventListener("compositionstart", startComposition, true);
+  doc.addEventListener("compositionend", endComposition, false);
+  doc.addEventListener("cut", normalize, true);
+  doc.addEventListener("paste", normalize, true);
+  doc.addEventListener("blur", resume, true);
   doc.addEventListener("keydown", key, true);
   doc.addEventListener("beforeinput", before, true);
   doc.addEventListener("selectionchange", normalize);
   return () => {
+    resume();
     if (
       installed &&
       !view.isDestroyed &&
       view.props.transformPasted === installed
     )
       view.setProps(into({ transformPasted: undefined }, w).wrappedJSObject);
-    doc.removeEventListener("compositionupdate", composition, true);
+    doc.removeEventListener("drop", dropping, true);
+    doc.removeEventListener("compositionstart", startComposition, true);
+    doc.removeEventListener("compositionend", endComposition, false);
+    doc.removeEventListener("cut", normalize, true);
+    doc.removeEventListener("paste", normalize, true);
+    doc.removeEventListener("blur", resume, true);
     doc.removeEventListener("keydown", key, true);
     doc.removeEventListener("beforeinput", before, true);
     doc.removeEventListener("selectionchange", normalize);

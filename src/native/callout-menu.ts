@@ -1,4 +1,5 @@
 import {
+  canQuote,
   change,
   enclosing,
   header,
@@ -169,8 +170,20 @@ export function bindCalloutMenu(
         ).dataset.fold = sign;
       }
       panel.append(doc.createElement("hr"));
-      row(msg("Plain quote"), () => remove(view, h, true)).dataset.convert =
-        "quote";
+      const plain = row(msg("Plain quote"), () => remove(view, h, true));
+      plain.dataset.convert = "quote";
+      if (!canQuote(h)) {
+        plain.setAttribute("aria-disabled", "true");
+        plain.onclick = null;
+        const hint = doc.createElement("small");
+        hint.className = "olv-quote-reason";
+        hint.textContent = msg(
+          "A quote would turn your text into a callout. Use Unwrap to keep it literal.",
+        );
+        plain.title = hint.textContent;
+        plain.setAttribute("aria-description", hint.textContent);
+        panel.append(hint);
+      }
       row(msg("Unwrap"), () => remove(view, h, false)).dataset.convert =
         "paragraph";
     }
