@@ -364,9 +364,22 @@ html.olv-style #editor-container .editor .editor-core {
 .primary-editor .olv-title {
   position: relative;
 }
-.primary-editor .olv-marker {
+.primary-editor .olv-title .olv-marker {
   font-size: 0;
   letter-spacing: 0;
+}
+/* A caret inside the source needs a full-height text run. Align the
+   transparent source with the task body or the end of a completed link. */
+:where(.olv-task) .olv-wiki + .olv-syntax[data-start],
+.primary-editor .olv-task > p:first-child .olv-marker {
+  display: inline-flex;
+  inline-size: 0;
+  justify-content: flex-end;
+  white-space: pre;
+  font-size: inherit;
+  color: transparent;
+  caret-color: var(--olv-accent);
+  pointer-events: none;
 }
 .primary-editor .olv-task > p:first-child > .olv-task-icon,
 .primary-editor .olv-title::before {
