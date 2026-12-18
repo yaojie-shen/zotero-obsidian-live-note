@@ -73,7 +73,9 @@ export function record(c: Config, path: string, text: string) {
     rel,
     name,
     path,
-    eligible: !!match || (!c.customFilter && !!(links.length || explicit || legacy.length)),
+    eligible:
+      !!match ||
+      (!c.customFilter && !!(links.length || explicit || legacy.length)),
     ambiguousURI,
     keys,
     links,
@@ -359,9 +361,7 @@ export function suggest(entries: Entry[], query: string, paper: boolean) {
     if (
       !key ||
       /[\[\]|#^\n]/.test(rel + key) ||
-      (paper &&
-        (counts.get(name.toLowerCase()) !== 1 ||
-          !e.eligible))
+      (paper && (counts.get(name.toLowerCase()) !== 1 || !e.eligible))
     )
       continue;
     if (q && !e.search.includes(q)) continue;

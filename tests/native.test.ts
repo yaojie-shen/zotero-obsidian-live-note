@@ -73,10 +73,8 @@ test("search supports Chinese, aliases, paths, paper metadata and ambiguous name
     expect(suggest(rows, q, true)[0].value).toBe("[[@paper]]");
   expect(suggest([...rows, entry("@paper")], "paper", true)).toEqual([]);
 });
-const prefix =
-    "\ufefftitle\r\n%% begin alpha %%$&  \n%% end alpha %%",
-  suffix =
-    "%% begin omega %%\nPRIVATE  \r\n%% end omega %%\nfooter";
+const prefix = "\ufefftitle\r\n%% begin alpha %%$&  \n%% end alpha %%",
+  suffix = "%% begin omega %%\nPRIVATE  \r\n%% end omega %%\nfooter";
 const doc = (s: string) => prefix + s + suffix;
 const base = { hash: "abc", children: ["a", "b"] };
 test("strict splice preserves BOM, mixed newlines, literal dollars and footer", () => {

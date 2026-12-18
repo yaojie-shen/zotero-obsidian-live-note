@@ -3,12 +3,27 @@ import { finish, importPattern } from "./persist";
 
 export const configFile =
   ".obsidian/plugins/obsidian-zotero-desktop-connector/data.json";
+export type ExportFormat = {
+  templatePath?: unknown;
+  outputPathTemplate?: unknown;
+  imageOutputPathTemplate?: unknown;
+};
+
+export function firstFormat(raw: string): ExportFormat | undefined {
+  const formats = JSON.parse(raw)?.exportFormats;
+  const entry = Array.isArray(formats) && formats[0];
+  if (entry && typeof entry === "object" && !Array.isArray(entry)) return entry;
+}
+
 // The connector template places unescaped metadata inside double quotes.
 // Repair only invalid, single-line quoted scalars (e.g. a title with quotes).
 // Refuse any remaining YAML error before creating images or touching the note.
 function validateFrontmatter(text: string) {
   const front = /^---\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(text);
-  if (front?.index !== 0) return text;
+  if (front?.index !== 0) {
+    if (/^---\r?\n/.test(text)) throw Error("Unclosed YAML frontmatter.");
+    return text;
+  }
   const check = (s: string) =>
     parse(s, { schema: "failsafe", maxAliasCount: 10 });
   try {

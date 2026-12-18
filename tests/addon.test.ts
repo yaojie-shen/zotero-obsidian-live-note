@@ -161,3 +161,17 @@ test("release host never registers a sidebar, iframe editor or custom tab", () =
   ])
     expect(zh[label]).toBeTruthy();
 });
+
+test("every export prompt and configuration error has a Chinese translation", () => {
+  const zh = JSON.parse(
+    readFileSync("addon/chrome/locale/zh-CN/native.json", "utf8"),
+  );
+  for (const p of ["src/native/export.ts", "src/native/catalog.ts"]) {
+    const messages = [
+      ...readFileSync(p, "utf8").matchAll(/msg\(\s*"([^"]+)"/g),
+    ];
+    expect(messages.length).toBeGreaterThan(0);
+    for (const [, message] of messages)
+      expect(zh[message], message).toBeTruthy();
+  }
+});

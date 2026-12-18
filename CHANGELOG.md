@@ -2,6 +2,8 @@
 
 ## 1.1.2
 
+- Read export paths from the first Zotero Integration format in the selected vault. Stop before writing when a required setting is missing or unsafe. Keep editing and navigation available.
+
 - Show the localized Obsidian title and alias on the first visible frame of a recognized native link. Keep Zotero’s Edit and Unlink controls and the original note HTML.
 - Reuse verified filenames for display and check the vault again before opening or exporting. Leave ordinary URLs alone and keep Zotero’s popup for ambiguous, missing or slow lookups.
 - Reload rules and discard pending work when the effective vault changes, including directories inherited from MarkDB.

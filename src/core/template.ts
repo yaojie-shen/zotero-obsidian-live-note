@@ -5,6 +5,7 @@ import { retained } from "./persist";
 
 export type Request = {
   source: string;
+  strictPath?: boolean;
   data: Record<string, unknown>;
   previous?: string;
 };
@@ -90,8 +91,11 @@ class PersistExtension implements nunjucks.Extension {
 // Only serialized data crosses the Gecko sandbox boundary. No file or web
 // loaders. Built-in replace uses RegExp.replace for r/.../ and all string hits.
 export function render(json: string) {
-  const { source, data, previous }: Request = JSON.parse(json);
-  const env = new nunjucks.Environment([], { autoescape: false });
+  const { source, data, previous, strictPath }: Request = JSON.parse(json);
+  const env = new nunjucks.Environment([], {
+    autoescape: false,
+    throwOnUndefined: !!strictPath,
+  });
   env.addFilter("filterby", filterby);
   env.addFilter("format", format);
   env.addExtension(

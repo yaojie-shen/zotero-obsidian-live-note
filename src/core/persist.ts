@@ -4,13 +4,12 @@ export const importPattern = /%% Import Date: (\S+) %%\s*$/;
 export function retained(text: string) {
   const blocks = new Map<string, string>();
   for (const [, name, body] of text.matchAll(persistPattern)) {
+    if (!name.trim() || name !== name.trim() || name.includes("%%"))
+      throw Error("Invalid persist block name.");
     if (blocks.has(name)) throw Error("Duplicate persist block: " + name);
     blocks.set(name, body);
   }
-  if (
-    (text.match(/%% (?:begin|end) .+? %%/gi)?.length || 0) !==
-    blocks.size * 2
-  )
+  if ((text.match(/%%\s*(?:begin|end)\s+/gi)?.length || 0) !== blocks.size * 2)
     throw Error(
       "Incomplete or nested persist markers. Repair them before syncing.",
     );
@@ -34,8 +33,13 @@ export function finish(rendered: string, previous?: string, now = new Date()) {
   const emitted = retained(rendered);
   const names = [...emitted.keys()];
   const shared = names.filter((key) => saved.has(key));
-  if (previous !== undefined && (!shared.length ||
-      shared.some((key,i) => key !== [...saved.keys()].filter(k=>emitted.has(k))[i])))
+  const existing = [...saved.keys()].filter((key) => emitted.has(key));
+  if (
+    previous !== undefined &&
+    (!shared.length ||
+      shared.some((key, i) => key !== existing[i]) ||
+      (names.length === 2 && shared.length !== 2))
+  )
     throw Error("Sync stopped. Check the names and order of protected blocks.");
   let result = rendered
     .replace(/\r?\n/g, eol)

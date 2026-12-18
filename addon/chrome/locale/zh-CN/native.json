@@ -1,5 +1,4 @@
 {
-  "Set the output path in Zotero Integration.": "请在 Zotero Integration 中设置输出路径。",
   "Check the absolute vault path.": "请检查 Vault 绝对路径",
   "Unsafe vault path.": "不安全的 Vault 路径",
   "Symlink blocked · ": "请移除符号链接 ",
@@ -21,9 +20,7 @@
   "Changes pending the next native save.": "子笔记有变动，下次原生保存时检查",
   "Parent unavailable.": "父条目不可用",
   "Duplicate citation key. Add Open in Zotero.": "库内引用键重复，请补充 Open in Zotero",
-  "Set the first export template in Zotero Integration.": "请在 Zotero Integration 的第一个导出格式中设置模板",
   "Check the image folder and citation key.": "请检查图片目录及引用键",
-  "Invalid image folder.": "无效图片目录",
   "Restore the missing image attachment or annotation in Zotero.": "缺少图片附件或批注，请在 Zotero 恢复原图",
   "Missing image · ": "找不到图片 ",
   ". Download the attachment or restore the cache.": "，请下载附件或恢复缓存",
@@ -66,7 +63,6 @@
   "No unique note found in this vault.": "当前 Vault 中没有唯一匹配的笔记。",
   "A matching note already exists. Use Open in Obsidian.": "匹配的笔记已存在。请选择「在 Obsidian 中打开」。",
   "A valid citation key is required.": "请设置有效的引用键。",
-  "Empty template.": "模板为空。",
   "Output file already exists.": "目标文件已存在。",
   "Already up to date · ": "已是最新 · ",
   "Create a new Markdown file from saved Zotero data?": "使用 Zotero 已保存的数据新建 Markdown 文件？",
@@ -75,5 +71,15 @@
   "Refresh Entire Note": "刷新整篇笔记",
   "Created · ": "已创建 · ",
   "Create Obsidian Note…": "创建 Obsidian 笔记…",
-  "Refresh Entire Note from Zotero…": "从 Zotero 刷新整篇笔记…"
+  "Refresh Entire Note from Zotero…": "从 Zotero 刷新整篇笔记…",
+  "Check the first export format in Zotero Integration and its settings file.": "请检查 Zotero Integration 的第一个导出格式及其设置文件。",
+  "Set a readable, nonempty template file in the first Zotero Integration format.": "请在 Zotero Integration 的第一个导出格式中指定可读取且非空的模板文件。",
+  "Set a valid image folder in the first Zotero Integration format.": "请在 Zotero Integration 的第一个导出格式中指定有效的图片目录。",
+  "Set a valid output file in the first Zotero Integration format.": "请在 Zotero Integration 的第一个导出格式中指定有效的输出文件。",
+  "Unsafe export path. Use a relative path inside the selected vault.": "导出路径不安全，请使用所选笔记库内的相对路径。",
+  "Check the output file and image folder for path conflicts in Zotero Integration.": "请检查 Zotero Integration 中的输出文件与图片目录是否存在路径冲突。",
+  "Choose a template separate from the exported note.": "请选择与导出笔记不同的模板文件。",
+  "Check the template frontmatter and protected blocks against the existing note.": "请对照现有笔记，检查模板的 YAML 属性和保护区块。",
+  "The export format or template changed. Review it and retry.": "导出格式或模板已变更，请核对后重试。",
+  "Check the syntax and fields of the selected Zotero Integration template.": "请检查所选 Zotero Integration 模板的语法和字段。"
 }

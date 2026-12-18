@@ -23,7 +23,8 @@ export function settings(get: (key: string) => any) {
   const root = pref<string>("sourcedir", "").replace(/\/+$/, "");
   return {
     root,
-    customFilter: pref<string>("filefilterstrategy","default") === "customfileregexp",
+    customFilter:
+      pref<string>("filefilterstrategy", "default") === "customfileregexp",
     filter: pattern(
       pref<string>("filefilterstrategy", "default") === "customfileregexp"
         ? pref<string>("filepattern", "")

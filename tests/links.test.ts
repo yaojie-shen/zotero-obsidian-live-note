@@ -62,13 +62,9 @@ test.each([
   expect(nativeLink(href, "See", cfg, rows)).toBeUndefined();
 });
 test("literal decoration preserves source offsets, skips embeds, escaped markup and bare aliases", () => {
-  const raw =
-    "裸 Demo [[Sample Topic|Demo]] and [[@paper]] ![[img]] \\[[raw]]";
+  const raw = "裸 Demo [[Sample Topic|Demo]] and [[@paper]] ![[img]] \\[[raw]]";
   const links = literals(raw);
-  expect(links.map(wikiText)).toEqual([
-    "[[Sample Topic|Demo]]",
-    "[[@paper]]",
-  ]);
+  expect(links.map(wikiText)).toEqual(["[[Sample Topic|Demo]]", "[[@paper]]"]);
   for (const link of links)
     expect(raw.slice(link.start, link.start + link.raw.length)).toBe(link.raw);
   expect(resolveNote(rows, "X")).toBeUndefined();

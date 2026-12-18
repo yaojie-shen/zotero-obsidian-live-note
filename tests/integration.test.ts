@@ -1,4 +1,3 @@
-
 import { expect, test, vi } from "vitest";
 import { configFile, fullNote } from "../src/core/integration";
 import { createRequire } from "node:module";
@@ -90,7 +89,8 @@ function mock(group = false) {
   const z = {
     Profile: { dir: "/profile" },
     Prefs: {
-      get: (name: string) => (name === "mdbc.sourcedir" ? "/v" : undefined),
+      get: (name: string): string | undefined =>
+        name === "mdbc.sourcedir" ? "/v" : undefined,
     },
     launchURL: vi.fn(),
     File: { pathToFile: (p: string) => ({ isSymlink: () => p === "/v/link" }) },
@@ -121,7 +121,7 @@ function fixture(group = false) {
     ],
     ["/cache/library/ANN12345.png", "image"],
   ]);
-  disk.set("/v/" + configFile, JSON.stringify({exportFormats: [format]}));
+  disk.set("/v/" + configFile, JSON.stringify({ exportFormats: [format] }));
   const io = {
     getChildren: async () =>
       [...disk.keys()].filter((k) => k.startsWith("/v/") && k.endsWith(".md")),
@@ -153,9 +153,9 @@ function fixture(group = false) {
         disk.set(to, disk.get(from)!);
       },
     ),
-    remove: async (p: string) => {
+    remove: vi.fn(async (p: string) => {
       disk.delete(p);
-    },
+    }),
   };
   const win = { document: createDocument(), TextEncoder, TextDecoder, crypto };
   const execute = exporter({ io, z, render, win, catalog: catalog(z, io) });
@@ -240,10 +240,7 @@ test("full refresh verifies a backup, keeps mixed persist bytes and rejects exte
   await run("create");
   const previous = disk
     .get(path)!
-    .replace(
-      "%% begin omega %%",
-      "%% begin omega %%private\r\n$1",
-    );
+    .replace("%% begin omega %%", "%% begin omega %%private\r\n$1");
   disk.set(path, previous);
   fields.title = "Revised";
   z.Prompt.confirm.mockReturnValueOnce(1);
@@ -348,4 +345,328 @@ test("plain dollar math and grouped annotation links survive conversion", () => 
   ).toContain(
     "$a_i + b_j$ text [Go to annotation](zotero://open-pdf/groups/456/items/ATT?page=8&annotation=IMG)",
   );
+});
+
+type Setup = ReturnType<typeof fixture>;
+const connector = "/v/" + configFile;
+function configure(f: Setup, first: unknown) {
+  f.disk.set(connector, JSON.stringify({ exportFormats: [first, format] }));
+}
+function child(f: Setup, text: string) {
+  (f.children[1] as { getNote: () => string }).getNote = () => text;
+}
+function noWrites(f: Setup) {
+  for (const op of [
+    f.io.write,
+    f.io.writeUTF8,
+    f.io.makeDirectory,
+    f.io.copy,
+    f.io.move,
+    f.io.remove,
+  ])
+    expect(op).not.toHaveBeenCalled();
+}
+function resetWrites(f: Setup) {
+  for (const op of [
+    f.io.write,
+    f.io.writeUTF8,
+    f.io.makeDirectory,
+    f.io.copy,
+    f.io.move,
+    f.io.remove,
+  ])
+    op.mockClear();
+}
+const layouts = [
+  {
+    fmt: format,
+    file: path,
+    image: "/v/blue/media/paper/ANN12345.png",
+    first: "alpha",
+    last: "omega",
+  },
+  {
+    fmt: {
+      templatePath: "delta.md",
+      outputPathTemplate: "other/set/record-{{citekey}}",
+      imageOutputPathTemplate: "photos/{{itemType}}/tiny",
+    },
+    file: "/v/other/set/record-paper.md",
+    image: "/v/photos/preprint/tiny/ANN12345.png",
+    first: "left",
+    last: "right",
+  },
+];
+test.each(layouts)(
+  "create, verify, save and refresh $file without moving it",
+  async ({ fmt, file, image, first, last }) => {
+    const f = fixture();
+    const source = f.disk
+      .get("/v/" + template)!
+      .replaceAll("alpha", first)
+      .replaceAll("omega", last);
+    f.disk.delete("/v/" + template);
+    f.disk.set("/v/" + fmt.templatePath, source);
+    configure(f, fmt);
+    const raw = f.disk.get(connector);
+    await f.run("create");
+    expect(f.disk.get(connector)).toBe(raw);
+    expect(f.disk.get(image)).toBe("image");
+    const original = f.disk.get(file)!;
+    expect(original).toContain("Another child");
+    expect(original).toContain("![[" + image.slice(3) + "]]");
+    const mark = "%% begin " + last + " %%";
+    const current = original.replace(mark, () => mark + "custom\n$&");
+    f.disk.set(file, current);
+    const { outputPathTemplate, ...rest } = fmt;
+    configure(f, rest);
+    resetWrites(f);
+    expect(await f.run("check")).toContain("Verified");
+    noWrites(f);
+    child(f, html.replace("Sample", "Changed"));
+    expect(await f.run("save")).toContain("Exported");
+    const after = f.disk.get(file)!;
+    expect(after).toBe(current.replace("## Sample", "## Changed"));
+    expect(retained(after)).toEqual(retained(current));
+    f.fields.title = "New title";
+    configure(f, { ...fmt, outputPathTemplate: "elsewhere.md" });
+    await f.run("refresh");
+    expect(f.disk.get(file)).toContain("New title");
+    expect(f.disk.has("/v/elsewhere.md")).toBe(false);
+    expect(retained(f.disk.get(file)!)).toEqual(retained(current));
+    expect(f.io.copy).not.toHaveBeenCalled();
+    expect(f.disk.get("/v/" + fmt.templatePath)).toBe(source);
+  },
+);
+
+test.each([
+  undefined,
+  "",
+  "{",
+  "null",
+  "[]",
+  "{}",
+  '{"exportFormats":{"0":{}}}',
+  '{"exportFormats":[]}',
+  '{"exportFormats":[null,{}]}',
+  '{"exportFormats":[false]}',
+  '{"exportFormats":[[]]}',
+])("missing or invalid settings %j leave all writes disabled", async (raw) => {
+  const f = fixture();
+  if (raw === undefined) f.disk.delete(connector);
+  else f.disk.set(connector, raw);
+  await expect(f.run("create")).rejects.toThrow("first export format");
+  f.disk.set(path, "[Open in Zotero](zotero://select/library/items/AB123456)");
+  await f.run("open");
+  expect(f.z.launchURL).toHaveBeenCalledOnce();
+  for (const action of ["check", "save", "refresh"] as const)
+    await expect(f.run(action)).rejects.toThrow("first export format");
+  noWrites(f);
+  expect(f.z.Prompt.confirm).not.toHaveBeenCalled();
+});
+test.each(["templatePath", "outputPathTemplate", "imageOutputPathTemplate"])(
+  "invalid first-format %s cannot fall back to the second",
+  async (key) => {
+    for (const bad of [
+      null,
+      undefined,
+      0,
+      true,
+      [],
+      {},
+      "",
+      "  ",
+      "../bad",
+      "/absolute",
+      "link/x",
+      "x//y",
+      "a/ /b",
+      "d/../../e",
+      "file:///tmp",
+      "%2e%2e/x",
+      "x\\bad",
+      "bad\u0000x",
+      "{{ missing }}/name",
+      "{{",
+      "   /a",
+    ]) {
+      const f = fixture();
+      configure(f, { ...format, [key]: bad });
+      await expect(f.run("create")).rejects.toThrow(
+        /Zotero Integration|Unsafe|Symlink/,
+      );
+      noWrites(f);
+      expect(f.z.Prompt.confirm).not.toHaveBeenCalled();
+    }
+  },
+);
+test.each(["", "  ", "{% for %}", "{{ bad | absent }}", "%% begin one %%"])(
+  "an unusable template cannot stage images or files (%s)",
+  async (source) => {
+    const f = fixture();
+    f.disk.set("/v/" + template, source);
+    await expect(f.run("create")).rejects.toThrow(/template|protected block/);
+    noWrites(f);
+  },
+);
+test("text-only exports use only the fields the action needs", async () => {
+  const f = fixture();
+  child(f, "<p>Initial</p>");
+  configure(f, { templatePath: template });
+  await expect(f.run("create")).rejects.toThrow("output file");
+  noWrites(f);
+  configure(f, {
+    templatePath: template,
+    outputPathTemplate: format.outputPathTemplate,
+  });
+  await f.run("create");
+  configure(f, {
+    templatePath: template,
+    outputPathTemplate: 42,
+    imageOutputPathTemplate: null,
+  });
+  f.fields.title = "Text only";
+  await f.run("refresh");
+  expect(f.disk.get(path)).toContain("Text only");
+  child(f, "<p>Automatic</p>");
+  await f.run("save");
+  expect(f.disk.get(path)).toContain("Automatic");
+  expect(f.io.copy).not.toHaveBeenCalled();
+});
+test("an image added later requires an explicit folder before backup or write", async () => {
+  const f = fixture();
+  child(f, "<p>Initial</p>");
+  await f.run("create");
+  resetWrites(f);
+  const previous = f.disk.get(path);
+  child(f, html);
+  configure(f, { templatePath: template });
+  for (const a of ["refresh", "save", "check"] as const)
+    await expect(f.run(a)).rejects.toThrow("image folder");
+  noWrites(f);
+  expect(f.disk.get(path)).toBe(previous);
+  configure(f, {
+    templatePath: template,
+    imageOutputPathTemplate: "delta/assets",
+  });
+  await f.run("save");
+  expect(f.disk.get("/v/delta/assets/ANN12345.png")).toBe("image");
+});
+test("a second unavailable image prevents all copies", async () => {
+  const f = fixture();
+  const broken = html.replace("ANN12345", "BAD99999");
+  child(f, html + broken);
+  await expect(f.run("create")).rejects.toThrow(/missing image/i);
+  noWrites(f);
+});
+test("conflicting output file and image directory paths fail before mkdir", async () => {
+  for (const folder of ["blue/out/paper.md/sub", "blue/layout.md/folder"]) {
+    const f = fixture();
+    configure(f, { ...format, imageOutputPathTemplate: folder });
+    await expect(f.run("create")).rejects.toThrow("path conflicts");
+    noWrites(f);
+  }
+});
+test("changing the format, template or vault during confirmation cancels creation", async () => {
+  for (const key of ["format", "template", "vault"]) {
+    const f = fixture();
+    f.z.Prompt.confirm.mockImplementationOnce(() => {
+      if (key === "format")
+        configure(f, { ...format, outputPathTemplate: "changed.md" });
+      if (key === "template") f.disk.set("/v/" + template, "updated");
+      if (key === "vault") f.z.Prefs.get = () => "/other";
+      return 0;
+    });
+    if (key === "vault") expect(await f.run("create")).toBe("");
+    else await expect(f.run("create")).rejects.toThrow("changed");
+    noWrites(f);
+  }
+});
+test("different names or order cannot authorize writes against an existing note", async () => {
+  const f = fixture();
+  await f.run("create");
+  resetWrites(f);
+  const saved = f.disk.get("/v/" + template)!;
+  for (const edited of [
+    saved.replaceAll("alpha", "beta"),
+    saved
+      .replaceAll("alpha", "other")
+      .replaceAll("omega", "alpha")
+      .replaceAll("other", "omega"),
+  ]) {
+    f.disk.set("/v/" + template, edited);
+    for (const a of ["refresh", "save", "check"] as const)
+      await expect(f.run(a)).rejects.toThrow("protected block");
+    noWrites(f);
+  }
+});
+test("quoted titles are valid YAML and remain literal in the body", async () => {
+  const f = fixture();
+  f.fields.title = 'An "example" title';
+  f.disk.set(
+    "/v/" + template,
+    '---\ntitle: "{{title}}"\n---\n' + f.disk.get("/v/" + template),
+  );
+  await f.run("create");
+  const text = f.disk.get(path)!;
+  expect(text).toContain("title: " + JSON.stringify(f.fields.title));
+  expect(text).toContain(f.fields.title + " [Open in Zotero]");
+});
+
+test("missing template files, broken config links and invalid frontmatter create no output", async () => {
+  for (const problem of ["missing", "link", "yaml", "bad syntax"]) {
+    const f = fixture();
+    if (problem === "missing") f.disk.delete("/v/" + template);
+    if (problem === "link")
+      f.z.File.pathToFile = (p: string) => ({
+        isSymlink: () => p === connector,
+      });
+    if (problem === "yaml")
+      f.disk.set(
+        "/v/" + template,
+        "---\ntitle: value\n" + f.disk.get("/v/" + template),
+      );
+    if (problem === "bad syntax") f.disk.set("/v/" + template, "{% broken %}");
+    await expect(f.run("create")).rejects.toThrow(
+      /template|Symlink|frontmatter/,
+    );
+    noWrites(f);
+  }
+});
+
+test("configuration changes after a successful export cannot redirect a matched note", async () => {
+  const f = fixture();
+  await f.run("create");
+  const original = f.disk.get(path);
+  resetWrites(f);
+  f.fields.title = "Changed";
+  for (const action of ["refresh", "check", "save"] as const) {
+    for (const bad of [
+      null,
+      { templatePath: false },
+      { ...format, templatePath: "/absolute" },
+      { ...format, imageOutputPathTemplate: "link/unsafe" },
+    ]) {
+      configure(f, bad);
+      await expect(f.run(action)).rejects.toThrow(/format|Unsafe|Symlink/);
+    }
+  }
+  noWrites(f);
+  expect(f.disk.get(path)).toBe(original);
+});
+
+test("a configured custom matcher still restricts qualified links", async () => {
+  const f = fixture();
+  await f.run("create");
+  const prev = f.z.Prefs.get;
+  f.z.Prefs.get = (k: string) =>
+    k === "mdbc.filefilterstrategy"
+      ? "customfileregexp"
+      : k === "mdbc.filepattern"
+        ? "^other"
+        : prev(k);
+  resetWrites(f);
+  await expect(f.run("open")).rejects.toThrow(/No match/);
+  await expect(f.run("save")).rejects.toThrow(/No match/);
+  noWrites(f);
 });

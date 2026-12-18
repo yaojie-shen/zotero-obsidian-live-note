@@ -42,7 +42,12 @@ test("a strict export check primes display even without a parent match, but neve
   vi.useFakeTimers();
   const { z, files, io } = fixture();
   await expect(
-    files.match({ ...config(z), customFilter: true, filter: /^other/ }, "library/ABCDEFGH", "", []),
+    files.match(
+      { ...config(z), customFilter: true, filter: /^other/ },
+      "library/ABCDEFGH",
+      "",
+      [],
+    ),
   ).rejects.toThrow();
   expect(files.displayReferences()).toEqual(rows);
   expect(io.getChildren).toHaveBeenCalledTimes(1);
