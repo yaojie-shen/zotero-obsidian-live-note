@@ -433,28 +433,50 @@ html.olv-style #editor-container .editor .editor-core {
   font-size: 0.72em;
   line-height: 0;
 }
-.primary-editor .olv-fold {
-  float: inline-end;
-  color: inherit;
-  background: none;
-  border: 0;
-  font-size: inherit;
+/* Keep both hit areas on the first title line, even when the text wraps. */
+.primary-editor :is(.olv-type, .olv-fold) {
+  all: unset;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 1.7em;
   height: 1.7em;
-  padding: 0;
   cursor: pointer;
+}
+.primary-editor .olv-type {
+  /* Preserve the original inline footprint and baseline. Raise only the
+     control, so the first line and the following blocks stay in place. */
+  margin-block: -0.15em;
+  margin-inline: -0.31em 0.11em;
+  vertical-align: -0.36em;
+  inset-block-start: -0.2em;
+}
+.primary-editor .olv-fold {
+  float: inline-end;
 }
 .primary-editor .olv-fold::before {
   content: "";
-  display: inline-block;
-  width: 0.45em;
-  height: 0.45em;
-  border-right: 2px solid;
-  border-bottom: 2px solid;
-  transform: rotate(-45deg);
+  width: 1.1em;
+  height: 1.1em;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 9l6 6 6-6' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center/contain no-repeat;
 }
-.primary-editor .olv-fold[aria-expanded="true"]::before {
-  transform: rotate(45deg) translate(-20%, -20%);
+.primary-editor .olv-fold[aria-expanded="false"]::before {
+  transform: rotate(-90deg);
+}
+.primary-editor :is(.olv-type, .olv-fold):is(:hover, :focus-visible)::after,
+.primary-editor .olv-type[aria-expanded]::after {
+  content: "";
+  position: absolute;
+  inset: 0.15em;
+  border-radius: 0.34em;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  pointer-events: none;
+}
+.primary-editor :is(.olv-type, .olv-fold):focus-visible::after {
+  outline: 2px solid currentColor;
 }
 .primary-editor
   .olv-callout:has(> .olv-title > .olv-fold[aria-expanded="false"])
@@ -468,11 +490,6 @@ html.olv-style #editor-container .editor .editor-core {
   font-weight: normal;
   color: CanvasText;
 }
-.primary-editor .olv-fold:focus-visible {
-  outline: 2px solid currentColor;
-  border-radius: 4px;
-}
-
 .primary-editor .olv-title .olv-label {
   position: absolute;
   pointer-events: none;
@@ -481,25 +498,6 @@ html.olv-style #editor-container .editor .editor-core {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-.primary-editor .olv-type {
-  all: unset;
-  display: inline-flex;
-  width: 1.4em;
-  height: 1.4em;
-  margin-inline: -0.16em 0.26em;
-  vertical-align: -0.36em;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  border-radius: 4px;
-}
-.primary-editor .olv-type:is(:hover, [aria-expanded]),
-.primary-editor .olv-fold:hover {
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
-.primary-editor .olv-type:focus-visible {
-  outline: 2px solid currentColor;
 }
 .primary-editor .olv-type::before,
 .olv-symbol-icon::before {

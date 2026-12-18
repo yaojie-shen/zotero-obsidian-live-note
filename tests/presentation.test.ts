@@ -418,3 +418,20 @@ test("raw math source offsets distinguish composition runs without restyling wik
   for (const run of runs)
     expect(run.attrs["data-olv-offset"]).toBe(String(run.from));
 });
+
+test("callout controls share a first-line hit area and centered hover and focus treatments", () => {
+  const css = readFileSync("addon/chrome/content/native.css", "utf8");
+  const shared =
+    /\.primary-editor :is\(\.olv-type, \.olv-fold\)\s*\{([^}]*)\}/.exec(
+      css,
+    )?.[1];
+  expect(shared).toContain("align-items: center");
+  expect(shared).toContain("justify-content: center");
+  expect(shared).toContain("width: 1.7em");
+  expect(shared).toContain("height: 1.7em");
+  expect(css).toContain('.olv-fold[aria-expanded="false"]::before');
+  expect(css).toContain(
+    ":is(.olv-type, .olv-fold):is(:hover, :focus-visible)::after",
+  );
+  expect(css).toContain(":is(.olv-type, .olv-fold):focus-visible::after");
+});
