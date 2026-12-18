@@ -1036,7 +1036,10 @@ function liveInput() {
   const frames: Function[] = [];
   w.requestAnimationFrame = (fn: Function) => frames.push(fn);
   const log = vi.fn();
-  const catalog = { configured: () => true, entries: vi.fn(async () => []) };
+  const catalog = {
+    configured: () => true,
+    entries: vi.fn(async (): Promise<unknown[]> => []),
+  };
   const unbind = bindInput(
     doc,
     catalog as any,
@@ -1087,6 +1090,54 @@ test.each(["frame", "input", "focusout", "movement", "unbind"])(
       expect(e.menu()?.textContent).toContain("Vault link");
     else expect(e.menu()).toBeNull();
     expect(e.view.dispatch).not.toHaveBeenCalled();
+    e.unbind();
+  },
+);
+
+test.each([
+  ["ence]] then [[Hill]]", "Ridge|Peak", 9],
+  ["ence|Old name]] tail", "Ridge", 9],
+  ["|Old name]]", "Ridge", 5],
+  ["]] tail", "Ridge|Peak", 5],
+  ["] tail", "[[Ridge|Peak]]", 6],
+  [" tail", "[[Ridge|Peak]]", 5],
+  [" [[Hill]]", "[[Ridge|Peak]]", 5],
+  ["\uFFFC]]", "[[Ridge|Peak]]", 5],
+] as const)(
+  "wiki completion respects the suffix %j",
+  async (after, value, end) => {
+    vi.useFakeTimers();
+    const e = liveInput();
+    e.setText("[[Pe");
+    const { doc, tr, selection } = e.view.state;
+    selection.$from.parent.textBetween = (a, b) => ("[[Pe" + after).slice(a, b);
+    doc.textBetween = (a = 5, b = 5) => after.slice(a - 5, b - 5);
+    e.catalog.entries.mockResolvedValue([
+      { name: "Ridge", aliases: ["Peak"], rel: "Ridge", search: "ridge peak" },
+    ]);
+    e.doc.defaultView.Element.prototype.scrollIntoView = vi.fn();
+    tr.insertText.mockReturnValue(tr);
+    const create = vi.fn();
+    Object.assign(selection, { constructor: { create } });
+    Object.assign(tr, { doc, setSelection: vi.fn() });
+    e.emit("input");
+    await vi.runAllTimersAsync();
+    expect(e.emit("keydown", { key: "Tab" })).toBe(true);
+    expect(tr.insertText).toHaveBeenCalledWith(
+      value,
+      value.startsWith("[[") ? 1 : 3,
+      end,
+    );
+    expect(tr.setMeta).toHaveBeenCalledWith("closeHistory$", true);
+    const result = after.includes("Old name")
+      ? "[[Ridge|Old name]]"
+      : "[[Ridge|Peak]]";
+    expect(create).toHaveBeenCalledWith(
+      doc,
+      result.length + 1,
+      result.length + 1,
+    );
+    expect(e.view.dispatch).toHaveBeenCalledTimes(1);
     e.unbind();
   },
 );

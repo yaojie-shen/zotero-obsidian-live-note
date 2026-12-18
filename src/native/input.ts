@@ -138,10 +138,8 @@ export function bindInput(
     end: number,
     text: string,
     stops: Stop[] = [],
-    separateHistory = false,
   ) {
     const tr = p.view.state.tr.insertText(text, start, end);
-    if (separateHistory) tr.setMeta("closeHistory$", true);
     const targets = stops.map((s) => ({
       ...s,
       start: s.start + start,
@@ -341,20 +339,24 @@ export function bindInput(
     if (!m) return;
     const paper = m[1].startsWith("@");
     if (!enabled(paper ? "papers" : "links")) return;
+    // Only a matching closer proves that text to the right is part of
+    // this target. Otherwise keep ordinary prose after a partial query.
+    const closed =
+      /^[^\[\]|\r\n\0\uFFFC]*((?:\|[^\[\]\r\n\0\uFFFC]*)?\]\])/.exec(p.after);
+    const suffix = closed?.[0] ?? (p.after.startsWith("]") ? "]" : "");
     const start = p.from - m[0].length,
-      end = p.to + (/^\]{1,2}/.exec(p.after)?.[0].length || 0);
+      end = p.to + suffix.length;
     // textBetween may descend into an inline atom containing brackets.
-    // Only consume closing brackets that are real text at these offsets.
     if (
       protectedRange(p, start, end) ||
-      (end > p.to &&
-        p.model.textBetween(p.to, end, "\n", "\uFFFC") !==
-          p.after.slice(0, end - p.to))
+      (suffix && p.model.textBetween(p.to, end, "\n", "\uFFFC") !== suffix)
     )
       return;
     return {
       start,
       end,
+      suffix,
+      keep: closed?.[1] ?? "",
       paper,
       q: m[1].slice(paper ? 1 : 0),
     };
@@ -364,8 +366,18 @@ export function bindInput(
     const p = current(),
       link = p && wiki(p),
       value = choices[i]?.value;
-    if (p && link && value && signature === JSON.stringify(link))
-      replace(p, link.start, link.end, value, [], true);
+    if (p && link && value && signature === JSON.stringify(link)) {
+      // Keep existing delimiters and alias in the model, including their
+      // native marks. A suggestion's alias only fills a missing one.
+      const { start, end, keep } = link;
+      const from = keep ? start + 2 : start;
+      let text = keep ? value.slice(2, -2) : value;
+      if (keep.startsWith("|")) text = text.split("|")[0];
+      const tr = p.view.state.tr.insertText(text, from, end - keep.length);
+      tr.setMeta("closeHistory$", true);
+      textSelect(tr, p, from + text.length + keep.length);
+      p.view.dispatch(tr.scrollIntoView());
+    }
     close();
   }
   function draw() {

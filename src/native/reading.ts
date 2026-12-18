@@ -284,7 +284,13 @@ export function bindReading(
       s?.anchorOffset !== raw.textContent?.length
     )
       reveal(el.dataset.start);
-    else if (el.dataset.start !== exposed) reveal();
+    // A completion can move directly from the exposed target to the
+    // outside of the same link without ever leaving its decorations.
+    else if (
+      el.dataset.start !== exposed ||
+      (raw?.textContent === "]]" && s?.anchorOffset === 2)
+    )
+      reveal();
   }
   function openLiteral(el: HTMLElement) {
     const link = literals(el.dataset.source || "")[0];
