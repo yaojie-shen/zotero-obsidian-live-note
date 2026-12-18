@@ -2070,3 +2070,74 @@ test.each(["create", "refresh"] as const)(
     expect(f.disk).toEqual(before);
   },
 );
+
+test.each(["property", "select URI", "repeated definition"])(
+  "%s can veto fallback and late duplication without selecting a file",
+  async (kind) => {
+    for (const group of [false, true]) {
+      const make = (f: Setup) => {
+        const get = f.z.Prefs.get;
+        if (kind === "property")
+          f.z.Prefs.get = (k) =>
+            k === "mdbc.matchstrategy"
+              ? "zotitemkey"
+              : k === "mdbc.zotkeyregexp"
+                ? "identifier: ([A-Z0-9]+)"
+                : get(k);
+        return withLibraries(f, group);
+      };
+      const header = (own: boolean) => {
+        const key = own ? "AB123456" : "ZX987654";
+        const uri =
+          "zotero://select/" +
+          (own === group ? "groups/222" : "library") +
+          "/items/" +
+          key;
+        if (kind === "repeated definition")
+          return "[src]: https://example.org\n[SRC]: " + uri;
+        return (
+          "---\n" +
+          (own ? "" : "citekey: paper\n") +
+          (kind === "property" ? "identifier: " + key : "source: " + uri) +
+          "\n---\nSource"
+        );
+      };
+      const f = make(fixture(group));
+      child(f, "<p>Initial</p>");
+      Object.assign(f.children[2]!, { deleted: true });
+      f.disk.set(named, identityFile(header(false), "Initial"));
+      const before = new Map(f.disk);
+      for (const a of ["open", "check", "refresh"] as const)
+        await expect(f.run(a)).rejects.toThrow();
+      child(f, "<p>First</p>");
+      await expect(f.run("save")).rejects.toThrow();
+      const g = make(coldCopy(f, group));
+      child(g, "<p>Cold</p>");
+      await expect(g.run("save")).rejects.toThrow();
+      for (const t of [f, g]) {
+        noWrites(t);
+        expect(t.z.launchURL).not.toHaveBeenCalled();
+        expect(t.disk).toEqual(before);
+      }
+      for (const action of ["create", "refresh"] as const) {
+        const t = make(fixture(group));
+        if (action === "refresh")
+          t.disk.set(
+            named,
+            identityFile("---\ncitekey: paper\n---\nSource", "Initial"),
+          );
+        const initial = new Map(t.disk),
+          duplicate = identityFile(header(true), "Initial");
+        t.z.Prompt.confirm.mockImplementationOnce(() => {
+          t.disk.set(qualified, duplicate);
+          return 0;
+        });
+        await expect(t.run(action)).rejects.toThrow();
+        expect(t.z.Prompt.confirm).toHaveBeenCalledOnce();
+        initial.set(qualified, duplicate);
+        noWrites(t);
+        expect(t.disk).toEqual(initial);
+      }
+    }
+  },
+);

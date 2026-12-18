@@ -43,7 +43,11 @@ function list(x: unknown): string[] {
 // thematic breaks and fence boundaries have their CommonMark meaning.
 // No HTML is rendered. Only actual link tokens can assert an identity.
 const maxNesting = 100;
-const markdown = new MarkdownIt("commonmark", { maxNesting });
+// Keep every definition, including later definitions shadowed by the
+// first label. None of them can grant authority to an inline link.
+const markdown = new MarkdownIt("commonmark", { maxNesting }).disable(
+  "strip_references",
+);
 const qualified =
   /^zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})$/;
 // In the pinned parser, link_open is emitted while the label is being
@@ -97,6 +101,7 @@ function inspect(body: string, includeQuotes: boolean) {
     readable: string[] = [];
   let quotes = 0,
     header = true;
+  let lines: string[] | undefined;
   for (const block of markdown.parse(body, {})) {
     // At the parser's depth limit descendants may be missing. Never turn
     // a partial parse into a filename fallback or a missing-file result.
@@ -104,6 +109,12 @@ function inspect(body: string, includeQuotes: boolean) {
       throw Error(msg("Check Open in Zotero, library and citation key."));
     if (block.type === "blockquote_open") quotes++;
     if (block.type === "blockquote_close") quotes--;
+    if (header && block.type === "reference_definition" && block.map) {
+      lines ??= body.split(/\r\n?|\n/);
+      const raw = lines.slice(block.map[0], block.map[1]).join("\n");
+      const definition = conflictURI(markdown.utils.unescapeAll(raw));
+      if (/zotero:\/\/select\//i.test(definition)) anchors.push(definition);
+    }
     if (header && block.type === "html_block")
       anchors.push(...anchorTargets(block.content));
     if (block.type !== "inline" || (!includeQuotes && quotes)) continue;
@@ -207,13 +218,31 @@ export function record(c: Config, path: string, text: string) {
   const rel = path.slice(c.root.length + 1, -3),
     name = rel.split("/").pop()!,
     match = c.filter.exec(name + ".md");
-  const { props, body, invalid } = metadata(text.replace(/^\uFEFF/, ""));
+  const document = text.replace(/^\uFEFF/, "");
+  const { props, body, invalid } = metadata(document);
+  // These are conflict signals only. Never promote YAML examples, item
+  // fields or select URLs to a positive MarkDB or Markdown identity.
+  const properties = Object.values(props).flatMap(list);
+  const yamlKeys = new Set<string>();
+  if (c.strategy === "zotitemkey") {
+    const front = document.slice(0, document.length - body.length);
+    for (const hit of front.matchAll(c.zot))
+      if (hit[1] && (invalid || properties.includes(hit[1])))
+        yamlKeys.add(hit[1]);
+    // Quoting a scalar must not conceal a conflict. Parsed values are
+    // used only to refuse a match, never to authorize one.
+    for (const [field, raw] of Object.entries(props))
+      for (const value of list(raw))
+        for (const hit of (field + ": " + value).matchAll(c.zot))
+          if (hit[1] === value && value) yamlKeys.add(value);
+  }
   const fields = [...new Set([c.keyword, "citekey"])]
     .filter((k) => Object.hasOwn(props, k))
     .map((k) => props[k]);
   const values = [...new Set(fields.flatMap(list))];
   const ambiguousKey =
     invalid ||
+    yamlKeys.size > 0 ||
     values.length > 1 ||
     fields.some((v) => typeof v !== "string" || !v || v !== v.trim());
   const explicit = ambiguousKey ? "" : values[0] || "";
@@ -221,6 +250,10 @@ export function record(c: Config, path: string, text: string) {
   const inferred = c.strategy === "citekeyregexp" ? filename : "";
   const keys = [...new Set([...values, inferred].filter(Boolean))];
   const { visible, links, anchors, readable } = inspect(body, true);
+  for (const value of properties) {
+    if (/^zotero:\/\/select\//i.test(value.trim()))
+      anchors.push(conflictURI(value.trim()));
+  }
   const labels = visible.match(/\[open\s+in\s+zotero\]/gi) || [];
   const header = visible.split(/%% begin .+? %%/i, 1)[0];
   const legacy =
@@ -256,8 +289,14 @@ export function record(c: Config, path: string, text: string) {
     eligible:
       !!match ||
       (!c.customFilter &&
-        !!(references.length || values.length || legacy.length)),
+        !!(
+          references.length ||
+          yamlKeys.size ||
+          values.length ||
+          legacy.length
+        )),
     explicit,
+    yamlKeys,
     filename,
     ambiguousKey,
     ambiguousURI,
@@ -288,7 +327,14 @@ export function choose(entries: Entry[], identity: string, cite: string) {
   entries = entries.filter((e) => e.eligible);
   // A visible but malformed reference to this item is evidence of a
   // possible duplicate, even if its filename cannot supply a citation key.
-  if (entries.some((e) => e.references.includes(identity) && e.ambiguousURI))
+  const itemKey = identity.split("/").pop()!;
+  if (
+    entries.some(
+      (e) =>
+        e.yamlKeys.has(itemKey) ||
+        (e.references.includes(identity) && e.ambiguousURI),
+    )
+  )
     throw Error(msg("Check Open in Zotero, library and citation key."));
   const exact = entries.filter((e) => e.links.includes(identity));
   // Even when filename matching is disabled, a conflicting named note
@@ -303,7 +349,6 @@ export function choose(entries: Entry[], identity: string, cite: string) {
     )
   )
     throw Error(msg("Check Open in Zotero, library and citation key."));
-  const itemKey = identity.split("/").pop()!;
   // A second source match can appear during confirmation. It cannot
   // displace a qualified link or silently become another export target.
   const candidates = exact.length

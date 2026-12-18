@@ -497,3 +497,37 @@ test("encoded HTML destinations block a duplicate without supplying identity", (
   expect(e.links).toEqual([]);
   expect(() => choose([entry("@paper"), e], identity, "paper")).toThrow();
 });
+
+test("unused definitions and YAML are vetoes only, and literal examples remain inert", () => {
+  const uri = "zotero://select/library/items/ABCD1234";
+  for (const s of [
+    "[ref]: " + uri,
+    "[ref]: https://example.org\n[REF]: <" + uri + ">",
+    "---\nsource: '" + uri + "'\n---\n",
+  ]) {
+    const e = entry("document", s);
+    expect(e.links).toEqual([]);
+    expect(() => choose([e, entry("@paper")], identity, "paper")).toThrow();
+  }
+  const expression = "identifier: ([A-Z0-9]+)";
+  const e = markEntry("---\nidentifier: ABCD1234\n---\nDocument", expression);
+  expect(e.legacy).toEqual([]);
+  expect(() => choose([e], identity, "paper")).toThrow();
+  expect(() => choose([e, entry("@paper")], identity, "paper")).toThrow();
+  for (const s of [
+    "~~~md\n[ref]: " + uri + "\n~~~",
+    "    [ref]: " + uri,
+    "---\ntitle: 'Example " + uri + "'\n---\n",
+    "[ref]: https://example.org",
+  ])
+    expect(choose([entry("@paper", s)], identity, "paper").fallback).toBe(true);
+});
+
+test("quoting a configured YAML identifier keeps its conflict visible", () => {
+  const row = markEntry(
+    '---\ncitekey: paper\nidentifier: "ZX987654"\n---\nSource',
+    "identifier: ([A-Z0-9]+)",
+  );
+  expect(row.legacy).toEqual([]);
+  expect(() => choose([row], identity, "paper")).toThrow();
+});
