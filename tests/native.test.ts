@@ -634,3 +634,68 @@ test("normalized URLs and literal capture syntax can only veto a competing fallb
     ).toThrow();
   }
 });
+
+test.each([
+  [
+    "Item ID: [ABCD1234](URL)",
+    "Item ID: \\[([A-Z0-9]{8})\\]\\(https://example[.]org/items/\\1\\)",
+  ],
+  ["[identifier: ABCD1234](URL 'Source')", "identifier: ([A-Z0-9]{8})"],
+  [
+    "[identifier: ABCD1234][source]\n\n[source]: URL",
+    "identifier: ([A-Z0-9]{8})",
+  ],
+  ['<a href="URL">identifier: ABCD1234</a>', "identifier: ([A-Z0-9]{8})"],
+  [
+    '<div><a href="URL"><b>identifier: ABCD1234</b></a></div>',
+    "identifier: ([A-Z0-9]{8})",
+  ],
+])(
+  "only conflict evidence comes from a label corroborated by its destination: %s",
+  (form, pattern) => {
+    const sample = form.replace("URL", itemURL);
+    const e = markEntry(sample, pattern);
+    expect(e.legacy).toEqual([]);
+    expect(e.destinationKeys.has("ABCD1234")).toBe(true);
+    expect(() => choose([e], identity, "paper")).toThrow();
+    expect(() => choose([e, entry("@paper")], identity, "paper")).toThrow();
+    const example = markEntry("~~~\n" + sample + "\n~~~", pattern);
+    expect(choose([example, entry("@paper")], identity, "paper").fallback).toBe(
+      true,
+    );
+  },
+);
+test("labels cannot borrow corroboration from unrelated links or titles", () => {
+  const pattern = "identifier: ([A-Z0-9]{8})";
+  for (const s of [
+    '[identifier: ABCD1234](https://example.org "ABCD1234") [other](' +
+      itemURL +
+      ")",
+    '<a href="https://example.org">identifier: ABCD1234</a> <a href="' +
+      itemURL +
+      '">other</a>',
+    '<div><a href="https://example.org">identifier: ABCD1234</a> <a href="' +
+      itemURL +
+      '">other</a></div>',
+    "[source](" + itemURL + ' "identifier: ABCD1234")',
+  ]) {
+    const e = markEntry(s, pattern);
+    expect(e.legacy).toEqual([]);
+    expect(e.destinationKeys.size).toBe(0);
+    expect(choose([e, entry("@paper")], identity, "paper").fallback).toBe(true);
+  }
+});
+test.each([
+  "https://example[.]org/open[?]source=zotero&item=([A-Z0-9]+)",
+  "https://example[.]org/open[?]source=zotero&amp;item=([A-Z0-9]+)",
+])("HTML source and decoded href are veto-only for %s", (pattern) => {
+  const href = "https://example.org/open?source=zotero&amp;item=ABCD1234";
+  for (const body of [
+    '<a href="' + href + '">Source</a>',
+    "<div><a href='" + href + "'>Source</a></div>",
+  ]) {
+    const e = markEntry(body, pattern);
+    expect(e.legacy).toEqual([]);
+    expect(e.destinationKeys.has("ABCD1234")).toBe(true);
+  }
+});

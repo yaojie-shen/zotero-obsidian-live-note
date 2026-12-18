@@ -93,30 +93,52 @@ markdown.block.State = class extends markdown.block.State {
 // Decoding is only for detecting potential duplicates, never selection.
 function conflictURI(uri: string) {
   try {
-    return decodeURIComponent(uri);
+    uri = decodeURIComponent(uri);
   } catch {
-    return uri;
+    // A malformed escape elsewhere must not hide an encoded ASCII prefix.
+    uri = uri.replace(/%([0-7][0-9a-f])/gi, (_, byte) =>
+      String.fromCharCode(parseInt(byte, 16)),
+    );
   }
+  return uri.trim().replace(/[\t\r\n]/g, "");
 }
 
-// HTML can signal a conflict or duplicate, but can never select a file.
-// Parse as data only. No DOM, script execution or resource loading.
-function anchorTargets(source: string) {
+type Label = { text: string; targets: string[] };
+
+// Parse inert fragments only. Keep a label with its own anchor and never
+// look for evidence in comments, executable markup or code examples.
+function anchorTargets(source: string, labels: Label[]) {
   const targets: string[] = [];
   if (!/<a[\s/>]/i.test(source)) return targets;
-  const stack = [parseFragment(source)];
+  const root = parseFragment(source, { sourceCodeLocationInfo: true });
+  const stack: { node: typeof root; urls?: string[] }[] = [{ node: root }];
   while (stack.length) {
-    const node = stack.pop()!;
+    const current = stack.pop()!;
+    const { node } = current;
+    let urls = current.urls;
     if (["pre", "code", "script", "style", "template"].includes(node.nodeName))
       continue;
     if (node.nodeName === "a") {
-      const href = node.attrs
-        ?.find((a) => a.name === "href")
-        ?.value.trim()
-        .replace(/[\t\r\n]/g, "");
-      if (href) targets.push(href);
+      const href = node.attrs?.find((a) => a.name === "href")?.value;
+      const range = node.sourceCodeLocation?.attrs?.href;
+      urls = [];
+      if (href) {
+        urls.push(href);
+        if (range) {
+          const attr = source.slice(range.startOffset, range.endOffset);
+          const literal = attr
+            .slice(attr.indexOf("=") + 1)
+            .trim()
+            .replace(/^(["'])([\s\S]*)\1$/, "$2");
+          if (literal !== href) urls.push(literal);
+        }
+        targets.push(...urls);
+      }
     }
-    for (const child of node.childNodes || []) stack.push(child);
+    if (node.nodeName === "#text" && node.value && urls?.length)
+      labels.push({ text: node.value, targets: urls });
+    for (const child of node.childNodes || [])
+      stack.push({ node: child, urls });
   }
   return targets;
 }
@@ -125,6 +147,7 @@ function inspect(body: string, includeQuotes: boolean) {
   const parts: string[] = [],
     links: string[] = [],
     anchors: string[] = [],
+    labelled: Label[] = [],
     destinations: string[] = [],
     readable: string[] = [];
   let quotes = 0,
@@ -134,9 +157,10 @@ function inspect(body: string, includeQuotes: boolean) {
   const destination = (href: string, direct = false) => {
     if (!header || !href) return;
     destinations.push(href);
-    if (direct) readable.push(href);
-    else if (/^zotero:\/\/select\//i.test(href))
-      anchors.push(conflictURI(href));
+    const decoded = conflictURI(href);
+    if (/^zotero:\/\/select\//i.test(decoded) && (!direct || decoded !== href))
+      anchors.push(decoded);
+    else if (direct) readable.push(href);
   };
   for (const block of markdown.parse(body, {})) {
     // At the parser's depth limit descendants may be missing. Never turn
@@ -147,12 +171,13 @@ function inspect(body: string, includeQuotes: boolean) {
     if (block.type === "blockquote_close") quotes--;
     if (block.type === "reference_definition") destination(block.content);
     if (header && block.type === "html_block")
-      for (const href of anchorTargets(block.content)) destination(href);
+      for (const href of anchorTargets(block.content, labelled))
+        destination(href);
     if (block.type !== "inline" || (!includeQuotes && quotes)) continue;
     const tokens = block.children || [];
     let href = "",
       inLabel = false,
-      htmlLabel = false,
+      htmlTargets: string[] | undefined,
       code = 0;
     for (const [i, t] of tokens.entries()) {
       if (t.level >= maxNesting - 1)
@@ -161,17 +186,21 @@ function inspect(body: string, includeQuotes: boolean) {
         if (/^<(?:pre|code)\b/i.test(t.content)) code++;
         else if (/^<\/(?:pre|code)\b/i.test(t.content) && code) code--;
         else if (header && !code) {
-          if (/^<a[\s/>]/i.test(t.content)) htmlLabel = true;
-          if (/^<\/a\s*>/i.test(t.content)) htmlLabel = false;
-          for (const href of anchorTargets(t.content)) destination(href);
+          if (/^<a[\s/>]/i.test(t.content)) {
+            htmlTargets = anchorTargets(t.content, labelled);
+            for (const target of htmlTargets) destination(target);
+          }
+          if (/^<\/a\s*>/i.test(t.content)) htmlTargets = undefined;
         }
         parts.push("\0");
       } else if (code) continue;
       else if (t.type === "text") {
         if (header) {
           const marker = t.content.search(/%% begin .+? %%/i);
-          if (!inLabel && !htmlLabel)
-            readable.push(marker < 0 ? t.content : t.content.slice(0, marker));
+          const text = marker < 0 ? t.content : t.content.slice(0, marker);
+          const targets = inLabel ? [href] : htmlTargets;
+          if (targets) labelled.push({ text, targets });
+          else readable.push(text);
           if (marker >= 0) header = false;
         }
         parts.push(t.content);
@@ -180,7 +209,7 @@ function inspect(body: string, includeQuotes: boolean) {
         const start = t.meta?.start,
           end = t.meta?.end;
         const direct =
-          !htmlLabel &&
+          !htmlTargets &&
           typeof start === "number" &&
           typeof end === "number" &&
           block.content[start - 1] === "[" &&
@@ -215,6 +244,7 @@ function inspect(body: string, includeQuotes: boolean) {
     links,
     anchors,
     destinations,
+    labelled,
     readable: readable.join("\0"),
   };
 }
@@ -291,6 +321,23 @@ function itemKeys(
   for (const href of traced.destinations)
     for (const m of href.matchAll(marker))
       destinationKeys.add(captures[Number(m[1])]);
+  // A capture in a label (including one repeated by a backreference)
+  // can veto fallback only when that very link corroborates the key.
+  // Labels are never part of the positive readable projection.
+  for (const { text, targets } of traced.labelled) {
+    for (const m of text.matchAll(marker)) {
+      const key = captures[Number(m[1])];
+      if (
+        key &&
+        targets.some((url) =>
+          [url, conflictURI(url)].some((value) =>
+            value.toUpperCase().includes(key.toUpperCase()),
+          ),
+        )
+      )
+        destinationKeys.add(key.toUpperCase());
+    }
+  }
   const keys: string[] = [];
   const restored = traced.readable.replace(marker, (_, index) => {
     keys.push(captures[Number(index)]);
@@ -340,8 +387,8 @@ export function record(c: Config, path: string, text: string) {
     true,
   );
   for (const value of properties) {
-    if (/^zotero:\/\/select\//i.test(value.trim()))
-      anchors.push(conflictURI(value.trim()));
+    const decoded = conflictURI(value);
+    if (/^zotero:\/\/select\//i.test(decoded)) anchors.push(decoded);
   }
   const labels = visible.match(/\[open\s+in\s+zotero\]/gi) || [];
   const header = visible.split(/%% begin .+? %%/i, 1)[0];

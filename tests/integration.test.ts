@@ -2307,3 +2307,100 @@ test.each([true, false])(
     noWrites(lower);
   },
 );
+
+const linkedKeyPattern =
+  "Item ID: \\[([A-Z0-9]{8})\\]\\(https://www[.]zotero[.]org/(?:groups/222|users/111)/items/\\1\\)";
+test.each([
+  ["linked label with backreference", linkedKeyPattern],
+  ["encoded select definition", ""],
+  ["leading space in definition", ""],
+  [
+    "HTML entity in resolver",
+    "https://example[.]org/open[?]source=zotero&item=([A-Z0-9]{8})",
+  ],
+])(
+  "%s cannot redirect a fallback or escape a confirmation scan",
+  async (kind, pattern) => {
+    for (const group of [false, true]) {
+      const setup = (f = fixture(group)) =>
+        pattern ? useWebPattern(f, group, pattern) : withLibraries(f, group);
+      const header = (own: boolean) => {
+        const id = own ? "AB123456" : "ZX987654";
+        const personal = group !== own;
+        const select =
+          "zotero://select/" +
+          (personal ? "library" : "groups/222") +
+          "/items/" +
+          id;
+        if (kind === "encoded select definition")
+          return "[src]: " + select.replace("select", "%73elect");
+        if (kind === "leading space in definition")
+          return "[src]: < " + select + ">";
+        if (kind === "HTML entity in resolver")
+          return (
+            '<a href="https://example.org/open?source=zotero&amp;item=' +
+            id +
+            '">Source</a>'
+          );
+        const url =
+          "https://www.zotero.org/" +
+          (personal ? "users/111" : "groups/222") +
+          "/items/" +
+          id;
+        return "Item ID: [" + id + "](" + url + ")";
+      };
+      const fallback = "---\ncitekey: paper\n---\n";
+      for (const text of ["", "Shared"]) {
+        for (const competing of [false, true]) {
+          const f = setup();
+          Object.assign(f.children[2]!, { deleted: true });
+          child(f, text ? "<p>Shared</p>" : "<p><br></p>");
+          f.disk.set(
+            named,
+            identityFile(
+              fallback + (competing ? "Source" : header(false)),
+              text,
+            ),
+          );
+          f.disk.set(
+            qualified,
+            identityFile(competing ? header(true) : "Unrelated", text),
+          );
+          const original = new Map(f.disk);
+          for (const a of ["open", "check"] as const)
+            await expect(f.run(a)).rejects.toThrow();
+          expect(f.z.launchURL).not.toHaveBeenCalled();
+          const refresh = setup(coldCopy(f, group));
+          child(refresh, "<p>Refresh</p>");
+          await expect(refresh.run("refresh")).rejects.toThrow();
+          child(f, "<p>First π</p>");
+          await expect(f.run("save")).rejects.toThrow();
+          const cold = setup(coldCopy(f, group));
+          child(cold, "<p>Second π</p>");
+          await expect(cold.run("save")).rejects.toThrow();
+          for (const t of [f, cold, refresh]) {
+            noWrites(t);
+            expect(t.disk).toEqual(original);
+          }
+        }
+      }
+      for (const action of ["create", "refresh"] as const) {
+        const f = setup();
+        child(f, "<p>Changed</p>");
+        if (action === "refresh")
+          f.disk.set(named, identityFile(fallback + "Source", "Shared"));
+        const before = new Map(f.disk),
+          duplicate = identityFile(header(true), "Shared");
+        f.z.Prompt.confirm.mockImplementationOnce(() => {
+          f.disk.set(qualified, duplicate);
+          return 0;
+        });
+        await expect(f.run(action)).rejects.toThrow();
+        expect(f.z.Prompt.confirm).toHaveBeenCalledOnce();
+        noWrites(f);
+        before.set(qualified, duplicate);
+        expect(f.disk).toEqual(before);
+      }
+    }
+  },
+);
