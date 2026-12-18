@@ -1,6 +1,6 @@
 # Development and packaging
 
-Use Node.js 24 or newer with the [Obsidian Live Note source](https://github.com/yaojie-shen/zotero-obsidian-live-note). From a clean checkout run the following commands.
+Use Node.js 24 or newer with the [Obsidian Live Note source](https://github.com/yaojie-shen/zotero-obsidian-live-note). Run these commands from a clean checkout.
 
 ```sh
 npm ci
@@ -9,32 +9,44 @@ npm test
 npm run build
 ```
 
-The automated export tests use synthetic data and an in-memory filesystem. No live vault or Zotero profile is needed. Test two unrelated layouts, missing and partial settings, unsafe paths and configuration changes before accepting an export change.
+The automated export suite uses synthetic data and an in-memory filesystem, so no live vault or Zotero profile is needed. Before accepting an export change, verify two unrelated vault layouts, missing and partial settings, unsafe paths, and configuration changes.
 
-## Boundaries
+## Boundaries and runtime mechanics
 
-- `addon/bootstrap.js` handles lifecycle, chrome registration, the settings pane and a null-principal template sandbox.
-- `src/host.ts` registers a single library item menu and serializes disk operations across windows. Navigation, layout, tab restoration and editor ownership stay with Zotero.
-- `src/native/index.ts` scopes native views and save notifications. `input.ts` dispatches transactions to the active ProseMirror text or math view. `latex.ts` parses data without evaluating snippet code.
-- `reading.ts` uses view-only ProseMirror decorations for literal links and labels Zotero’s own hyperlink popup. `links.ts` resolves unique local targets for display, opening and conversion. Never patch the stored document to change how it looks.
-- `catalog.ts` separates cached search from fresh export matching. `export.ts` checks the import boundary, prepares referenced assets, verifies backups and commits the file. Shared template and conversion logic lives under `src/core`.
+- `addon/bootstrap.js` handles add-on lifecycle, chrome registration, the settings pane, and a null-principal template sandbox.
+- `src/host.ts` registers a single library item menu and serializes disk operations across windows. Navigation, layout, tab restoration, and editor ownership stay with Zotero.
+- `src/native/index.ts` scopes native views and save notifications. `input.ts` dispatches transactions to the active ProseMirror text or math view. `latex.ts` parses snippet data without evaluating snippet code.
+- `reading.ts` applies view-only ProseMirror decorations for literal links and labels Zotero's own hyperlink popup. `links.ts` resolves unique local targets for display, opening, and conversion. Never patch the stored document to change how it looks.
+- `catalog.ts` separates cached search from fresh export matching. Search metadata and the link-card filename list cache for 20 seconds and refresh asynchronously. When the filename list is unavailable, only a likely local link waits up to 120 ms for a lookup, while web and Zotero links skip it.
+- `export.ts` checks the import boundary, prepares referenced assets, verifies backups, and commits files. Native child-note saves schedule a check after 850 ms, coalesce repeated saves for the same parent, and cancel pending work on shutdown. On a matching first read, the verified content hash stays in memory, and successful automatic replacements persist the hash and child keys in the Zotero profile. The writer stages Markdown in a neighboring temporary file. Before replacing an existing note, it rechecks the original bytes, though another process can still alter the file between that check and rename. Shared template and conversion code lives under `src/core`.
 
-The [Zotero plugin template](https://github.com/windingwind/zotero-plugin-template/blob/main/src/hooks.ts), [Better Notes](https://github.com/windingwind/zotero-better-notes) and [MarkDB-Connect](https://github.com/daeh/zotero-markdb-connect) are useful references for lifecycle, editing workflows and vault configuration.
+The [Zotero plugin template](https://github.com/windingwind/zotero-plugin-template/blob/main/src/hooks.ts), [Better Notes](https://github.com/windingwind/zotero-better-notes), and [MarkDB-Connect](https://github.com/daeh/zotero-markdb-connect) are useful references for add-on lifecycle, editing workflows, and vault configuration.
 
 ## Release checks
 
-Build twice and compare SHA-256 hashes. Inspect the archive and confirm that the package versions, plugin ID, compatibility range, download link and hash in `dist/update.json` agree with `dist/zotero-obsidian-live-note.xpi`. The [update feed](https://github.com/yaojie-shen/zotero-obsidian-live-note/releases/latest/download/update.json) and XPI must be assets of the same latest release. The XPI filename must match the final segment of `update_link`. Only those two files are release artifacts. The build installs nothing and publishes nothing.
+Build twice and compare SHA-256 hashes to verify reproducibility. Inspect the archive and confirm that package versions, plugin ID, compatibility range, download link, and hash in `dist/update.json` match `dist/zotero-obsidian-live-note.xpi`. The [update feed](https://github.com/yaojie-shen/zotero-obsidian-live-note/releases/latest/download/update.json) and XPI must ship as assets of the same latest release, and the XPI filename must match the final path segment of `update_link`. Only those two files are release artifacts. The build installs nothing and publishes nothing.
 
-Run the unmodified XPI in a disposable, offline Zotero profile with a separate home, data directory and vault. Test upgrading over the previous XPI, native library and reader edits, undo, composition, keyboard and pointer completion, save and reopen, export conflict and recovery, settings, narrow and dark layouts, and disable cleanup. Start the upgrade from 1.1.1 with a recognized native popup open. The popup inherited at startup must stay native. Move the selection away and back, then verify one localized card and one status line. Both navigation rails should match the disabled state, with no legacy sidebar or tab after restart. Check the menu labels before restart, creation and refresh cancellation, file collisions, no-op refresh and retention of persist blocks. Intercept outbound launches and verify local wikilinks, ordinary URLs, aliases, unlink, undo and round-trip export. Check backup hashes and compare the byte ranges outside the import area. Keep any privileged test driver separate from both the source package and release archive.
+Run the unmodified XPI inside a disposable, offline Zotero profile with a separate home, data directory, and vault.
+
+- Test upgrading over the previous XPI, native edits in the library and PDF reader, undo, IME composition, keyboard and pointer completion, save and reopen, export conflict and recovery, settings, narrow and dark layouts, and disable cleanup.
+- Upgrade from 1.1.1 with a recognized native popup already open. The popup inherited at startup must stay native. Move the selection away and back, then confirm one localized card and one status line appear.
+- Confirm both navigation rails match the disabled state, with no legacy sidebar or standalone tab remaining after restart.
+- Check menu labels before restart, creation and refresh cancellation, file collisions, no-op refresh, and byte-for-byte retention of persist blocks.
+- Intercept outbound launches to verify local wikilinks, ordinary URLs, aliases, unlink, undo, and round-trip export. Check backup hashes and compare byte ranges outside the import area.
+- Keep any privileged test driver outside both the source package and the release archive.
 
 ### First-paint regression
 
-Open a native child note containing `<a href="Sample Topic">Demo</a>` and a literal `[[Sample Topic|Demo]]` with one matching Markdown file. Start recording before pointer down. Compare the first visible frame to the settled card, including title, alias, rectangle, focus, scroll position and popup count. Repeat immediately after editor initialization, on a warm click, and in a narrow dark reader. Capture Gecko paint notifications and snapshots alongside animation frames. A settled screenshot alone misses the original bug.
+Open a native child note containing `<a href="Baseline Methods">baselines</a>` and a literal `[[Baseline Methods|baselines]]` with one matching Markdown file in the vault.
 
-Hold the optional LaTeX settings read while clicking a link. Verify that releasing the read preserves the existing card. Type `mk` during the wait and check that the text stays literal. Test disabled and enabled snippets, a missing file and a superseded read. Switch between links while reusing a popup that briefly shows a URL input. Replace the anchor before and after the 120 ms deadline and verify that the selection keeps its original deadline and outcome.
+- Start recording before pointer down, then compare the first visible frame to the settled card across title, alias, bounding rectangle, focus, scroll position, and popup count. Repeat right after editor initialization, on a warm click, and inside a narrow dark reader. Capture Gecko paint notifications and snapshots alongside animation frames because a settled screenshot alone misses the original bug.
+- Hold the optional LaTeX settings read while clicking a link, then confirm releasing that read preserves the existing card. Type `mk` during the wait and verify the text stays literal. Test disabled and enabled snippets, a missing file, and a superseded read.
+- Switch between links while reusing a popup that briefly shows a URL input. Replace the anchor before and after the 120 ms deadline and confirm the selection keeps its original deadline and outcome.
+- In a scrolled narrow pane, switch straight from a tall alias card to HTTPS, Zotero, and unresolved links. Compare each popup against a fresh click from plain text. Hit-test Edit and Unlink to confirm native routing, then repeat with a slow lookup.
+- With MarkDB inheritance active, switch vaults during settings reads, expired lookups, and queued saves. Confirm neither vault receives a pending write and old rules and rows are discarded. Repeat with a local directory override and confirm the active binding stays unchanged.
+- Test a second alias pointing to the same file, a missing or duplicate name, and a slow directory walk. Switch to a web link, press Escape, move the selection, or disable the add-on during a pending lookup. A late result must never replace the next popup or alter a native fallback.
+- Populate the display cache only from a complete filename scan. Search tolerates partial results and cannot prove uniqueness. Always recheck local destinations before opening and exporting.
 
-In a scrolled narrow pane, switch directly from a tall alias card to HTTPS, Zotero and unresolved links. Compare each popup with a click from plain text. Hit-test Edit and Unlink and verify native routing. Repeat with a slow lookup. With MarkDB inheritance active, change vaults during settings reads, expired lookups and queued saves. Verify that neither vault receives a pending write and that old rules and rows are discarded. Repeat with a local override and confirm that the active binding is unchanged.
+## Bundled licenses
 
-Exercise a second alias with the same destination, a missing or duplicate name and a slow directory walk. Switch to a web link, press Escape, change selection or disable the add-on during a pending lookup. A late result must never replace the next popup or change a native fallback. The display cache can only come from a complete filename scan. Search tolerates partial results and cannot verify uniqueness. Always recheck local destinations before opening and exporting.
-
-The build includes the project’s [MIT license](LICENSE) in the XPI and collects upstream license texts in `THIRD-PARTY-NOTICES.txt` from the bundled dependency graph. Keep both files in the package. When upgrading Nunjucks or Turndown, recheck the embedded browser code and license comments that esbuild cannot discover as separate packages.
+The build places the project's [MIT license](LICENSE) in the XPI and collects upstream license texts in `THIRD-PARTY-NOTICES.txt` from the bundled dependency graph. Keep both files in the package. When upgrading Nunjucks or Turndown, recheck embedded browser code and license comments that esbuild cannot discover as separate packages.
