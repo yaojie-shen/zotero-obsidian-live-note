@@ -4,7 +4,7 @@
 
 - Read export paths from the first Zotero Integration format in the selected vault. Stop before writing on missing or unsafe required settings while keeping editing and navigation active.
 - Follow child-note filters when preparing annotation images, attachments, and verified child keys. Pause when the template drops a required embed or the add-on cannot verify the rendered notes.
-- Use CommonMark to distinguish item links in callouts and blockquotes from code examples inside lists or after thematic breaks. Check HTML anchors for conflicts and match configured item keys against the original Markdown. Reject ambiguous citation fields and recheck for duplicates and changed image bytes before writing.
+- Use CommonMark to distinguish item links in callouts and blockquotes from code examples inside lists or after thematic breaks. Check HTML anchors for conflicts and match configured item keys against the original Markdown. Check link destinations for conflicting item keys even when a title or reference definition prevents a positive match. Recheck for duplicates and changed image bytes before writing.
 - Check each child's contribution even when the combined text stays the same. Mark a pending write in the profile so an interrupted replacement cannot reuse the previous comparison.
 - Verify the template's persist blocks and generated area before automatic updates. Stop a full refresh if repairing YAML would change protected text.
 - Show the localized Obsidian title and alias on the first visible frame of a recognized native link, keeping Zotero's Edit and Unlink controls and original note HTML.

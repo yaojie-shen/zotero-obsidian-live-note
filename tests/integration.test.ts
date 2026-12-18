@@ -2141,3 +2141,169 @@ test.each(["property", "select URI", "repeated definition"])(
     }
   },
 );
+
+const webPattern =
+  "https://www[.]zotero[.]org/(?:groups/222|users/111)/items/([A-Z0-9]{8})";
+function useWebPattern(
+  f: Setup,
+  group: boolean,
+  pattern: string,
+  filter?: string,
+) {
+  withLibraries(f, group);
+  const get = f.z.Prefs.get;
+  const settings: Record<string, string> = {
+    "mdbc.matchstrategy": "zotitemkey",
+    "mdbc.zotkeyregexp": pattern,
+  };
+  if (filter) {
+    settings["mdbc.filefilterstrategy"] = "customfileregexp";
+    settings["mdbc.filepattern"] = filter;
+  }
+  f.z.Prefs.get = (k) => settings[k] ?? get(k);
+  return f;
+}
+
+test.each([
+  ["titled", '[Zotero item](URL "Source")', webPattern],
+  ["trailing space", "[Zotero item](URL )", webPattern],
+  ["angle", "[Zotero item](<URL>)", webPattern],
+  ["reference", "[Zotero item][src]\n\n[src]: URL", webPattern],
+  ["default", '[Zotero item](URL "Source")', ""],
+  ["shadowed reference", "[a]: https://example.org\n[A]: URL", webPattern],
+])(
+  "%s destination blocks conflicting fallback, competing files and confirmation duplicates",
+  async (_, syntax, pattern) => {
+    for (const group of [false, true]) {
+      const url = (own: boolean) =>
+        "https://www.zotero.org/" +
+        (group === own ? "groups/222" : "users/111") +
+        "/items/" +
+        (own ? "AB123456" : "ZX987654");
+      const link = (own: boolean) => syntax.replace("URL", url(own));
+      const yaml = "---\ncitekey: paper\n---\n";
+      const setup = (f = fixture(group)) => useWebPattern(f, group, pattern);
+      for (const initial of ["", "Shared"]) {
+        for (const competing of [false, true]) {
+          const f = setup();
+          Object.assign(f.children[2]!, { deleted: true });
+          child(f, initial ? "<p>Shared</p>" : "<p><br></p>");
+          f.disk.set(
+            named,
+            identityFile(yaml + (competing ? "Source" : link(false)), initial),
+          );
+          f.disk.set(
+            qualified,
+            identityFile(competing ? link(true) : "Unrelated", initial),
+          );
+          const original = new Map(f.disk);
+          for (const action of ["open", "check", "refresh"] as const)
+            await expect(f.run(action)).rejects.toThrow();
+          expect(f.z.launchURL).not.toHaveBeenCalled();
+          child(f, "<p>First π</p>");
+          await expect(f.run("save")).rejects.toThrow();
+          const cold = setup(coldCopy(f, group));
+          child(cold, "<p>Second π</p>");
+          await expect(cold.run("save")).rejects.toThrow();
+          for (const t of [f, cold]) {
+            noWrites(t);
+            expect(t.disk).toEqual(original);
+          }
+        }
+      }
+      for (const action of ["create", "refresh"] as const) {
+        const f = setup();
+        if (action === "refresh")
+          f.disk.set(named, identityFile(yaml + "Source", "Shared"));
+        const before = new Map(f.disk),
+          arriving = identityFile(link(true), "Shared");
+        f.z.Prompt.confirm.mockImplementationOnce(() => {
+          f.disk.set(qualified, arriving);
+          return 0;
+        });
+        await expect(f.run(action)).rejects.toThrow();
+        expect(f.z.Prompt.confirm).toHaveBeenCalledOnce();
+        before.set(qualified, arriving);
+        noWrites(f);
+        expect(f.disk).toEqual(before);
+      }
+    }
+  },
+);
+
+test("a real personal source match survives cold Save and the configured filename filter", async () => {
+  for (const filter of [undefined, "^actual[.]md$"]) {
+    const configure = (f: Setup) => useWebPattern(f, false, webPattern, filter);
+    const f = configure(fixture());
+    Object.assign(f.children[2]!, { deleted: true });
+    child(f, "<p>Shared</p>");
+    const url = "https://www.zotero.org/users/111/items/AB123456";
+    const raw = "[Item](" + url + ")";
+    const example = filter
+      ? "[Item](" + url + ' "Duplicate")'
+      : "~~~md\n" + raw + "\n~~~";
+    const untouched = identityFile(example, "Shared");
+    f.disk.set(named, untouched);
+    f.disk.set(qualified, identityFile(raw, "Shared"));
+    expect(await f.run("check")).toContain("actual.md");
+    noWrites(f);
+    for (const text of ["First", "Second"]) {
+      const t = text === "First" ? f : configure(coldCopy(f));
+      child(t, "<p>" + text + "</p>");
+      await t.run("save");
+      expect(t.io.move.mock.calls.map((row) => row[1])).toEqual([qualified]);
+      expect(t.disk.get(named)).toBe(untouched);
+      expect(t.disk.get(qualified)).toBe(identityFile(raw, text));
+    }
+  }
+});
+
+test.each([true, false])(
+  "header definitions remain evidence when only protected text uses them, group=%s",
+  async (group) => {
+    const setup = (f: Setup) => useWebPattern(f, group, webPattern);
+    const f = setup(fixture(group));
+    Object.assign(f.children[2]!, { deleted: true });
+    child(f, "<p><br></p>");
+    const foreign =
+      "https&#58;//www.zotero.org/" +
+      (group ? "users/111" : "groups/222") +
+      "/items/ZX987654";
+    const own =
+      "https&#58;//www.zotero.org/" +
+      (group ? "groups/222" : "users/111") +
+      "/items/AB123456";
+    const protect = (header: string, content: string) =>
+      identityFile(header, "").replace(
+        "%% end omega %%",
+        "\n" + content + "\n%% end omega %%",
+      );
+    f.disk.set(
+      named,
+      protect(
+        "---\ncitekey: paper\n---\n[src]: " + foreign,
+        "[Zotero item][src]",
+      ),
+    );
+    f.disk.set(qualified, "Unrelated");
+    const before = new Map(f.disk);
+    for (const action of ["open", "check"] as const)
+      await expect(f.run(action)).rejects.toThrow();
+    child(f, "<p>First</p>");
+    await expect(f.run("save")).rejects.toThrow();
+    const cold = setup(coldCopy(f, group));
+    child(cold, "<p>Second</p>");
+    await expect(cold.run("save")).rejects.toThrow();
+    await expect(cold.run("refresh")).rejects.toThrow();
+    for (const t of [f, cold]) {
+      noWrites(t);
+      expect(t.disk).toEqual(before);
+      expect(t.z.launchURL).not.toHaveBeenCalled();
+    }
+    const lower = setup(fixture(group));
+    lower.disk.set(qualified, protect("Reference", "[src]: " + own));
+    await expect(lower.run("open")).rejects.toThrow();
+    await expect(lower.run("check")).rejects.toThrow();
+    noWrites(lower);
+  },
+);

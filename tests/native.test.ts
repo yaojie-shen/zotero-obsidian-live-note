@@ -531,3 +531,106 @@ test("quoting a configured YAML identifier keeps its conflict visible", () => {
   expect(row.legacy).toEqual([]);
   expect(() => choose([row], identity, "paper")).toThrow();
 });
+
+const destinationPattern = "https://example[.]org/items/([A-Z0-9]{8})";
+const itemURL = "https://example.org/items/ABCD1234";
+test.each([
+  '[Source](URL "Title")',
+  "[Source](URL 'Title')",
+  "[Source](URL (Title))",
+  "[Source]( URL )",
+  "[Source](<URL>)",
+  "[Source](\n  URL\n  'Title'\n)",
+  "<URL>",
+  "[Source][id]\n\n[id]: URL",
+  "[Source][]\n\n[Source]: <URL> 'Title'",
+  "[Source]\n\n[Source]: URL",
+  "[id]: URL",
+  "[id]: https://example.org\n[ID]: URL",
+  "> - [id]:\n>     <URL>\n>     'Title'",
+  '<a href="URL" title="Title">Source</a>',
+  '<div><a href="URL">Source</a></div>',
+  "![Preview](URL)",
+])("indirect destination can only block a match: %s", (sample) => {
+  const source = sample.replace("URL", itemURL);
+  const e = markEntry(source, destinationPattern);
+  expect(e.legacy).toEqual([]);
+  expect(() => choose([e], identity, "paper")).toThrow();
+  expect(() => choose([entry("@paper"), e], identity, "paper")).toThrow();
+  const other = markEntry(
+    "---\ncitekey: paper\n---\n" + source.replace("ABCD1234", "ZX987654"),
+    destinationPattern,
+  );
+  expect(() => choose([other], identity, "paper")).toThrow();
+});
+test("a literal direct destination remains eligible but aliases and titles never grant ownership", () => {
+  const e = markEntry("[Source](" + itemURL + ")", destinationPattern);
+  expect(choose([e], identity, "paper").path).toBe(e.path);
+  for (const text of [
+    "[identifier: ABCD1234](https://example.org)",
+    "[[Paper|identifier: ABCD1234]]",
+    '<a href="https://example.org">identifier: ABCD1234</a>',
+    '[Source](https://example.org "identifier: ABCD1234")',
+    "[id]: https://example.org 'identifier: ABCD1234'",
+    "![identifier: ABCD1234](https://example.org)",
+    "[identifier: ABCD1234][link]\n\n[link]: https://example.org",
+  ]) {
+    const alias = markEntry(text, "identifier: ([A-Z0-9]+)");
+    expect(alias.legacy).toEqual([]);
+    expect(() => choose([alias], identity, "paper")).toThrow();
+  }
+});
+test("a raw expression surrounding a destination can veto without qualifying it", () => {
+  const e = markEntry(
+    "[x](<" + itemURL + '> "Source")',
+    "\\[x\\]\\(<https://example[.]org/items/([A-Z0-9]{8})>",
+  );
+  expect(e.legacy).toEqual([]);
+  expect(() => choose([entry("@paper"), e], identity, "paper")).toThrow();
+});
+test("destination examples and non-destination title text stay inert", () => {
+  for (const src of [
+    "~~~\n[id]: URL\n~~~",
+    "    [Source](URL 'Title')",
+    "\x60[Source](URL)\x60",
+    "<pre><a href='URL'>Source</a></pre>",
+    "<!-- <a href='URL'>Source</a> -->",
+    "[Source](https://example.org 'URL')",
+    "[src]: https://example.org 'URL'",
+    "%% begin notes %%\n[Source](URL 'Title')\n%% end notes %%",
+  ]) {
+    const sample = markEntry(src.replace("URL", itemURL), destinationPattern);
+    expect(choose([entry("@paper"), sample], identity, "paper").fallback).toBe(
+      true,
+    );
+  }
+});
+
+test.each(["https://", "https&#58;//", "https&#x3a;//", "https\\://"])(
+  "every unused %s definition is checked, including a shadowed label",
+  (scheme) => {
+    for (const preceding of ["", "[SRC]: https://example.org\n"]) {
+      const e = markEntry(
+        preceding + "[src]: <" + scheme + "example.org/items/ABCD1234> 'Title'",
+        destinationPattern,
+      );
+      expect(e.legacy).toEqual([]);
+      expect(() => choose([entry("@paper"), e], identity, "paper")).toThrow();
+    }
+  },
+);
+
+test("normalized URLs and literal capture syntax can only veto a competing fallback", () => {
+  for (const src of [
+    "[Item](https://example.org/items/ABCD123&#52;)",
+    "[Item](https://example.org/items/%41BCD1234)",
+    "[Item](https://example.org/items/ABCD1234 'Title')",
+    '[Item](https://example.org/items/ABCD1234\n"Source")',
+  ]) {
+    const signal = markEntry(src, destinationPattern);
+    expect(signal.legacy).toEqual([]);
+    expect(() =>
+      choose([signal, entry("@paper")], identity, "paper"),
+    ).toThrow();
+  }
+});

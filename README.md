@@ -103,7 +103,7 @@ Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an
 | --- | --- |
 | `filefilterstrategy`, `filepattern` | Use `customfileregexp` with a case-insensitive regexp whose first group captures the citekey. |
 | `matchstrategy` | `citekeyregexp` matches filenames, `citekeyyaml` checks frontmatter, `zotitemkey` looks for item links. |
-| `yamlkeyword`, `zotkeyregexp` | The default YAML key is `citekey`. For MarkDB item matching, capture the item key in the first group. Match the original Markdown spelling, including heading or emphasis marks. Only captures in header text or a literal inline URL count. An unqualified key can identify a personal library item only. |
+| `yamlkeyword`, `zotkeyregexp` | The default YAML key is `citekey`. For MarkDB item matching, capture the item key in the first group. Match the original Markdown spelling, including heading or emphasis marks. Only plain header text or a literal inline destination in the form `[label](URL)` can supply a key. Titles and aliases cannot. Other destinations, including titled links and unused reference definitions, can still stop a conflicting or duplicate export. An unqualified key can identify a personal library item only. |
 | `obsidianresolvewithfile`, `obsidianvaultname` | Switch between vault-plus-relative-file and absolute-path addressing. Vault name defaults to folder name. |
 
 </details>
