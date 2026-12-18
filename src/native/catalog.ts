@@ -268,6 +268,9 @@ function itemKeys(
   for (const href of destinations) {
     for (const value of new Set([
       href,
+      // URL parsing removes embedded formatting whitespace before it
+      // interprets escapes. Keep %20 intact for configured patterns.
+      href.trim().replace(/[\t\r\n]/g, ""),
       conflictURI(href),
       markdown.normalizeLink(href),
     ])) {

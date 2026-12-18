@@ -2500,3 +2500,75 @@ test.each(["create", "refresh"] as const)(
     expect(f.disk).toEqual(before);
   },
 );
+
+test.each(["", "\n", "\r\n", "\t", "&#9;"])(
+  "HTML URL whitespace %j preserves escaped conflict evidence without selecting a file",
+  async (separator) => {
+    const pattern =
+      "^https://example[.]org/open[?]source=zotero%20desktop&item=([A-Z0-9]{8})$";
+    const prefix = "---\ncitekey: paper\n---\n";
+    const anchor = (key: string) =>
+      '<a href="https://example.org/open?source=zotero%20desktop&amp;' +
+      separator +
+      "item=" +
+      key +
+      '">Source</a>';
+    for (const group of [false, true]) {
+      const setup = (f = fixture(group)) => useWebPattern(f, group, pattern);
+      for (const competing of [true, false]) {
+        const f = setup();
+        child(f, "<p>Shared</p>");
+        Object.assign(f.children[2]!, { deleted: true });
+        f.disk.set(
+          named,
+          identityFile(
+            prefix + (competing ? "Source" : anchor("ZX987654")),
+            "Shared",
+          ),
+        );
+        if (competing)
+          f.disk.set(qualified, identityFile(anchor("AB123456"), "Shared"));
+        const before = new Map(f.disk);
+        for (const action of ["check", "open", "refresh"] as const)
+          await expect(f.run(action)).rejects.toThrow();
+        child(f, "<p>Edited</p>");
+        await expect(f.run("save")).rejects.toThrow();
+        const cold = setup(coldCopy(f, group));
+        child(cold, "<p>Later</p>");
+        await expect(cold.run("save")).rejects.toThrow();
+        for (const t of [f, cold]) {
+          noWrites(t);
+          expect(t.z.launchURL).not.toHaveBeenCalled();
+          expect(t.disk).toEqual(before);
+        }
+      }
+      for (const action of ["create", "refresh"] as const) {
+        const f = setup();
+        if (action === "refresh")
+          f.disk.set(named, identityFile(prefix + "Source", "Shared"));
+        const before = new Map(f.disk),
+          sibling = identityFile(anchor("AB123456"), "Initial");
+        f.z.Prompt.confirm.mockImplementationOnce(() => {
+          f.disk.set(qualified, sibling);
+          return 0;
+        });
+        await expect(f.run(action)).rejects.toThrow();
+        expect(f.z.Prompt.confirm).toHaveBeenCalledOnce();
+        before.set(qualified, sibling);
+        noWrites(f);
+        expect(f.disk).toEqual(before);
+      }
+      const ok = setup();
+      ok.disk.set(
+        named,
+        identityFile(
+          prefix + anchor("ZX987654").replace("item=", "other="),
+          "Initial",
+        ),
+      );
+      await ok.run("open");
+      expect(ok.z.launchURL).toHaveBeenCalledOnce();
+      noWrites(ok);
+    }
+  },
+);
