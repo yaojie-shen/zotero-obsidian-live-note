@@ -149,6 +149,8 @@ function editor(
   };
   return {
     escape,
+    z,
+    files,
     w,
     doc,
     view,
@@ -196,6 +198,8 @@ function handoff() {
     return el;
   });
   const selection = {
+    rangeCount: 1,
+    focusNode: elements[0].lastChild,
     anchorNode: elements[0].firstChild,
     anchorOffset: 1,
     isCollapsed: true,
@@ -204,7 +208,12 @@ function handoff() {
   const textBetween = vi.fn((a: number, b: number): string =>
     [2, 25].includes(a) && b === a + raw.length ? raw : "",
   );
-  const model = { from: 14, to: 14, empty: true };
+  const model = {
+    from: 14,
+    to: 14,
+    empty: true,
+    toJSON: () => ({ type: "text" }),
+  };
   Object.assign(view, { editable: true });
   Object.assign(view.state, {
     doc: { textBetween, content: { size: 48 } },
@@ -745,5 +754,72 @@ test("the opening edge and its IME preedit stay outside source editing", () => {
   expect(h.doc.head.querySelector("style").textContent).toContain(
     'data-start="2"',
   );
+  h.dispose();
+});
+
+test.each([
+  "range",
+  "node",
+  "drag",
+  "dragstart",
+  "away",
+  "late",
+  "edit",
+  "stale",
+  "ime",
+  "missing",
+])("a modifier click only opens a stable literal once (%s)", async (mode) => {
+  const h = handoff();
+  const launchURL = vi.fn();
+  Object.assign(h.z, { launchURL });
+  const entry = { name: "Second", rel: "Second", path: "/vault/Second.md" };
+  const result = deferred<Reference[]>();
+  const lookup = vi
+    .spyOn(h.files, "references")
+    .mockReturnValue(result.promise);
+  h.selection.isCollapsed = false;
+  Object.assign(h.model, {
+    from: 25,
+    to: 28,
+    empty: false,
+    anchor: 28,
+    head: 25,
+  });
+  if (mode === "node") h.model.toJSON = () => ({ type: "node" });
+  if (mode === "ime") Object.assign(h.view, { composing: true });
+  const send = (type: string, target = h.elements[0], props = {}) => {
+    const e = new h.w.Event(type, { bubbles: true, cancelable: true });
+    Object.assign(e, {
+      button: 0,
+      metaKey: true,
+      clientX: 8,
+      clientY: 10,
+      ...props,
+    });
+    target.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const handled = send("mousedown", h.elements[0], {
+    metaKey: mode !== "late",
+  });
+  expect(handled).toBe(!["node", "ime", "late"].includes(mode));
+  if (mode === "drag") send("mousemove", h.elements[0], { clientX: 32 });
+  if (mode === "dragstart") send("dragstart");
+  if (mode === "edit") h.textBetween.mockReturnValue("edited");
+  send("mouseup", h.elements[mode === "away" ? 1 : 0]);
+  send("click");
+  send("click");
+  if (mode === "stale") Object.assign(h.view.state, { doc: {} });
+  result.resolve(mode === "missing" ? [] : [entry]);
+  await result.promise;
+  expect(lookup).toHaveBeenCalledTimes(
+    ["range", "stale", "missing"].includes(mode) ? 1 : 0,
+  );
+  expect(launchURL).toHaveBeenCalledTimes(mode === "range" ? 1 : 0);
+  if (mode === "range")
+    expect(launchURL).toHaveBeenCalledWith(
+      "obsidian://open?path=%2Fvault%2FSecond.md",
+    );
+  expect(h.model).toMatchObject({ anchor: 28, head: 25 });
   h.dispose();
 });

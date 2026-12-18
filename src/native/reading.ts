@@ -220,7 +220,11 @@ export function bindReading(
     const file = safePath(c.root, entry.path, files.symlink);
     Zotero.launchURL(obsidianURI(c, file));
   }
+  let press:
+    | { el: HTMLElement; x: number; y: number; current: () => boolean }
+    | undefined;
   function cancelClick() {
+    press = undefined;
     pending = undefined;
     if (frame) w.cancelAnimationFrame(frame);
     frame = 0;
@@ -304,12 +308,15 @@ export function bindReading(
     )
       reveal();
   }
-  function openLiteral(el: HTMLElement) {
+  function openLiteral(el: HTMLElement, current?: () => boolean) {
     const link = literals(el.dataset.source || "")[0];
     if (link)
       void files
         .references()
-        .then((rows) => open(resolveNote(rows, link.target)))
+        .then((rows) => {
+          const note = resolveNote(rows, link.target);
+          if (!current || (note && current())) open(note);
+        })
         .catch((e) => log(String(e)));
   }
   function show(el: HTMLElement, keyboard = false) {
@@ -594,6 +601,7 @@ export function bindReading(
     attributeFilter: ["href"],
   });
   function modifiedLiteral(e: MouseEvent) {
+    const range = doc.getSelection();
     if (
       !(e.metaKey || e.ctrlKey) ||
       e.button !== 0 ||
@@ -602,7 +610,11 @@ export function bindReading(
       view.composing ||
       view.isDestroyed ||
       w.wrappedJSObject._currentEditorInstance?._editorCore?.view !== view ||
-      !doc.getSelection()?.isCollapsed
+      range?.rangeCount !== 1 ||
+      !view.dom.contains(range.anchorNode) ||
+      !view.dom.contains(range.focusNode) ||
+      range.isCollapsed !== view.state.selection.empty ||
+      view.state.selection.toJSON().type !== "text"
     )
       return;
     const el = (e.target as Element).closest<HTMLElement>(".olv-wiki");
@@ -626,17 +638,43 @@ export function bindReading(
   // ProseMirror treats a modifier press as a request to select the
   // paragraph. Reserve the press, but open only on a real click.
   const down = (e: MouseEvent) => {
-    if (!modifiedLiteral(e)) return;
+    press = undefined;
+    const el = modifiedLiteral(e);
+    if (!el) return;
+    const { doc: model, selection } = view.state;
+    press = {
+      el,
+      x: e.clientX,
+      y: e.clientY,
+      current: () =>
+        !disposed &&
+        !view.isDestroyed &&
+        !view.composing &&
+        view.state.doc === model &&
+        view.state.selection === selection &&
+        view.dom.contains(el),
+    };
     e.preventDefault();
     e.stopImmediatePropagation();
   };
+  // A drag can end back on the same label and still deliver a click.
+  const track = (e: MouseEvent) => {
+    if (
+      press &&
+      (!press.el.contains(e.target as Node) ||
+        Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4)
+    )
+      press = undefined;
+  };
   const click = (e: MouseEvent) => {
     const el = (e.target as Element).closest<HTMLElement>(".olv-wiki");
+    const start = press;
     cancelClick();
-    if (el && !e.shiftKey && doc.getSelection()?.isCollapsed) {
-      if (e.ctrlKey || e.metaKey) {
-        if (modifiedLiteral(e)) openLiteral(el);
-      } else if (!e.altKey && !e.button && el.dataset.source) {
+    if (start || (el && (e.ctrlKey || e.metaKey))) {
+      if (start && start.el === modifiedLiteral(e) && start.current())
+        openLiteral(start.el, start.current);
+    } else if (el && !e.shiftKey && doc.getSelection()?.isCollapsed) {
+      if (!e.altKey && !e.button && el.dataset.source) {
         close();
         pending = {
           el,
@@ -726,6 +764,10 @@ export function bindReading(
   };
   doc.addEventListener("selectionchange", selectionChanged);
   doc.addEventListener("mousedown", down, true);
+  doc.addEventListener("mousemove", track, true);
+  doc.addEventListener("mouseup", track, true);
+  doc.addEventListener("dragstart", cancelClick, true);
+  doc.addEventListener("compositionstart", cancelClick, true);
   doc.addEventListener("click", click, true);
   doc.addEventListener("keydown", key, true);
   doc.addEventListener("beforeinput", input, true);
@@ -760,6 +802,10 @@ export function bindReading(
     source.remove();
     doc.removeEventListener("selectionchange", selectionChanged);
     doc.removeEventListener("mousedown", down, true);
+    doc.removeEventListener("mousemove", track, true);
+    doc.removeEventListener("mouseup", track, true);
+    doc.removeEventListener("dragstart", cancelClick, true);
+    doc.removeEventListener("compositionstart", cancelClick, true);
     doc.removeEventListener("click", click, true);
     doc.removeEventListener("keydown", key, true);
     doc.removeEventListener("beforeinput", input, true);
