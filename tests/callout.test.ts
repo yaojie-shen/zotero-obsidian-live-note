@@ -186,3 +186,14 @@ test("an empty legacy title accepts natural text and preserves manual fold signs
   event("beforeinput", { inputType: "insertText", data: "T" });
   expect(tr.insertText).toHaveBeenCalledWith(" T");
 });
+
+test("the title and completed links share the visible task caret geometry", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync("addon/chrome/content/native.css", "utf8");
+  expect(css).toContain(
+    ":where(.olv-task, .olv-callout) .olv-wiki + .olv-syntax[data-start],",
+  );
+  expect(css).toMatch(
+    /\.olv-title \.olv-marker,\s*\.primary-editor \.olv-task > p:first-child \.olv-marker\s*\{[^}]*font-size: inherit/,
+  );
+});
