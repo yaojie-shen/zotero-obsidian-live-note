@@ -106,11 +106,11 @@ function destinationEnd(line: string, start: number) {
   }
 }
 
-// Track source and destination boundaries together. Skipping a destination
-// keeps any earlier open delimiter intact and cannot introduce another one.
+// Completed wikilinks and destinations can contain masked runs. Skip the
+// whole token when counting delimiters, but never extend an edit across it.
 function sourceContext(before: string, acrossMarks = false) {
   const line = before.split(/[\n\uFFFC]/).at(-1)!;
-  const tokens = /\\[^\0]|\[\[[^\[\]\0]*\]\]\(?|`+|\$\$?|\]\(|\0+/g;
+  const tokens = /\\[^\0]|\[\[[^\[\]]*\]\]\(?|`+|\$\$?|\]\(|\0+/g;
   let open = "",
     plain = 0;
   for (let match; (match = tokens.exec(line));) {
@@ -120,6 +120,8 @@ function sourceContext(before: string, acrossMarks = false) {
       if (end === undefined) return { open, line, plain, inTarget: true };
       tokens.lastIndex = end;
       plain = end;
+    } else if (token.startsWith("[[")) {
+      plain = tokens.lastIndex;
     } else if (token[0] === "\0") {
       // A native run bounds completion queries and formatting ranges.
       // Formatting must still respect a formula opened before the run.

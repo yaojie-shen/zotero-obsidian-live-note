@@ -1298,7 +1298,19 @@ test("opaque runs bound formatting but retain destination depth until a close or
   expect(markdownTail("==Read \0 now=")).toBe(" now=");
 });
 
+const markedWiki = "[[Evidence|\0\0\0\0\0 $5]] ";
+const markedURL = "[o\0d](https://a.example/($filter/\0/x)) ";
+
 test.each([
+  "[[Evidence|Value $5]] ",
+  markedWiki,
+  "[[Evi\0ence|Val\0e $5]] ",
+  "[[\0|$5 \0 $6 $7]] ",
+  "[[Evidence|$5 \0]] ",
+  "[[Evidence|\0 $5]](https://a.example/$filter/\0) ",
+  markedWiki + markedURL,
+  markedURL + markedWiki,
+  "\\$ " + markedWiki + "$done$ ",
   "[old](https://a.example/$filter) \0 ",
   "[old](https://a.example/($filter(a(b)c))) ",
   "[old](https://a.example/$filter/\0/x) ",
@@ -1307,7 +1319,7 @@ test.each([
   "[old](https://a.example/$filter$) ",
   "[[old]](https://a.example/$filter) ",
 ])(
-  "a completed destination cannot open or close later math in %j",
+  "a completed wikilink or destination cannot open or close later math in %j",
   async (prefix) => {
     const { markdownTail, trailingLink } =
       await import("../src/native/slash-commands");
@@ -1315,7 +1327,7 @@ test.each([
     expect(markdownTail(prefix + "$a_i+b")).toBe("");
     expect(trailingLink("$x " + prefix + "[A](t")).toBeUndefined();
     expect(markdownTail("$x " + prefix + "a_i+b")).toBe("");
-    for (const prose of ["", "\\$", "$done$ "]) {
+    for (const prose of ["", "\\$", "$done$ ", "$$done$$ "]) {
       expect(trailingLink(prefix + prose + "[A](t")).toEqual({
         label: "A",
         href: "t",
@@ -1328,18 +1340,40 @@ test.each([
   },
 );
 
-test("an unfinished destination spans opaque runs and nested parentheses", async () => {
+test("wikilinks bound formatting even when they enclose a native run", async () => {
   const { markdownTail, trailingLink } =
     await import("../src/native/slash-commands");
-  const open = "[old](https://a.example/($filter/\0/x) ";
-  expect(trailingLink(open + "[A](t")).toBeUndefined();
-  expect(markdownTail(open + "a_i+b")).toBe("");
-  expectCompletions(open, false);
-  for (const boundary of [") ", "\uFFFC "]) {
-    expectCompletions(open + boundary, true);
-    expect(markdownTail(open + boundary + "_ok")).toBe(" _ok");
+  for (const prefix of [
+    "_left " + markedWiki,
+    "[[Evidence|\0 _inside]] ",
+    "[[Evidence|_inside]] ",
+    "_left " + markedURL,
+    "_left \uFFFC ",
+  ]) {
+    expect(markdownTail(prefix + "outside")).toBe(" outside");
   }
+  expect(markdownTail(markedWiki + "\\\\$a_i+b")).toBe("");
+  expect(markdownTail("`$literal` " + markedWiki + "$a_i+b")).toBe("");
+  expect(markdownTail(markedWiki + "$x\uFFFC_ok")).toBe("_ok");
+  expect(trailingLink(markedWiki + "[A\0](t")).toBeUndefined();
+  expect(trailingLink(markedWiki + "[A](t\0x")).toBeUndefined();
 });
+
+test.each(["[old]", "[[Evidence|\0 $5]]"])(
+  "an unfinished destination spans opaque runs and nested parentheses after %j",
+  async (label) => {
+    const { markdownTail, trailingLink } =
+      await import("../src/native/slash-commands");
+    const open = label + "(https://a.example/($filter/\0/x) ";
+    expect(trailingLink(open + "[A](t")).toBeUndefined();
+    expect(markdownTail(open + "a_i+b")).toBe("");
+    expectCompletions(open, false);
+    for (const boundary of [") ", "\uFFFC "]) {
+      expectCompletions(open + boundary, true);
+      expect(markdownTail(open + boundary + "_ok")).toBe(" _ok");
+    }
+  },
+);
 
 test.each(["image", "citation", "math_inline"])(
   "an inline %s keeps a raw destination on the same line",

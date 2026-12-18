@@ -1321,3 +1321,86 @@ test.each(["code", "link"])(
     expect(tr.addMark).toHaveBeenCalledWith(start, start + 2, "italic");
   },
 );
+
+test.each(["code", "link", "strong", "plain"])(
+  "a completed price alias with %s text protects raw TeX and allows later Markdown",
+  async (name) => {
+    const { seed, view, tr, type } = await editor(true);
+    Object.assign(view.state.selection.$from, {
+      depth: 2,
+      node: () => ({ type: { name: "blockquote" } }),
+    });
+    const left = "[!tip] [[Evidence|";
+    const prefix = left + "Value $5]] ";
+    const start = prefix.length + 1;
+    const resume = (tail: string) =>
+      seed(
+        prefix + tail,
+        { isText: true, text: left, nodeSize: left.length, marks: [] },
+        {
+          isText: true,
+          text: "Value",
+          nodeSize: 5,
+          marks: name === "plain" ? [] : [{ type: { name } }],
+        },
+      );
+
+    resume("$[A](t");
+    type(")");
+    expect
+      .soft(tr.insertText)
+      .toHaveBeenCalledExactlyOnceWith(")", start + 6, start + 6);
+    resume("$a_i+b");
+    expect.soft(type("_")).toBe(prefix + "$a_i+b_");
+    expect.soft(tr.delete).not.toHaveBeenCalled();
+    expect.soft(tr.addMark).not.toHaveBeenCalled();
+
+    resume("[A](t");
+    type(")");
+    expect(tr.addMark).toHaveBeenCalledWith(start, start + 1, { href: "t" });
+    resume("a_i+b");
+    type("_");
+    expect(tr.addMark).toHaveBeenCalledWith(start + 1, start + 4, "italic");
+  },
+);
+
+test.each([
+  ["_left [[Evidence|", "Value", "]] outside", "_"],
+  ["[[Evidence|", "Value", " _inside]] outside", "_"],
+  ["_left ", "Value", " outside", "_"],
+  ["_left [old](https://a.example/", "Value", ") outside", "_"],
+  ["_left [[Evidence|", "Value", " $5]] $a$", "_"],
+  ["_left [[Evidence|", "`", "]] end", "_"],
+  ["*left ", "Value", " end$", "*"],
+  ["`left ", "Value", " end$", "`"],
+  ["~~left ", "Value", " now~", "~"],
+])(
+  "a formatting closer cannot reach back into %j across a native mark",
+  async (before, text, after, key) => {
+    const { seed, view, tr, type } = await editor(true);
+    Object.assign(view.state.selection.$from, {
+      depth: 2,
+      node: () => ({ type: { name: "blockquote" } }),
+    });
+    const left = "[!tip] " + before;
+    const source = left + text + after;
+    seed(
+      source,
+      { isText: true, text: left, nodeSize: left.length, marks: [] },
+      {
+        isText: true,
+        text,
+        nodeSize: text.length,
+        marks: [{ type: { name: "link" } }],
+      },
+    );
+    type(key);
+    expect(tr.insertText).toHaveBeenCalledExactlyOnceWith(
+      key,
+      source.length + 1,
+      source.length + 1,
+    );
+    expect(tr.delete).not.toHaveBeenCalled();
+    expect(tr.addMark).not.toHaveBeenCalled();
+  },
+);

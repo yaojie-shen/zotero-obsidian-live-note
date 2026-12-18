@@ -264,9 +264,8 @@ export function bindInput(
     return true;
   }
 
-  function markdown(p: Point, key: string, highlight?: string) {
+  function markdown(p: Point, key: string, source: string) {
     if (p.from !== p.to) return false;
-    if (!" *_~=`".includes(key)) return false;
     const input = p.before + key;
     const heading = /^(#{1,6}) $/.exec(input);
     if (heading && p.selection.$from.parent.type.name === "paragraph") {
@@ -285,20 +284,31 @@ export function bindInput(
     // A task star or a callout type containing "_" is syntax, not
     // a possible opening mark. Match only the trailing prose.
     const prefix = markerPrefix(p, input);
-    const prose =
-      markdownTail(
-        (highlight ?? completionPrefix(p.selection.$from)).slice(
-          prefix?.[0].length ?? 0,
-        ),
-      ) + key;
+    const offset = prefix?.[0].length ?? 0;
+    const tail = markdownTail(source.slice(offset));
+    const prose = tail + key;
     const inline =
       /(\*\*|__|~~|==|`|\*|_)([^\s*_~=`\uFFFC](?:[^\n\uFFFC]*?[^\s*_~=`\uFFFC])?)\1$/.exec(
         prose,
       );
-    if (
-      !inline ||
-      (inline[1].length === 1 && prose[inline.index - 1] === inline[1])
-    )
+    if (!inline) {
+      // Zotero can retry against the entire marker line, even across a
+      // native link or code mark. Its underscore rule skips word-internal
+      // openers. Other punctuation can first trigger native dollar math.
+      if (prefix && "*_~`".includes(key)) {
+        const earlier = p.before.slice(offset, p.before.length - tail.length);
+        const crossesBoundary =
+          key === "_"
+            ? /(^|[^a-zA-Z0-9])_/.test(earlier)
+            : earlier.includes(key) && !/\$[^$]+\$$/.test(p.before);
+        if (crossesBoundary) {
+          replace(p, p.from, p.to, key);
+          return true;
+        }
+      }
+      return false;
+    }
+    if (inline[1].length === 1 && prose[inline.index - 1] === inline[1])
       return false;
     const marker = inline[1],
       name =
@@ -570,18 +580,16 @@ export function bindInput(
     if (!p.math && k === ")" && markerLink(p)) return true;
     if (!shortcuts) return;
     if (!p.math) {
-      const format = enabled("markdown");
-      const highlight =
-        k === "=" && format
-          ? completionPrefix(p.selection.$from, true)
-          : undefined;
-      const before = highlight ?? p.before;
+      const format = enabled("markdown") && " *_~=`".includes(k);
+      const before = format
+        ? completionPrefix(p.selection.$from, k === "=")
+        : p.before;
       if (
         /\[\[[^\]]*$/.test(before) ||
         (before.split("`").length % 2 === 0 && k !== "`")
       )
         return;
-      if (format && markdown(p, k, highlight)) return true;
+      if (format && markdown(p, k, before)) return true;
     }
     if (!enabled("latex") || (p.visual && !p.math)) return;
     if (!p.math && inInlineSource(completionPrefix(p.selection.$from))) return;
