@@ -1,6 +1,10 @@
 import { taskMarker, calloutMarker } from "../core/markers";
 import { slashMenu } from "./slash";
-import { completionPrefix, inInlineSource } from "./slash-commands";
+import {
+  completionPrefix,
+  inInlineSource,
+  markdownTail,
+} from "./slash-commands";
 import { msg } from "./locale";
 import { type Catalog, suggest } from "./catalog";
 import {
@@ -37,6 +41,7 @@ export function bindInput(
   latex: () =>
     { rules: Snippet[]; options: SuiteOptions; identity: boolean } | undefined,
   log: (s: string) => void,
+  shortcuts = true,
 ) {
   const w: any = doc.defaultView;
   let composing = false,
@@ -62,7 +67,7 @@ export function bindInput(
   function editorView() {
     return w.wrappedJSObject._currentEditorInstance?._editorCore?.view;
   }
-  function current() {
+  function current(allowInlineCode = false) {
     const outer = editorView();
     if (
       !outer?.editable ||
@@ -83,10 +88,12 @@ export function bindInput(
       view.composing ||
       selection.node ||
       !$from.sameParent(selection.$to) ||
-      ($from.parent.type.spec.code && !inner) ||
-      (!inner && schema.marks.code.isInSet(storedMarks || $from.marks()))
+      ($from.parent.type.spec.code && !inner)
     )
       return;
+    const inlineCode =
+      !inner && !!schema.marks.code.isInSet(storedMarks || $from.marks());
+    if (inlineCode && !allowInlineCode) return;
     // Never convert across an existing math node, citation, hard break or image.
     const before: string = inner
       ? $from.parent.textBetween(0, $from.parentOffset)
@@ -115,6 +122,7 @@ export function bindInput(
       selection,
       schema,
       math,
+      inlineCode,
       visual: model.textBetween(from, to),
     };
   }
@@ -202,6 +210,49 @@ export function bindInput(
       $from.node(-2).type.name === "bulletList"
     );
   }
+  function markerPrefix(p: Point, text: string) {
+    const { $from } = p.selection;
+    if (bulletStart(p)) return taskMarker(text);
+    if (
+      $from.depth > 1 &&
+      $from.index(-1) === 0 &&
+      $from.node(-1).type.name === "blockquote"
+    )
+      return calloutMarker(text);
+  }
+
+  // Zotero's link shortcut can start at the first "[" of a rendered
+  // marker and replace everything up to the URL. Keep the earlier nodes
+  // and marks intact by deleting only the trailing link's punctuation.
+  function markerLink(p: Point) {
+    if (!p.before.startsWith("[") || !/\]\(\S+$/.test(p.before)) return false;
+    const marker = markerPrefix(p, p.before)?.[0];
+    if (!marker || !enabled(bulletStart(p) ? "checkboxes" : "callouts"))
+      return false;
+    const first = p.selection.$from.parent.child(0);
+    if (!first.isText || first.marks.length || !first.text.startsWith(marker))
+      return false;
+    const source = completionPrefix(p.selection.$from).slice(marker.length);
+    const link = /(?<![!\[])\[([^\[\]\n\0\uFFFC]+)\]\(([^\s\0\uFFFC]+)$/.exec(
+      source,
+    );
+    if (!link) {
+      // No safe text-only label (e.g. a code mark or atom inside it).
+      replace(p, p.from, p.to, ")");
+      return true;
+    }
+    const a = p.from - link[0].length;
+    const mark = p.schema.marks.link.create(into({ href: link[2] }, w));
+    const tr = p.view.state.tr
+      .delete(a + 1 + link[1].length, p.to)
+      .delete(a, a + 1)
+      .addMark(a, a + link[1].length, mark)
+      .removeStoredMark(mark)
+      .setMeta("closeHistory$", true);
+    p.view.dispatch(tr.scrollIntoView());
+    return true;
+  }
+
   function markdown(p: Point, key: string) {
     if (p.from !== p.to) return false;
     if (!" *_~=`".includes(key)) return false;
@@ -222,15 +273,11 @@ export function bindInput(
     }
     // A task star or a callout type containing "_" is syntax, not
     // a possible opening mark. Match only the trailing prose.
-    const { $from } = p.selection;
-    const prefix = bulletStart(p)
-      ? taskMarker(input)
-      : $from.depth > 1 &&
-          $from.index(-1) === 0 &&
-          $from.node(-1).type.name === "blockquote"
-        ? calloutMarker(input)
-        : null;
-    const prose = input.slice(prefix?.[0].length ?? 0);
+    const prefix = markerPrefix(p, input);
+    const prose =
+      markdownTail(
+        completionPrefix(p.selection.$from).slice(prefix?.[0].length ?? 0),
+      ) + key;
     const inline =
       /(\*\*|__|~~|==|`|\*|_)([^\s*_~=`\uFFFC](?:[^\n\uFFFC]*?[^\s*_~=`\uFFFC])?)\1$/.exec(
         prose,
@@ -502,16 +549,17 @@ export function bindInput(
     // consume the marker star when the first prose star is typed, before
     // the add-on has a complete emphasis pair to format.
     if (
-      (!p.math &&
-        ((k === '"' && p.before === "[") ||
-          (k === "*" && /^\[\*\]\s[^*]*$/.test(p.before))) &&
-        enabled("checkboxes") &&
-        bulletStart(p)) ||
-      (/\W/.test(k) && escapedPair(p))
+      !p.math &&
+      ((k === '"' && p.before === "[") ||
+        (k === "*" && /^\[\*\]\s[^*]*$/.test(p.before))) &&
+      enabled("checkboxes") &&
+      bulletStart(p)
     ) {
       replace(p, p.from, p.to, k);
       return true;
     }
+    if (!p.math && k === ")" && markerLink(p)) return true;
+    if (!shortcuts) return;
     if (!p.math) {
       if (
         /\[\[[^\]]*$/.test(p.before) ||
@@ -583,19 +631,18 @@ export function bindInput(
     )
       return;
     try {
-      const p = current();
-      if (!p) return slash?.close();
-      if (e.type === "beforeinput" && slash?.typing(p, e)) {
-        close();
-        return; // Let Gecko insert the literal query without running snippets.
-      }
-      if (
+      const text =
+        e.inputType === "insertText" && e.data?.length === 1 ? e.data : "";
+      const move =
         e.type === "keydown" &&
         !e.shiftKey &&
-        p.from === p.to &&
-        /^(Enter|Arrow(Up|Down|Left|Right))$/.test(e.key) &&
-        escapedPair(p)
-      ) {
+        /^(Enter|Arrow(Up|Down|Left|Right))$/.test(e.key);
+      // Inline code is eligible only for Zotero's escaped-dollar retry.
+      const retry = shortcuts && (move || /\W/.test(text));
+      const p = current(retry);
+      if (!p) return slash?.close();
+      const protect = retry && (!move || p.from === p.to) && escapedPair(p);
+      if (protect && move) {
         // Let Gecko move the caret. Its default paragraph insertion, however,
         // replays the same Enter keymap, so split with a native transaction.
         if (e.key === "Enter") {
@@ -610,20 +657,33 @@ export function bindInput(
         e.stopPropagation();
         return;
       }
-      const acted =
-        e.type === "keydown"
-          ? slash?.key(p, e) || key(p, e)
-          : e.inputType === "insertText" &&
-            e.data?.length === 1 &&
-            insert(p, e.data);
-      if (acted) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (e.key !== "Escape" && !choices.length) changed();
+      if (protect) {
+        // insertText inherits the selection's marks, including inline code.
+        replace(p, p.from, p.to, text);
+      } else {
+        if (p.inlineCode) return slash?.close();
+        if (e.type === "beforeinput" && slash?.typing(p, e)) {
+          close();
+          return; // Let Gecko insert the literal query without running snippets.
+        }
+        const acted =
+          e.type === "keydown"
+            ? slash?.key(p, e) || key(p, e)
+            : text && insert(p, text);
+        if (!acted) return;
       }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (shortcuts && !p.inlineCode && e.key !== "Escape" && !choices.length)
+        changed();
     } catch (err) {
       log("input: " + err);
     }
+  }
+  if (!shortcuts) {
+    // Marker-only settings must not opt into other input behavior.
+    doc.addEventListener("beforeinput", handle, true);
+    return () => doc.removeEventListener("beforeinput", handle, true);
   }
   const reposition = (event: Event) => {
     slash?.reposition(event);

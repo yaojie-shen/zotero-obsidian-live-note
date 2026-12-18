@@ -120,8 +120,30 @@ function decorate(view: any, w: any, enabled: Enabled) {
     view.dispatch(tr.setSelection(range));
     view.focus();
   }
+  // Gecko can temporarily place the IME preedit in the closing delimiter
+  // itself. Reveal just that run without touching the editable subtree.
+  const composition = w.document.createElement("style");
+  function revealComposition() {
+    const offset = w.document
+      .getSelection()
+      ?.anchorNode?.parentElement?.getAttribute("data-olv-offset");
+    if (!offset || !/^\d+$/.test(offset)) return;
+    composition.textContent =
+      '.primary-editor .olv-math-syntax[data-olv-offset="' +
+      offset +
+      '"] {display:inline;color:inherit}';
+    w.document.head.append(composition);
+  }
+  const restoreComposition = () => composition.remove();
+  view.dom.addEventListener("compositionstart", revealComposition, true);
+  view.dom.addEventListener("compositionend", restoreComposition, true);
+  view.dom.addEventListener("blur", restoreComposition, true);
   view.dom.addEventListener("mousedown", editMarker, true);
   return () => {
+    view.dom.removeEventListener("compositionstart", revealComposition, true);
+    view.dom.removeEventListener("compositionend", restoreComposition, true);
+    view.dom.removeEventListener("blur", restoreComposition, true);
+    restoreComposition();
     view.dom.removeEventListener("mousedown", editMarker, true);
     if (!view.isDestroyed && view.props.decorations === installed) {
       const focused = w.document.activeElement?.classList.contains("olv-fold");

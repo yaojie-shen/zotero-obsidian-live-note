@@ -1161,3 +1161,16 @@ test("literal task quote and star survive native input rules without affecting p
   expect(quote()).toBe(false);
   e.unbind();
 });
+
+test.each(["Plain ", "[b]word ", "[z] Text ", "[b] "])(
+  "ordinary non-bullet links remain native after %j",
+  (prefix) => {
+    const e = liveInput();
+    e.setText(prefix + "[paper](https://example.org");
+    expect(e.emit("beforeinput", { inputType: "insertText", data: ")" })).toBe(
+      false,
+    );
+    expect(e.view.dispatch).not.toHaveBeenCalled();
+    e.unbind();
+  },
+);

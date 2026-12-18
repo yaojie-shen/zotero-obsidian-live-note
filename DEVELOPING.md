@@ -67,6 +67,10 @@ Type each task state, including the straight quote, with Markdown shortcuts on a
 
 In a narrow library and PDF note, use native key input to type `- [l]`. Pause at the closing bracket and again after Space for at least one full caret blink cycle. Compare Gecko’s caret rectangle and captures with drawing the native caret enabled and disabled. The caret should blink at full text height at the body edge, beside the red icon. Record focus, DOM range, ProseMirror selection and paragraph position. Repeat for all states, nested items, an ordinary bullet, light and dark themes, and with task rendering toggled. Try immediate English and IME input, two wiki completions, Escape, arrows, Backspace, Enter, undo and redo. Save and restart. Check for extra characters in stored text and exported Markdown.
 
+### Native input boundaries
+
+Compare continuous and resumed `$x_i+y_j$` and `$a_{i}+b_{j}$` with Zotero alone through Space and undo. Check emphasis after a closed expression. In the first paragraph of a bullet or quote, finish a link after a marker, rich text and a math atom. Only the trailing label should become a link. Test selection replacement, Space, Enter and arrows after escaped inline-code dollars and compare unescaped cases to the host. Repeat with Markdown off and test task and callout settings alone. Measure the native caret after clearing a title and at the end of title and body text containing only `$f$` or `$h_{seg}$`. Check composition, focus, arrow navigation, undo, export and restart.
+
 ### First-paint regression
 
 Open a native child note containing `<a href="Baseline Methods">baselines</a>` and a literal `[[Baseline Methods|baselines]]` with one matching Markdown file in the vault.

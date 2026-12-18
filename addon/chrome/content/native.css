@@ -364,12 +364,9 @@ html.olv-style #editor-container .editor .editor-core {
 .primary-editor .olv-title {
   position: relative;
 }
-.primary-editor .olv-title .olv-marker {
-  font-size: 0;
-  letter-spacing: 0;
-}
-/* A caret inside the source needs a full-height text run. Align the
-   transparent source with the task body or the end of a completed link. */
+/* Keep the native caret full-height at the visible edge of hidden source. */
+.primary-editor .olv-title .olv-marker,
+.primary-editor .olv-callout .olv-math-syntax,
 :where(.olv-task) .olv-wiki + .olv-syntax[data-start],
 .primary-editor .olv-task > p:first-child .olv-marker {
   display: inline-flex;

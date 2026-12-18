@@ -40,7 +40,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-async function editor(missing = false, inherited = false) {
+async function editor(missing = false, inherited = false, only?: string) {
   let local = inherited ? undefined : "/vault",
     markDB = "/vault";
   let exporting = false;
@@ -67,7 +67,7 @@ async function editor(missing = false, inherited = false) {
             ? markDB
             : key === "obsidianlive.export"
               ? exporting
-              : true,
+              : !only || key === "obsidianlive." + only,
       registerObserver: (key: string, callback: () => void) => {
         if (!observers.has(key)) observers.set(key, new Set());
         observers.get(key)!.add(callback);
@@ -101,6 +101,7 @@ async function editor(missing = false, inherited = false) {
   const dom = d.querySelector(".primary-editor");
   Object.defineProperty(d, "activeElement", { value: dom });
   const tr = {
+    setMeta: vi.fn(() => tr),
     delete: vi.fn(() => tr),
     addMark: vi.fn(() => tr),
     removeStoredMark: vi.fn(() => tr),
@@ -174,8 +175,8 @@ async function editor(missing = false, inherited = false) {
       schema: {
         marks: {
           em: { create: () => "italic" },
-          code: { isInSet: () => false },
-          link: { isInSet: () => false },
+          code: { isInSet: () => false, create: () => "code" },
+          link: { isInSet: () => false, create: (attrs: object) => attrs },
         },
         text: (value: string) => value,
         nodes: { math_inline: { create: () => "math" } },
@@ -928,4 +929,160 @@ test("a declared safety stop pauses and preserves its recovery message", async (
     kind: "paused",
     text: "Paused · No match. Check Open in Zotero and MarkDB.",
   });
+});
+
+test.each(["$x_i+y_j$", "$a_{i}+b_{j}$", "$a*b*c$", "$$x_i+y_j$$"])(
+  "native math keeps every typed or resumed delimiter in %s",
+  async (input) => {
+    const { view, type, seed } = await editor(true);
+    for (const at of [0, input.lastIndexOf("_"), input.lastIndexOf("*")]) {
+      if (at < 0) continue;
+      seed(input.slice(0, at));
+      expect(type(input.slice(at) + " ")).toBe(input + " ");
+      expect(view.dispatch).not.toHaveBeenCalled();
+    }
+  },
+);
+test("formatting begins after a completed math span and still supports prose code", async () => {
+  const { view, seed, type, tr } = await editor(true);
+  seed("$x_i$ then ");
+  expect(type("tail_")).toBe("$x_i$ then tail_");
+  expect(view.dispatch).not.toHaveBeenCalled();
+  seed("$x_i$ then ");
+  type("_now_");
+  expect(tr.addMark).toHaveBeenCalledWith(12, 15, "italic");
+  seed("More ");
+  type("`code`");
+  expect(tr.addMark).toHaveBeenCalledWith(6, 10, "code");
+});
+
+test.each(["checkboxes", "callouts"])(
+  "only %s binds the marker guards without regular shortcuts",
+  async (setting) => {
+    const { seed, view, type, key, tr } = await editor(true, false, setting);
+    const task = setting === "checkboxes";
+    Object.assign(view.state.selection.$from, {
+      depth: task ? 3 : 2,
+      node: (d: number) => ({
+        type: {
+          name: task ? (d === -1 ? "listItem" : "bulletList") : "blockquote",
+        },
+      }),
+    });
+    seed("");
+    expect(type("mk _em_ ")).toBe("mk _em_ ");
+    seed("\\$x$");
+    expect(type(" ")).toBe("\\$x$ ");
+    seed("\\$x$");
+    expect(key("Enter")).toBe(false);
+    expect(view.dispatch).not.toHaveBeenCalled();
+    if (task) {
+      seed("[");
+      type('"');
+      expect(tr.insertText).toHaveBeenCalledWith('"', 2, 2);
+      seed("[*] Read ");
+      type("*");
+      expect(tr.insertText).toHaveBeenCalledWith("*", 10, 10);
+    }
+    const left = task ? "[b] Read " : "[!tip] Read ";
+    seed(left + "[paper](https://example.org");
+    type(")");
+    expect(tr.addMark).toHaveBeenCalledWith(left.length + 1, left.length + 6, {
+      href: "https://example.org",
+    });
+    expect(tr.setMeta).toHaveBeenCalledWith("closeHistory$", true);
+  },
+);
+
+test.each(["\\$x$", "$x\\$"])(
+  "only the escape safeguard runs in inline code after %j",
+  async (source) => {
+    const { seed, view, type, tr, key } = await editor(true);
+    view.state.schema.marks.code.isInSet = () => true;
+    seed("plain ");
+    expect(type("mk _word_ [[Evid /")).toBe("plain mk _word_ [[Evid /");
+    seed("$x$");
+    expect(type(" ")).toBe("$x$ ");
+    expect(view.dispatch).not.toHaveBeenCalled();
+    seed(source);
+    expect(key("ArrowLeft")).toBe(false);
+    expect(key("Enter")).toBe(true);
+    expect(tr.split).toHaveBeenCalledWith(source.length + 1, 1);
+    type(" ");
+    expect(tr.insertText).toHaveBeenCalledWith(
+      " ",
+      source.length + 1,
+      source.length + 1,
+    );
+    Object.defineProperty(view.state.selection, "to", {
+      value: source.length + 2,
+    });
+    type(".");
+    expect(tr.insertText).toHaveBeenCalledWith(
+      ".",
+      source.length + 1,
+      source.length + 2,
+    );
+    expect(tr.addMark).not.toHaveBeenCalled();
+  },
+);
+
+test("trailing link offsets include whole atoms and preserve earlier marked runs", async () => {
+  const { seed, view, type, tr } = await editor(true);
+  Object.assign(view.state.selection.$from, {
+    depth: 2,
+    node: () => ({ type: { name: "blockquote" } }),
+  });
+  const left = "[!note] Left ",
+    tail = " and ",
+    source = "[paper](https://example.org";
+  const prefix = left + "\uFFFC".repeat(5) + tail;
+  seed(
+    prefix + source,
+    { isText: true, nodeSize: left.length, text: left, marks: [] },
+    { isText: false, type: { name: "math_inline" }, nodeSize: 5, marks: [] },
+  );
+  type(")");
+  const at = prefix.length + 1;
+  expect(tr.addMark).toHaveBeenCalledWith(at, at + 5, {
+    href: "https://example.org",
+  });
+  expect(tr.delete.mock.calls).toEqual([
+    [at + 6, at + source.length],
+    [at, at + 1],
+  ]);
+});
+
+test("a marker cannot consume a protected link label or a Markdown image", async () => {
+  const { view, seed, type, tr } = await editor(true);
+  Object.assign(view.state.selection.$from, {
+    depth: 3,
+    node: (d: number) => ({
+      type: { name: d === -1 ? "listItem" : "bulletList" },
+    }),
+  });
+  const left = "[!] Read [";
+  const label = "paper";
+  const source = left + label + "](https://example.org";
+  seed(
+    source,
+    { isText: true, text: left, nodeSize: left.length, marks: [] },
+    {
+      isText: true,
+      text: label,
+      nodeSize: label.length,
+      marks: [{ type: { name: "code" } }],
+    },
+  );
+  type(")");
+  expect(tr.insertText).toHaveBeenCalledWith(
+    ")",
+    source.length + 1,
+    source.length + 1,
+  );
+  seed("[!] Read ![photo](image");
+  type(")");
+  expect(tr.insertText).toHaveBeenCalledTimes(2);
+  expect(tr.addMark).not.toHaveBeenCalled();
+  expect(tr.delete).not.toHaveBeenCalled();
 });

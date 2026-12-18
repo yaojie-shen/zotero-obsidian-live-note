@@ -103,7 +103,11 @@ export function calloutStyle(type: string) {
     ? callouts[canonical]
     : callouts.note;
 }
-function attributes([icon, color]: Style) {
+// Static styles share a finite set of original SVG masks across views.
+const masks = new Map<Icon, string>();
+function mask(icon: Icon) {
+  const cached = masks.get(icon);
+  if (cached) return cached;
   const fill = icon === "bookmark" || icon === "star" ? "black" : "none";
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="' +
@@ -111,11 +115,16 @@ function attributes([icon, color]: Style) {
     '" stroke="black" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="' +
     icons[icon] +
     '"/></svg>';
+  const value =
+    '--olv-icon:url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
+  masks.set(icon, value);
+  return value;
+}
+function attributes([icon, color]: Style) {
   return {
     "data-olv-icon": icon,
     "data-olv-color": color,
-    style:
-      '--olv-icon:url("data:image/svg+xml,' + encodeURIComponent(svg) + '")',
+    style: mask(icon),
   };
 }
 
@@ -144,15 +153,20 @@ function symbols(node: any, pos: number, span: Span) {
       if (!body || !/^\p{L}(?:_\{[\p{L}\d]+\})?$/u.test(body)) continue;
       const a = pos + 1 + offset + m.index,
         end = a + m[0].length;
-      span(a, a + 1, { class: "olv-syntax" });
+      const syntax = (from: number, to: number) =>
+        span(from, to, {
+          class: "olv-math-syntax",
+          "data-olv-offset": String(from),
+        });
+      syntax(a, a + 1);
       span(a + 1, end - 1, { class: "olv-symbol" });
       if (body.includes("_")) {
         const sub = a + 1 + body.indexOf("_");
-        span(sub, sub + 2, { class: "olv-syntax" });
+        syntax(sub, sub + 2);
         span(sub + 2, end - 2, { class: "olv-subscript" });
-        span(end - 2, end - 1, { class: "olv-syntax" });
+        syntax(end - 2, end - 1);
       }
-      span(end - 1, end, { class: "olv-syntax" });
+      syntax(end - 1, end);
     }
   });
 }
@@ -242,8 +256,10 @@ export function presentation(
       label.setAttribute("data-label", fallback);
       label.setAttribute("aria-hidden", "true");
       spans.push(
+        // Keep the fallback after the source. Inserting it before the
+        // fold button can strand the DOM range when a title is deleted.
         Decoration.widget(
-          start,
+          start + marker,
           label,
           into({ key: "olv-label" + fallback, side: -1 }, w),
         ),
