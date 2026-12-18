@@ -76,9 +76,9 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
       doc.activeElement?.classList.contains("primary-editor")
     );
   }
-  function move(pos: number) {
+  function move(pos: number, anchor = pos) {
     const { tr } = view.state;
-    view.dispatch(select(view, tr, pos).scrollIntoView());
+    view.dispatch(select(view, tr, anchor, pos).scrollIntoView());
     return true;
   }
   function command(e: KeyboardEvent) {
@@ -95,21 +95,39 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
     const atTitle = h && $head.start() === h.start;
     // Gecko can use two DOM endpoints for this same offset. Start on the
     // visible run so Shift+Right selects the first real character.
-    if (atTitle && empty && e.key === "ArrowRight" && head === h.title) {
+    if (
+      atTitle &&
+      (empty || e.shiftKey) &&
+      e.key === "ArrowRight" &&
+      head <= h.title
+    ) {
+      if (head < h.title) return move(h.title, selection.anchor);
       const range = doc.getSelection();
       const el = range?.focusNode?.parentElement;
       if (
         el?.classList.contains("olv-marker") &&
         el.nextSibling?.nodeType === 3
-      )
-        range?.collapse(el.nextSibling, 0);
+      ) {
+        if (empty) range?.collapse(el.nextSibling, 0);
+        else range?.extend(el.nextSibling, 0);
+      }
       return;
     }
     if (atTitle && head <= h.title && e.key === "ArrowLeft") {
       if (!empty && !e.shiftKey) return move(selection.from);
-      // There is no visible character to select between the marker and
-      // the title. Do not extend a text replacement across hidden syntax.
-      if (e.shiftKey) return true;
+      if (e.shiftKey) {
+        // Shrink an incoming range over the whole prefix. Do not extend
+        // a title selection into hidden syntax or into a math node.
+        if (selection.anchor < h.start) {
+          const prior = selection.constructor.findFrom(
+            model.resolve(h.pos),
+            -1,
+            true,
+          );
+          return move(prior?.head ?? selection.anchor, selection.anchor);
+        }
+        return true;
+      }
       const before = selection.constructor.near(model.resolve(h.pos), -1);
       if (before.from < h.pos)
         view.dispatch(tr.setSelection(before).scrollIntoView());
@@ -281,22 +299,19 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
       !view.docView?.markDirty
     )
       return;
-    const { doc: model, selection } = view.state;
+    const { doc: model } = view.state;
     finish = (text) => {
       finish = undefined;
       label.hidden = false;
       if (view.isDestroyed) return;
       view.domObserver.start();
-      if (
-        !text ||
-        view.state.doc !== model ||
-        !selection.eq(view.state.selection)
-      )
-        return;
+      // Gecko can commit after a selection change. Insert only at the
+      // original title, never over the new selection or in a changed doc.
+      if (!text || view.state.doc !== model) return;
       const gap =
         h.title > h.start + h.raw.length || /^\s/.test(text) ? "" : " ";
       view.docView.markDirty(h.start, h.end);
-      apply(view, view.state.tr.insertText(gap + text), true);
+      apply(view, view.state.tr.insertText(gap + text, h.end, h.end), true);
     };
     try {
       view.domObserver.stop();
@@ -319,6 +334,19 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
     finish?.("");
   }
   function before(e: InputEvent) {
+    // Gecko deletes a newly selected range before updating the original
+    // preedit, even on cancellation. Protect it without cancelling IME.
+    if (
+      finish &&
+      e.isComposing &&
+      e.inputType === "insertCompositionText" &&
+      e.target === doc.activeElement &&
+      !view.state.selection.empty
+    ) {
+      const range = doc.getSelection();
+      if (range && !range.isCollapsed) range.collapseToStart();
+      return;
+    }
     if (
       !active() ||
       e.isComposing ||

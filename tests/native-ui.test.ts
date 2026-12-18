@@ -1270,3 +1270,48 @@ test("protect ambiguous link tails, retain balanced target delimiters and select
     expect(trailingLink(source)).toBeUndefined();
   }
 });
+
+test("a resumed label needs an unescaped closing bracket", async () => {
+  const { trailingLink } = await import("../src/native/slash-commands");
+  for (const count of [1, 2, 3, 4]) {
+    const label = "paper" + "\\".repeat(count);
+    const suffix = "[" + label + "](https://b.example";
+    const link = trailingLink("[old](https://a.example)" + suffix);
+    if (count % 2) expect(link).toBeUndefined();
+    else
+      expect(link).toEqual({
+        label,
+        href: "https://b.example",
+        length: suffix.length,
+      });
+  }
+});
+
+test("opaque runs bound formatting but retain destination depth until a close or hard break", async () => {
+  const { markdownTail } = await import("../src/native/slash-commands");
+  const url = "[old](https://a.example/";
+  expect(markdownTail(url + "\0/==tag/x=")).toBe("");
+  expect(markdownTail(url + "(\0\0)/==tag/x=")).toBe("");
+  expect(markdownTail(url + "\0\\)/==tag/x=")).toBe("");
+  expect(markdownTail(url + "\0) ==tag=")).toBe(" ==tag=");
+  expect(markdownTail(url + "\0\uFFFC==tag=")).toBe("==tag=");
+  expect(markdownTail("==Read \0 now=")).toBe(" now=");
+});
+
+test.each(["image", "citation", "math_inline"])(
+  "an inline %s keeps a raw destination on the same line",
+  async (name) => {
+    const { markdownTail } = await import("../src/native/slash-commands");
+    const text = "[old](https://a.example/";
+    const nodes = [
+      { isText: true, text, marks: [], nodeSize: text.length },
+      { type: { name }, nodeSize: 1 },
+    ];
+    const masked = completionPrefix({
+      parentOffset: text.length + 1,
+      parent: { childCount: 2, child: (i: number) => nodes[i] },
+    });
+    expect(markdownTail(masked + "/==tag/x=")).toBe("");
+    expect(markdownTail(masked + ") ==tag=")).toBe(" ==tag=");
+  },
+);

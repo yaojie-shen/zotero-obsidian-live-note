@@ -257,6 +257,8 @@ async function editor(missing = false, inherited = false, only?: string) {
   };
   return {
     d,
+    poll: () => w.setInterval.mock.calls[0][0](),
+    notify,
     first,
     view,
     type,
@@ -1202,4 +1204,85 @@ test("highlight may span a native hyperlink but cannot start in its label or a r
   seed("[a](https://a.example/==tag/x=");
   type("=");
   expect(tr.addMark).not.toHaveBeenCalled();
+});
+
+test.each(["[b] ", "[!tip] ", "[!summary]- "])(
+  "a resumed escaped label closer after %j inserts only the literal parenthesis",
+  async (prefix) => {
+    const { seed, view, tr, type } = await editor(true);
+    const task = prefix === "[b] ";
+    Object.assign(view.state.selection.$from, {
+      depth: task ? 3 : 2,
+      node: (d: number) => ({
+        type: {
+          name: task ? (d === -1 ? "listItem" : "bulletList") : "blockquote",
+        },
+      }),
+    });
+    const source =
+      prefix + "[old](https://a.example)[paper\\](https://b.example";
+    seed(source);
+    type(")");
+    expect(tr.insertText).toHaveBeenCalledExactlyOnceWith(
+      ")",
+      source.length + 1,
+      source.length + 1,
+    );
+    expect(tr.delete).not.toHaveBeenCalled();
+    expect(tr.addMark).not.toHaveBeenCalled();
+  },
+);
+
+test("inline code in an unfinished destination cannot expose a highlight shortcut", async () => {
+  const { seed, tr, type } = await editor(true);
+  const left = "[old](https://a.example/";
+  seed(
+    left + "v/==tag/x=",
+    { isText: true, text: left, nodeSize: left.length, marks: [] },
+    {
+      isText: true,
+      text: "v",
+      nodeSize: 1,
+      marks: [{ type: { name: "code" } }],
+    },
+  );
+  expect(type("=")).toBe(left + "v/==tag/x==");
+  expect(tr.delete).not.toHaveBeenCalled();
+  expect(tr.addMark).not.toHaveBeenCalled();
+});
+
+test.each(["pa`per", "pa[[per"])(
+  "highlight ignores source punctuation inside linked %j",
+  async (label) => {
+    const { seed, tr, type } = await editor(true);
+    const left = "==Read ";
+    seed(
+      left + label + " now=",
+      { isText: true, text: left, nodeSize: left.length, marks: [] },
+      {
+        isText: true,
+        text: label,
+        nodeSize: label.length,
+        marks: [{ type: { name: "link" } }],
+      },
+    );
+    type("=");
+    expect(tr.addMark).toHaveBeenCalledExactlyOnceWith(
+      1,
+      10 + label.length,
+      "backgroundColor",
+    );
+  },
+);
+
+test("preference refresh keeps the composing editor live until the next idle poll", async () => {
+  const { view, notify, poll } = await editor(true);
+  Object.assign(view, { composing: true });
+  notify("obsidianlive.callouts");
+  poll();
+  expect(bindReading).toHaveBeenCalledOnce();
+  Object.assign(view, { composing: false });
+  poll();
+  poll();
+  expect(bindReading).toHaveBeenCalledTimes(2);
 });

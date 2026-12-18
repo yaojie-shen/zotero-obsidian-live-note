@@ -264,16 +264,17 @@ test("the title Enter key lets the native formula keymap provide the transaction
   }
 });
 
-test.each(["cancel", "commit", "disable"])(
+test.each(["cancel", "commit", "disable", "moved", "replaced"])(
   "bare title preedit isolation on %s",
   (outcome) => {
     const { view, event, tr, doc, clean } = input("[!note]");
     const label = { hidden: false };
+    const collapseToStart = vi.fn();
     const start = vi.fn(),
       stop = vi.fn();
     Object.assign(view.domObserver, { start, stop });
-    Object.assign(view.state.selection, { eq: () => true });
     Object.assign(view, {
+      dom: doc.activeElement,
       docView: { markDirty: vi.fn() },
       nodeDOM: () => ({
         querySelector: () => label,
@@ -281,19 +282,33 @@ test.each(["cancel", "commit", "disable"])(
       }),
     });
     Object.assign(doc, {
-      getSelection: () => ({ removeAllRanges: vi.fn(), addRange: vi.fn() }),
+      getSelection: () => ({
+        removeAllRanges: vi.fn(),
+        addRange: vi.fn(),
+        isCollapsed: false,
+        collapseToStart,
+      }),
       createRange: () => ({ setStartAfter: vi.fn(), collapse: vi.fn() }),
     });
     event("compositionstart", {});
     expect(stop).toHaveBeenCalledOnce();
     expect(label.hidden).toBe(true);
     expect(view.dispatch).not.toHaveBeenCalled();
+    if (outcome === "moved")
+      Object.assign(view.state.selection, { head: 2, anchor: 5, empty: false });
+    event("beforeinput", {
+      inputType: "insertCompositionText",
+      isComposing: true,
+      cancelable: false,
+    });
+    expect(collapseToStart).toHaveBeenCalledTimes(outcome === "moved" ? 1 : 0);
+    if (outcome === "replaced") Object.assign(view.state, { doc: {} });
     if (outcome === "disable") clean();
-    else event("compositionend", { data: outcome === "commit" ? "尝试" : "" });
+    else event("compositionend", { data: outcome === "cancel" ? "" : "尝试" });
     expect(start).toHaveBeenCalledOnce();
     expect(label.hidden).toBe(false);
-    if (outcome === "commit") {
-      expect(tr.insertText).toHaveBeenCalledExactlyOnceWith(" 尝试");
+    if (outcome === "moved" || outcome === "commit") {
+      expect(tr.insertText).toHaveBeenCalledExactlyOnceWith(" 尝试", 9, 9);
       expect(tr.setMeta).toHaveBeenCalledWith("closeHistory$", true);
     } else expect(view.dispatch).not.toHaveBeenCalled();
   },
@@ -315,4 +330,57 @@ test("a range starting inside a marker is clipped to the visible title", () => {
   event("selectionchange", {});
   expect(create).toHaveBeenCalledWith(undefined, 13, 9);
   expect(tr.setSelection).toHaveBeenCalledOnce();
+});
+
+test.each([
+  [3, 17, 7],
+  [3, 10, 7],
+  [7, 17, 7],
+  [20, 17, null],
+  [31, 17, null],
+])(
+  "Shift+Left at a title edge keeps the anchor (%i → %i)",
+  (anchor, head, expected) => {
+    const { view, event, tr } = input("[!tip] Title");
+    const s = view.state.selection;
+    const create = vi.fn();
+    Object.assign(s.constructor, { create, findFrom: () => ({ head: 7 }) });
+    Object.assign(s, {
+      anchor,
+      head,
+      empty: false,
+      $cursor: null,
+      $anchor: { pos: anchor, depth: 1 },
+      $head: { ...s.$head, pos: head, before: () => 8, start: () => 10 },
+    });
+    Object.assign(view.state, { doc: { resolve: () => ({}) } });
+    const preventDefault = vi.fn();
+    event("keydown", { key: "ArrowLeft", shiftKey: true, preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    if (expected === null) expect(view.dispatch).not.toHaveBeenCalled();
+    else
+      expect(create).toHaveBeenCalledExactlyOnceWith(
+        undefined,
+        anchor,
+        expected,
+      );
+    expect(tr.setMeta).not.toHaveBeenCalled();
+  },
+);
+
+test("Shift+Right keeps an incoming range out of a partial marker", () => {
+  const { view, event } = input("[!tip] Title");
+  const s = view.state.selection;
+  const create = vi.fn();
+  Object.assign(s.constructor, { create });
+  Object.assign(s, {
+    anchor: 3,
+    head: 10,
+    empty: false,
+    $cursor: null,
+    $anchor: { pos: 3, depth: 1 },
+    $head: { ...s.$head, pos: 10, before: () => 8, start: () => 10 },
+  });
+  event("keydown", { key: "ArrowRight", shiftKey: true });
+  expect(create).toHaveBeenCalledExactlyOnceWith(undefined, 3, 17);
 });

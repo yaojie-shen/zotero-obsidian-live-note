@@ -3075,3 +3075,17 @@ test("a resumed link leaves earlier raw source literal, with breaks and marked l
     ),
   ).toBe("==Read [paper](https://b.example) now==");
 });
+
+test("escaped label closers and raw target punctuation survive marked text on export", () => {
+  const source = "[old](https://a.example)[paper\\](https://b.example)";
+  const raw = String.raw`\[old\](https://a.example)\[paper\\\](https://b.example)`;
+  expect(toMarkdown("<ul><li>[b] " + source + "</li></ul>")).toBe(
+    "-   [b] " + raw,
+  );
+  expect(
+    toMarkdown("<blockquote><p>[!tip] " + source + "</p></blockquote>"),
+  ).toBe("> [!tip] " + raw);
+  expect(
+    toMarkdown("<p>[old](https://a.example/<code>v</code>/==tag/x==</p>"),
+  ).toBe("\\[old\\](https://a.example/`v`/==tag/x==");
+});

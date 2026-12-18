@@ -64,7 +64,7 @@ export function filterCommands(query: string) {
 
 // Use ProseMirror offsets, including the full size of atoms with content.
 // U+0000 masks same-line native content.
-// Hard breaks and other opaque leaves still reset all source context.
+// Only a hard break starts a new line in a paragraph.
 export function completionPrefix(
   { parent, parentOffset }: any,
   highlight = false,
@@ -79,7 +79,7 @@ export function completionPrefix(
       ? node.marks.some(
           (m: any) => m.type.name === "code" || m.type.name === "link",
         )
-      : node.type?.name === "math_inline";
+      : node.type?.name !== "hardBreak";
     // A highlight can span linked text. Preserve its width without
     // interpreting the label as dollars, backticks or highlight syntax.
     if (
@@ -97,8 +97,10 @@ export function completionPrefix(
 
 // Only unmatched source delimiters suppress completion. Native content,
 // completed wikilinks and escaped characters do not supply delimiters.
-function sourceContext(before: string) {
-  const line = before.split(/[\n\0\uFFFC]/).at(-1)!;
+function sourceContext(before: string, acrossMarks = false) {
+  const line = before
+    .split(acrossMarks ? /[\n\uFFFC]/ : /[\n\0\uFFFC]/)
+    .at(-1)!;
   let open = "",
     plain = 0;
   for (const { 0: token, index } of line.matchAll(
@@ -117,6 +119,12 @@ function sourceContext(before: string) {
 
 export function inInlineSource(before: string) {
   return !!sourceContext(before).open;
+}
+
+export function escaped(source: string, at: number) {
+  let i = at;
+  while (source[i - 1] === "\\") i--;
+  return (at - i) % 2 === 1;
 }
 
 // Track only Markdown destinations. A completed target cannot donate
@@ -144,7 +152,7 @@ function afterTargets(text: string) {
 // following the rightmost label is eligible. Keep offsets in PM units.
 export function trailingLink(source: string) {
   const mid = source.lastIndexOf("](");
-  if (mid < 1) return;
+  if (mid < 1 || escaped(source, mid)) return;
   const start = source.lastIndexOf("[", mid);
   if (start < 0) return;
   const label = source.slice(start + 1, mid),
@@ -161,8 +169,9 @@ export function trailingLink(source: string) {
     .split(/[\n\uFFFC]/)
     .at(-1)!;
   if (
-    /[!\[\\]$/.test(prefix) ||
-    inInlineSource(prefix) ||
+    /[!\[]$/.test(prefix) ||
+    escaped(source, start) ||
+    sourceContext(prefix, true).open ||
     afterTargets(prefix) === undefined
   )
     return;
@@ -180,12 +189,16 @@ export function trailingLink(source: string) {
 // A closing emphasis marker may only pair with an opener in the prose
 // after the last formula. Leave the pending backtick for its own shortcut.
 export function markdownTail(before: string) {
-  const { open, line, plain } = sourceContext(before);
+  // Opaque runs cannot supply formatting delimiters, but do not end
+  // a formula or a link destination. Scan before clipping to prose.
+  const { open, line, plain } = sourceContext(before, true);
   if (open.startsWith("$")) return "";
   const tail = afterTargets(line);
   return tail === undefined
     ? ""
-    : line.slice(Math.max(plain, line.length - tail.length));
+    : line.slice(
+        Math.max(plain, line.lastIndexOf("\0") + 1, line.length - tail.length),
+      );
 }
 
 export function slashBoundary(before: string, hardBreak: boolean) {

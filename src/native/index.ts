@@ -145,7 +145,13 @@ export function mount(
   }
   const views = new Map<
     any,
-    { doc: Document; instance: string; clean: () => void; paint: () => void }
+    {
+      doc: Document;
+      instance: string;
+      pendingReset?: boolean;
+      clean: () => void;
+      paint: () => void;
+    }
   >();
   const observer = Zotero.Notifier.registerObserver(
     {
@@ -306,6 +312,17 @@ export function mount(
   function refresh(reset = false) {
     if (disposed || !css) return;
     const live = new Set<any>();
+    const active = [
+      "style",
+      "checkboxes",
+      "callouts",
+      "slash",
+      "markdown",
+      "latex",
+      "links",
+      "papers",
+      "export",
+    ].some(enabled);
     for (const ed of doc.querySelectorAll<any>(
       "#zotero-item-pane-content note-editor#zotero-note-editor, #zotero-context-pane-deck notes-context note-editor",
     )) {
@@ -313,29 +330,30 @@ export function mount(
         item = ed.item,
         instance = ed.getCurrentInstance?.()?.instanceID;
       if (
-        ![
-          "style",
-          "checkboxes",
-          "callouts",
-          "slash",
-          "markdown",
-          "latex",
-          "links",
-          "papers",
-          "export",
-        ].some(enabled) ||
         !item?.isNote?.() ||
         !item.parentItem?.isRegularItem?.() ||
         !instance ||
         d?.URL !== "resource://zotero/note-editor/editor.html" ||
-        d.defaultView?.wrappedJSObject?._currentEditorInstance?.instanceID !==
-          instance ||
         !d.querySelector(".primary-editor")
       )
         continue;
-      live.add(ed);
+      const current = d.defaultView?.wrappedJSObject?._currentEditorInstance;
+      if (current?.instanceID !== instance) continue;
       const old = views.get(ed);
-      if (!reset && old?.doc === d && old?.instance === instance) continue;
+      if (old && old.doc === d && old.instance === instance) {
+        // Replacing decorations can discard a live preedit before Gecko
+        // commits it. Retry on the existing poll, only for this editor.
+        old.pendingReset ||= reset;
+        if (
+          (active && !old.pendingReset) ||
+          current._editorCore?.view?.composing
+        ) {
+          live.add(ed);
+          continue;
+        }
+      }
+      if (!active) continue;
+      live.add(ed);
       old?.clean();
       connect(ed, d, instance);
     }

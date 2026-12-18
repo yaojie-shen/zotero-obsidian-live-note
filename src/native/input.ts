@@ -3,6 +3,7 @@ import { taskMarker, calloutMarker } from "../core/markers";
 import { slashMenu } from "./slash";
 import {
   completionPrefix,
+  escaped,
   inInlineSource,
   markdownTail,
   trailingLink,
@@ -263,7 +264,7 @@ export function bindInput(
     return true;
   }
 
-  function markdown(p: Point, key: string) {
+  function markdown(p: Point, key: string, highlight?: string) {
     if (p.from !== p.to) return false;
     if (!" *_~=`".includes(key)) return false;
     const input = p.before + key;
@@ -286,7 +287,7 @@ export function bindInput(
     const prefix = markerPrefix(p, input);
     const prose =
       markdownTail(
-        completionPrefix(p.selection.$from, key === "=").slice(
+        (highlight ?? completionPrefix(p.selection.$from)).slice(
           prefix?.[0].length ?? 0,
         ),
       ) + key;
@@ -541,12 +542,8 @@ export function bindInput(
     if (p.math || !p.before.endsWith("$")) return false;
     const left = p.before.lastIndexOf("$", p.before.length - 2);
     if (left < 0 || left >= p.before.length - 2) return false;
-    function escaped(at: number) {
-      let i = at;
-      while (p.before[i - 1] === "\\") i--;
-      return (at - i) % 2 === 1;
-    }
-    if (!escaped(left) && !escaped(p.before.length - 1)) return false;
+    if (!escaped(p.before, left) && !escaped(p.before, p.before.length - 1))
+      return false;
     const { $from, $to } = p.selection;
     // Zotero's input rule can consume a selection but cannot insert math
     // in every text block (for example, a heading).
@@ -573,12 +570,18 @@ export function bindInput(
     if (!p.math && k === ")" && markerLink(p)) return true;
     if (!shortcuts) return;
     if (!p.math) {
+      const format = enabled("markdown");
+      const highlight =
+        k === "=" && format
+          ? completionPrefix(p.selection.$from, true)
+          : undefined;
+      const before = highlight ?? p.before;
       if (
-        /\[\[[^\]]*$/.test(p.before) ||
-        (p.before.split("`").length % 2 === 0 && k !== "`")
+        /\[\[[^\]]*$/.test(before) ||
+        (before.split("`").length % 2 === 0 && k !== "`")
       )
         return;
-      if (enabled("markdown") && markdown(p, k)) return true;
+      if (format && markdown(p, k, highlight)) return true;
     }
     if (!enabled("latex") || (p.visual && !p.math)) return;
     if (!p.math && inInlineSource(completionPrefix(p.selection.$from))) return;
