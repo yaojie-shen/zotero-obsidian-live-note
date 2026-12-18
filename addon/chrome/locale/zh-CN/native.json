@@ -42,7 +42,6 @@
   "Not configured": "未配置",
   "Native child notes": "原生子笔记",
   "Obsidian typography": "Obsidian 风格排版",
-  "Markdown shortcuts for headings, emphasis, highlights and math": "Markdown 输入增强（标题、强调、高亮、公式）",
   "Enable snippets · mk inline, dm display, Tab to advance": "启用片段 · mk 行内，dm 独立，Tab 跳转",
   "Automatic fractions": "自动分式",
   "Matrix shortcuts": "矩阵快捷键",
@@ -98,5 +97,6 @@
   "Paper link": "论文链接",
   "↑ ↓ Move   ↵ Apply   Esc Cancel": "↑ ↓ 选择   ↵ 应用   Esc 取消",
   "No matching commands": "没有匹配的命令",
-  "Export failed · ": "导出失败 · "
+  "Export failed · ": "导出失败 · ",
+  "Markdown shortcuts for headings, emphasis and highlights": "Markdown 输入增强（标题、强调、高亮）"
 }

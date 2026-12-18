@@ -321,9 +321,9 @@ test("toolbar status follows the native slots, preserves warnings, and only runs
 });
 
 test.each([
-  "Cost $25 ",
-  "Total $1,234.50 today ",
-  "$3.50, ",
+  "Cost \\$25 ",
+  "Total \\$1,234.50 today ",
+  "\\$3.50, ",
   "Price $25\uFFFCMore ",
   "`previous\nNew ",
   "[[previous\uFFFCNew ",
@@ -332,17 +332,17 @@ test.each([
 });
 
 test("a hard break ends unfinished markup even after a price", () => {
-  expect(slashBoundary("Cost $25\uFFFC", true)).toBe(true);
+  expect(slashBoundary("Cost \\$25\uFFFC", true)).toBe(true);
   expect(slashBoundary("`unclosed\uFFFC", true)).toBe(true);
   expect(slashBoundary("$x\uFFFC", true)).toBe(true);
 });
 
 test.each([
-  "Cost $25, ratio $x ",
-  "价格 $25，公式（$\\frac{1}{2} + x ",
+  "Cost \\$25, ratio $x ",
+  "价格 \\$25，公式（$\\frac{1}{2} + x ",
   "$2+3 ",
   "before\uFFFC`source ",
-  "Cost $25 [[folder ",
+  "Cost \\$25 [[folder ",
 ])(
   "markup on the current line still suppresses commands after %j",
   (prefix) => {
@@ -357,7 +357,7 @@ test.each([
   "$2 ≤ x ",
   "$2 · x ",
   "$2 [x + y] ",
-  "Price $25 then $ 2 + x ",
+  "Price \\$25 then $ 2 + x ",
   "$2.5 × x ",
   "$1,000.00 ÷ y ",
   "$2 / y ",
@@ -367,17 +367,17 @@ test.each([
   "$2 \\times x ",
   "$2 \\leq y ",
   "$2 + x\\$ ",
-  "Price $25, ratio $2 + x ",
-  "Cost $25 each$ x + y ",
-  "Cost $25 each!$ x + y ",
-  "Cost $25!$ x + y ",
-  "价格$25 元$甲,乙 \\in S ",
-  "Cost $25 each$甲,乙 \\in S ",
-  "价格 $25 每件$甲 + 乙 ",
-  "Price $25, ratio $2 + x$ then $4 − y ",
+  "Price \\$25, ratio $2 + x ",
+  "Cost \\$25 each$ x + y ",
+  "Cost \\$25 each!$ x + y ",
+  "Cost \\$25!$ x + y ",
+  "价格\\$25 元$甲,乙 \\in S ",
+  "Cost \\$25 each$甲,乙 \\in S ",
+  "价格 \\$25 每件$甲 + 乙 ",
+  "Price \\$25, ratio $2 + x$ then $4 − y ",
   "$$2 + x ",
   "$$2 + x$ ",
-  "Full price $25 and $$x + 2 ",
+  "Full price \\$25 and $$x + 2 ",
   "`$2 + x$ ",
 ])("unfinished math or code excludes slash and wiki after %j", (prefix) => {
   expectCompletions(prefix, false);
@@ -386,22 +386,22 @@ test.each([
 
 test.each([
   "$2 + x$ ",
-  "价格 $25，公式（$\\frac{1}{2} + x$） ",
+  "价格 \\$25，公式（$\\frac{1}{2} + x$） ",
   "$2 x$ ",
-  "Price $25 then $ 2 + x $ ",
+  "Price \\$25 then $ 2 + x $ ",
   "$2 x$。Next ",
   "$2 + x\\$ + z$ ",
-  "$2 + x$ then $5 ",
-  "A $25 price and a $2 + x$ formula ",
-  "Prices $25 and $3.50 ",
-  "$1,000.00 today ",
-  "$2 ",
-  "$2.50, ",
+  "$2 + x$ then \\$5 ",
+  "A \\$25 price and a $2 + x$ formula ",
+  "Prices \\$25 and \\$3.50 ",
+  "\\$1,000.00 today ",
+  "\\$2 ",
+  "\\$2.50, ",
   "\\$2 + x ",
   "\\`plain ",
   "`$2 + x` ",
   "$$2 + x$$ ",
-  "Price $25 then $$2 + x$$ ",
+  "Price \\$25 then $$2 + x$$ ",
 ])(
   "prices, escapes and closed source allow slash and wiki after %j",
   (prefix) => {
@@ -435,7 +435,7 @@ test.each([
   "2!\\cdot x",
   "2 ! [x + y]",
 ])("numeric math keeps both menus out until closure for %j", (body) => {
-  for (const prefix of ["", "Cost $25 each, ", "总价 $1,250.00，"]) {
+  for (const prefix of ["", "Cost \\$25 each, ", "总价 \\$1,250.00，"]) {
     expectCompletions(prefix + "$" + body + " ", false);
     expectCompletions(prefix + "$" + body + "$ ", true);
   }
@@ -445,9 +445,9 @@ test.each([
   "设",
   "Let",
   "若（",
-  "Cost $25 each, 设",
-  "Cost $25 then",
-  "价格 $1,250.00 设",
+  "Cost \\$25 each, 设",
+  "Cost \\$25 then",
+  "价格 \\$1,250.00 设",
   "$2 x$。设",
   "[[Evidence|Value $x]] 设",
   "`$x` Let",
@@ -460,18 +460,18 @@ test.each([
 });
 
 test.each([
-  "Cost $25! ",
-  "Cost $25! Today ",
+  "Cost \\$25! ",
+  "Cost \\$25! Today ",
   "$2!$ ",
-  "Cost $25 \\$5 ",
-  "Total $1,250.00 each ",
-  "价格 $1,250.00，今天 ",
-  "Cost $25. `$2! + x` ",
-  "Cost $25 [[Evidence|$2!]] ",
-  "$2 x$ then $25 each ",
+  "Cost \\$25 \\$5 ",
+  "Total \\$1,250.00 each ",
+  "价格 \\$1,250.00，今天 ",
+  "Cost \\$25. `$2! + x` ",
+  "Cost \\$25 [[Evidence|$2!]] ",
+  "$2 x$ then \\$25 each ",
   "$2 x$ + $3 y$ ",
   "$2 x$ (example) ",
-  "Cost $25 each (today) ",
+  "Cost \\$25 each (today) ",
 ])("prices and completed spans allow both menus after %j", (prefix) => {
   expectCompletions(prefix, true);
 });
@@ -489,7 +489,7 @@ test.each([
   "2! + x",
   "2\\,x + y",
 ])("adjacent formulas keep independent menu boundaries after %j", (body) => {
-  for (const prefix of ["", "Cost $25 each then ", "价格 $25，设"]) {
+  for (const prefix of ["", "Cost \\$25 each then ", "价格 \\$25，设"]) {
     const first = prefix + "$" + body;
     const closed = first + "$ ";
     expectCompletions(first + " ", false);
@@ -502,13 +502,13 @@ test.each([
 });
 
 test.each([
-  "Cost $25 each ",
-  "Cost $25 each (today) ",
-  "Cost $25 + $10 shipping ",
-  "Cost $25 each + $10 shipping ",
-  "Cost $25 [[Evidence|Value $x]] ",
-  "Cost $25 each, then ",
-  "Cost $25 each - ",
+  "Cost \\$25 each ",
+  "Cost \\$25 each (today) ",
+  "Cost \\$25 + \\$10 shipping ",
+  "Cost \\$25 each + \\$10 shipping ",
+  "Cost \\$25 [[Evidence|Value $x]] ",
+  "Cost \\$25 each, then ",
+  "Cost \\$25 each - ",
 ])("a price leaves the next formula independent after %j", (prefix) => {
   for (const formula of ["$a + b", "$ xy + z", "$2 xy + z"]) {
     const source = prefix + formula;
@@ -518,7 +518,7 @@ test.each([
   }
 });
 
-const pricePrefixes = ["", "Cost $25 ", "Cost $25 each ", "价格 $25， "];
+const pricePrefixes = ["", "Cost \\$25 ", "Cost \\$25 each ", "价格 \\$25， "];
 const linkPrefixes = ["", "[[Evidence]] ", "[[Evidence|Proof]] "];
 
 test.each(pricePrefixes)(
@@ -607,38 +607,38 @@ test.each(["remove", "replace"])(
 );
 
 test.each([
-  "Cost $25 each + tax. Let ",
-  "Cost $25 pre-tax. Let ",
-  "From $1,234.50 door-to-door! Next ",
-  "Price $12 fees + delivery? Now ",
-  "总计 $300 服务费 + 运费。设",
-  "价格 $45 包装-配送！设",
-  "费用 $10 保费 + 其他？设",
-  "Cost $25 each + tax. ",
-  "“Cost $25 each + tax.” ",
-  "“Cost $25 each + tax.” Let ",
-  "“Cost $25 pre-tax.” Let ",
-  '"From $1,234.50 door-to-door!" Next ',
-  "'Price $12 fees + delivery?' Now ",
-  "‘Price $3.50 per-day.’ Then ",
-  "（“总计 $300 服务费 + 运费。”）设",
-  "「费用 $10 保费 + 其他?」 设",
-  "「总计 $300 服务费 + 运费。」",
-  "「总计 $300 服务费 + 运费。」 ",
-  "此前：“价格 $25 每件 + 运费！”",
-  "此前：“价格 $25 每件 + 运费！” ",
-  "他说：「『总计 $300 服务费 + 运费？』」",
-  "参考（‘费用 $1,200.50 保费 + 其他。’）",
-  '报价 "总计 $300 服务费 + 运费。"',
-  "'费用 $10 保费 + 其他？'",
-  "他说'费用 $10 保费 + 其他？'",
-  "「先看 $x$，总计 $300 服务费 + 运费。」",
-  "此前 $9，参考「总计 $300 服务费 + 运费。」",
-  "原价 $25 每件。「现价 $10 每件。总计 $300 服务费 + 运费。」",
-  "原价 $25 每件。「$x + 」y$ 现价 $10 每件。总计 $300 服务费 + 运费。」",
-  "原价 $25 每件。「[[Example|」]] 现价 $10 每件。总计 $300 服务费 + 运费。」",
-  "‘Trader’s fee $25 per-item。’",
-  "(“They said ‘From $12 per-item.’”) Then ",
+  "Cost \\$25 each + tax. Let ",
+  "Cost \\$25 pre-tax. Let ",
+  "From \\$1,234.50 door-to-door! Next ",
+  "Price \\$12 fees + delivery? Now ",
+  "总计 \\$300 服务费 + 运费。设",
+  "价格 \\$45 包装-配送！设",
+  "费用 \\$10 保费 + 其他？设",
+  "Cost \\$25 each + tax. ",
+  "“Cost \\$25 each + tax.” ",
+  "“Cost \\$25 each + tax.” Let ",
+  "“Cost \\$25 pre-tax.” Let ",
+  '"From \\$1,234.50 door-to-door!" Next ',
+  "'Price \\$12 fees + delivery?' Now ",
+  "‘Price \\$3.50 per-day.’ Then ",
+  "（“总计 \\$300 服务费 + 运费。”）设",
+  "「费用 \\$10 保费 + 其他?」 设",
+  "「总计 \\$300 服务费 + 运费。」",
+  "「总计 \\$300 服务费 + 运费。」 ",
+  "此前：“价格 \\$25 每件 + 运费！”",
+  "此前：“价格 \\$25 每件 + 运费！” ",
+  "他说：「『总计 \\$300 服务费 + 运费？』」",
+  "参考（‘费用 \\$1,200.50 保费 + 其他。’）",
+  '报价 "总计 \\$300 服务费 + 运费。"',
+  "'费用 \\$10 保费 + 其他？'",
+  "他说'费用 \\$10 保费 + 其他？'",
+  "「先看 $x$，总计 \\$300 服务费 + 运费。」",
+  "此前 \\$9，参考「总计 \\$300 服务费 + 运费。」",
+  "原价 \\$25 每件。「现价 \\$10 每件。总计 \\$300 服务费 + 运费。」",
+  "原价 \\$25 每件。「$x + 」y$ 现价 \\$10 每件。总计 \\$300 服务费 + 运费。」",
+  "原价 \\$25 每件。「[[Example|」]] 现价 \\$10 每件。总计 \\$300 服务费 + 运费。」",
+  "‘Trader’s fee \\$25 per-item。’",
+  "(“They said ‘From \\$12 per-item.’”) Then ",
 ])(
   "a complete price sentence is independent of later math after %j",
   (prefix) => {
@@ -677,7 +677,7 @@ test.each([
   "2 + “a.” b",
   "2 + x. Next",
   "x + y. Next",
-])("sentence detection leaves explicit or nested math intact in %j", (body) => {
+])("punctuation leaves explicit or nested math intact in %j", (body) => {
   expectCompletions("$" + body + " ", false);
   expectCompletions("$" + body + "$ ", true);
   expectCompletions("$" + body + ".$ ", true);
@@ -692,9 +692,9 @@ test("quoted punctuation attached to the math closer stays in the formula", () =
 
 test.each([
   "「前文」 $2 xy + z。」",
-  "「原价 $25 每件。」现价 $10 每件。例 $2 xy + z。」",
-  "「原价 $25 每件。」$x + 「y$ 现价 $10 每件。例 $2 xy + z。」",
-  "「原价 $25 每件。」`「` 现价 $10 每件。例 $2 xy + z。」",
+  "「原价 \\$25 每件。」现价 \\$10 每件。例 $2 xy + z。」",
+  "「原价 \\$25 每件。」$x + 「y$ 现价 \\$10 每件。例 $2 xy + z。」",
+  "「原价 \\$25 每件。」`「` 现价 \\$10 每件。例 $2 xy + z。」",
   "It's $2 xy + z。'",
   "$x + 「z$ then $2 xy + z。」",
   "$$x + 「z$$ then $2 xy + z。」",
@@ -706,14 +706,14 @@ test.each([
   "`「` 例子 $2 xy + z。」",
   "[[Example|「]] 例子 $2 xy + z。」",
   "「opaque\uFFFC例子 $2 xy + z。」",
-])("only an outer matching quote can separate the dollars in %j", (math) => {
+])("quotation marks do not change the delimiters in %j", (math) => {
   expectCompletions(math + "$ ", true);
   expectCompletions(math + "$ $a + b ", false);
   expectCompletions(math + "$ then $a + b ", false);
 });
 
 test("a long sequence of quoted prices and formulas stays independent", () => {
-  const prefix = "「总计 $300 服务费 + 运费。」$a + b$ ".repeat(1000);
+  const prefix = "「总计 \\$300 服务费 + 运费。」$a + b$ ".repeat(1000);
   expectCompletions(prefix, true);
   expectCompletions(prefix + "$a + b ", false);
 });
@@ -727,7 +727,7 @@ test.each(["2 x", "2 xy", "2.5 α", "1,250.50 x2", "2 x!", "2 + x"])(
       expectCompletions(closed + " $a + b ", false);
       const price =
         closed +
-        "。「原价 $25 每件。现价 $10 每件。总计 $300 服务费 + 运费。」";
+        "。「原价 \\$25 每件。现价 \\$10 每件。总计 \\$300 服务费 + 运费。」";
       expectCompletions(price + " ", true);
       expectCompletions(price + "$a + b ", false);
       expectCompletions(price + "$a + b$ ", true);
@@ -737,11 +737,11 @@ test.each(["2 x", "2 xy", "2.5 α", "1,250.50 x2", "2 x!", "2 + x"])(
 );
 
 test.each([
-  "「单价 $25/件。」设",
-  "“Cost $25/ea.” Let ",
-  "Cost $25/ea. Let ",
-  "「单价 $1,200.50/件。」",
-  '("Fee $2.50/mo!") Next ',
+  "「单价 \\$25/件。」设",
+  "“Cost \\$25/ea.” Let ",
+  "Cost \\$25/ea. Let ",
+  "「单价 \\$1,200.50/件。」",
+  '("Fee \\$2.50/mo!") Next ',
 ])("a complete unit price leaves both menus independent after %j", (price) => {
   expectCompletions(price.trimEnd() + " ", true);
   expectCompletions(price + "$a + b ", false);
@@ -786,9 +786,9 @@ test.each(["math_inline", "code", "link", "hardBreak"])(
       return source;
     }
     expectCompletions(masked("unfinished $x") + " plain ", true);
-    const prefix = masked("「先看 ") + "，总计 $300 服务费 + 运费。」";
-    expectCompletions(prefix + "$a + b ", kind === "hardBreak");
-    expectCompletions(prefix + "$a + b$ ", kind !== "hardBreak");
+    const prefix = masked("「先看 ") + "，总计 \\$300 服务费 + 运费。」";
+    expectCompletions(prefix + "$a + b ", false);
+    expectCompletions(prefix + "$a + b$ ", true);
     expectCompletions(masked("先看 ") + " 例 $2 xy + z。」$ ", true);
   },
 );
@@ -810,7 +810,7 @@ test.each(numericExpressions)(
     const first = "已知$" + body + "$";
     const price =
       first +
-      "的值，x=3 时的报价为「原价 $25 每件。现价 $10 每件。总计 $300 服务费 + 运费。」";
+      "的值，x=3 时的报价为「原价 \\$25 每件。现价 \\$10 每件。总计 \\$300 服务费 + 运费。」";
     expectCompletions(price + " ", true);
     expectCompletions(price + "$a + b ", false);
     expectCompletions(price + "$a + b$ ", true);
@@ -831,12 +831,11 @@ test.each(numericExpressions)(
   },
 );
 
-test("an embedded product takes priority over a competing Han list", () => {
-  // The right side alone cannot settle which span owns the dollar.
+test("matching delimiters close a product before a Han list", () => {
   const list = "甲,乙 \\in S ";
   for (const prefix of ["$2 x$", "已知 $2 x$", "已知$2 xy$"])
     expectCompletions(prefix + list, true);
-  for (const price of ["价格 $25 USD", "价格$25 每件", "Cost $25 each"])
+  for (const price of ["价格 \\$25 USD", "价格\\$25 每件", "Cost \\$25 each"])
     expectCompletions(price + "$" + list, false);
 });
 
@@ -851,10 +850,11 @@ test.each([
   "甲,乙 \\in (x! + y)",
   "甲,乙 \\in S + \\$5",
 ])("a price leaves the Han expression %j independent", (body) => {
-  const open = "价格 $25 每件$" + body;
+  const open = "价格 \\$25 每件$" + body;
   const closed = open + "$";
   const price =
-    closed + "。「原价 $25 每件。现价 $10 每件。总计 $300 服务费 + 运费。」";
+    closed +
+    "。「原价 \\$25 每件。现价 \\$10 每件。总计 \\$300 服务费 + 运费。」";
   expectCompletions(open + " ", false);
   expectCompletions(closed + " ", true);
   expectCompletions(price + " ", true);
@@ -866,7 +866,7 @@ test.each([
 test.each(["甲", "甲,乙", "甲，乙、丙"])(
   "a single closing dollar after %j is independent of an earlier price",
   (body) => {
-    const prefix = "价格 $25 每件$" + body + "$";
+    const prefix = "价格 \\$25 每件$" + body + "$";
     expectCompletions(prefix + " ", true);
     expectCompletions(prefix + " then $a + b ", false);
     expectCompletions(prefix + " then $a + b$ ", true);
@@ -874,15 +874,15 @@ test.each(["甲", "甲,乙", "甲，乙、丙"])(
 );
 
 test.each([
-  "原价 $25 每件。现价 $10 每件。",
-  "原价 $25 每件$10 每件。",
+  "原价 \\$25 每件。现价 \\$10 每件。",
+  "原价 \\$25 每件\\$10 每件。",
   "计算\\$2 x\\$的值。",
   "计算`$2 x$`的值。",
   "计算[[Example|$2 x$]]的值。",
   "计算\uFFFC的值。",
   "计算$2 x$与$3 y$的值。",
-  "计算$2 x$的值，另有$25 每件。",
-  "计算$2 x$的值，另有$1,234.50 每件。",
+  "计算$2 x$的值，另有\\$25 每件。",
+  "计算$2 x$的值，另有\\$1,234.50 每件。",
   "计算$2 x$的值$ a + b$。",
   "计算$2 x$的值$ (a + b)$。",
   "计算$2 x$的值$ 2 xy + z$。",
@@ -1104,3 +1104,32 @@ test.each(["code", "link"] as const)(
     e.unbind();
   },
 );
+
+test.each([
+  "$2 ",
+  "$2.50, ",
+  "Cost $25 ",
+  "总计 $300 服务费 + 运费。",
+  "Cost $25/ea. Let ",
+  "Cost $25 each + tax. Let ",
+  "价格$25 每件",
+  "Cost $25 [[Evidence|Value \\$5]] ",
+])(
+  "unescaped amounts open source exactly like other dollars in %j",
+  (prefix) => {
+    expectCompletions(prefix + " ", false);
+    expectCompletions(prefix + "$ ", true);
+  },
+);
+test.each([0, 1, 2, 3, 4])(
+  "backslash parity across %i backslashes",
+  (count) => {
+    const prefix = "\\".repeat(count) + "$x";
+    expectCompletions(prefix + " ", count % 2 === 1);
+    expectCompletions(prefix + "$ ", count % 2 === 0);
+  },
+);
+test("adjacent inline spans close and reopen", () => {
+  expectCompletions("$a$$b ", false);
+  expectCompletions("$a$$b$ ", true);
+});

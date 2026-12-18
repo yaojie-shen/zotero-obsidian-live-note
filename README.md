@@ -19,14 +19,15 @@ Native editing targets Zotero 10 on macOS and relies on internal Zotero 10 inter
 
 ## Writing in Zotero Notes
 
-Zotero keeps control of the native toolbar, note attachments, citations, annotation navigation, and autosave. Disabling a shortcut restores Zotero's own input rules and leaves saved formatting alone. There is no general Obsidian plugin runtime, and Markdown conversion is intentionally limited and may drop rich-text details such as table layouts and custom colors.
+Zotero keeps control of the native toolbar, note attachments, citations, annotation navigation, and autosave. Disabling a shortcut leaves Zotero's own input rules active and preserves saved formatting. Other settings can still protect source text. There is no general Obsidian plugin runtime, and Markdown conversion is intentionally limited and may drop rich-text details such as table layouts and custom colors.
 
 | Input | Result |
 | --- | --- |
 | `##` then Space at the start of a paragraph | Level 2 heading. Type the title, then press Enter for a new paragraph. |
 | `**bold**`, `*emphasis*`, `~~strike~~`, `==highlight==` | Styled text |
 | `> `, `- `, three backticks, `[label](https://example.org)` | Zotero's built-in quote, list, code, and link rules |
-| `$x_i$` with **Markdown shortcuts** on | Inline formula on the closing dollar |
+| `\$` | Literal dollar, for example `\$25` |
+| `$x_i$` then Space | Inline formula |
 | `$$` then Space in an empty paragraph | Display formula |
 | `mk` | Start an inline formula immediately |
 | `dm` in an empty paragraph | Start a display formula immediately |
@@ -52,13 +53,15 @@ The menu omits incompatible conversions, such as turning a paragraph with an ima
 
 The menu ignores slashes inside words, native links, code and formulas, as well as pasted triggers. An absolute path beginning with `/` can initially open the menu. Continue typing a path separator or press Esc to keep it literal. Filters are single words of up to 32 English letters or digits. In **Settings → Obsidian Live Note → Native child notes**, turn off **Slash command menu** independently of Markdown shortcuts, LaTeX snippets and export.
 
-In plain text, both slash and wiki completion treat a standalone amount such as `$25` as a price. An operator, grouping symbol or TeX command after the number can signal math. For example, `$2 + x ` keeps both menus closed until you type the closing `$`. A completed wikilink after a price, as in `Cost $25 [[Evidence]] `, leaves both menus available. A new formula such as `($\frac{1}{2} + x` starts its own math context. After a complete price sentence, as in `Cost $25 each + tax. Let $a + b `, the next formula starts independently. Delimiters in earlier native code, links or math nodes do not affect completion in later plain text. A bare `$2 ` is ambiguous, so completion stays available there. Use Zotero’s native math editor for an expression that starts like a price.
+### Dollars and formulas
 
-For prices next to math, finish the price sentence first. For example, type `“Cost $25/ea.” Let $a + b$` or start the formula in a new paragraph. A single space does not reliably separate the two.
+Zotero controls manual math input, even with the add-on’s Markdown shortcuts off. On Zotero 10.0.11 the closing dollar in `$x+y$` or `$2+3$` still leaves text. A following space or punctuation converts the pair and keeps the character. More precisely, the trigger is a character outside ASCII letters, digits and underscore. Enter or an arrow key immediately after the pair can also convert it. A following `a` or `2` leaves it as text. These rules also apply when you return to existing text.
 
-When a dollar could close a numeric expression or open another formula, a tightly paired variable or a product embedded in Chinese prose takes priority. In literal `价格$25 USD$甲,乙 \in S` and `Cost $25 x$甲,乙 \in S`, the editor can read `$25 USD$` or `$25 x$` as math. Enter may then apply a menu action inside the intended formula. A space before `$25` worked in the first example with the text already present. Typing from scratch can trigger conversion at the second dollar. Spaced products after ambiguous terms, such as `$2 xy$求$ x y + z `, can also give unexpected menu results.
+For display math, start an empty paragraph with `$$`, press Space, then type the formula. The second dollar alone does not create a formula. Pasting uses Zotero’s own paste rules. Pasting `$$x+y$$` or a multiline block can leave plain text. Use `dm` or the display command to start the equation before pasting its contents.
 
-Turning off the add-on’s Markdown shortcuts leaves Zotero’s own conversions enabled. For example, typing `$ ` after an existing `已知$2 x$求` can convert `求` on the space. Completion then follows the changed note.
+Escape each literal dollar with one backslash, as in `Cost \$25 then $a+b$`. The backslash stays in the note and in Markdown. An odd number of backslashes escapes the dollar. While input features are active, the add-on guards escaped endpoints from Zotero’s follow-up conversion. Zotero otherwise uses the nearest pair, even across prose or an earlier closing delimiter. For example, typing a space after the final dollar in `$x$ text $` can turn the intervening text into a formula. Use separate paragraphs or the math commands to avoid ambiguity.
+
+Slash and wiki completion pause inside unfinished dollar spans and backtick code. For example, `$25` opens source just like `$x`, while `\$25` leaves completion available. Delimiters in completed wikilinks, native links, code or math nodes do not affect later plain text.
 
 ### LaTeX Suite snippets
 

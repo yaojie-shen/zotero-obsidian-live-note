@@ -1,9 +1,5 @@
 import { slashMenu } from "./slash";
-import {
-  completionPrefix,
-  inInlineSource,
-  inlineMathBody,
-} from "./slash-commands";
+import { completionPrefix, inInlineSource } from "./slash-commands";
 import { msg } from "./locale";
 import { type Catalog, suggest } from "./catalog";
 import {
@@ -173,7 +169,7 @@ export function bindInput(
     }
     last = now;
   }
-  function formula(p: Point, n: number, block: boolean, content = "") {
+  function formula(p: Point, n: number, block: boolean) {
     const start = p.from - n;
     if (
       block &&
@@ -182,28 +178,23 @@ export function bindInput(
         p.selection.$from.parent.type.name !== "paragraph")
     )
       return false;
-    if (content && protectedRange(p, start, p.to)) return false;
+
     const type = p.schema.nodes[block ? "math_display" : "math_inline"];
-    const node = type.create(
-      null,
-      content ? p.schema.text(content) : undefined,
-    );
+    const node = type.create();
     const a = block ? start - 1 : start;
     const tr = p.view.state.tr.replaceWith(a, block ? p.to + 1 : p.to, node);
-    if (content && !block) textSelect(tr, p, a + node.nodeSize);
-    else
-      tr.setSelection(
-        Object.getPrototypeOf(p.selection.constructor).fromJSON(
-          tr.doc,
-          into({ type: "node", anchor: a }, w),
-        ),
-      );
+    tr.setSelection(
+      Object.getPrototypeOf(p.selection.constructor).fromJSON(
+        tr.doc,
+        into({ type: "node", anchor: a }, w),
+      ),
+    );
     p.view.dispatch(tr.scrollIntoView());
     return true;
   }
   function markdown(p: Point, key: string) {
     if (p.from !== p.to) return false;
-    if (!" $*_~=`".includes(key)) return false;
+    if (!" *_~=`".includes(key)) return false;
     const input = p.before + key;
     const heading = /^(#{1,6}) $/.exec(input);
     if (heading && p.selection.$from.parent.type.name === "paragraph") {
@@ -219,19 +210,6 @@ export function bindInput(
       p.view.dispatch(tr);
       return true;
     }
-    if (key === "$" || (key === " " && p.before.endsWith("$"))) {
-      const source =
-        completionPrefix(p.selection.$from) + (key === "$" ? key : "");
-      const body = inlineMathBody(source);
-      if (body && key === "$") return formula(p, body.length + 1, false, body);
-      if (body === "" && key === " ") {
-        // Zotero retries dollar conversion on space, even for a
-        // protected endpoint. Keep only the requested space.
-        replace(p, p.from, p.to, key);
-        return true;
-      }
-    }
-    if (input === "$$ ") return formula(p, 2, true);
     const inline =
       /(\*\*|__|~~|==|`|\*|_)([^\s*_~=`\uFFFC](?:[^\n\uFFFC]*?[^\s*_~=`\uFFFC])?)\1$/.exec(
         input,
@@ -477,7 +455,24 @@ export function bindInput(
       return true;
     }
   }
+  // Zotero 10 retries the last pair on a non-word character, Enter or
+  // an arrow, even when one of those two dollars was escaped.
+  function escapedPair(p: Point) {
+    if (p.math || p.from !== p.to || !p.before.endsWith("$")) return false;
+    const left = p.before.lastIndexOf("$", p.before.length - 2);
+    if (left < 0 || left >= p.before.length - 2) return false;
+    function escaped(at: number) {
+      let i = at;
+      while (p.before[i - 1] === "\\") i--;
+      return (at - i) % 2 === 1;
+    }
+    return escaped(left) || escaped(p.before.length - 1);
+  }
   function insert(p: Point, k: string) {
+    if (/\W/.test(k) && escapedPair(p)) {
+      replace(p, p.from, p.to, k);
+      return true;
+    }
     if (!p.math) {
       if (
         /\[\[[^\]]*$/.test(p.before) ||
@@ -487,7 +482,7 @@ export function bindInput(
       if (enabled("markdown") && markdown(p, k)) return true;
     }
     if (!enabled("latex") || (p.visual && !p.math)) return;
-    if (!p.math && p.before.split("$").length % 2 === 0) return;
+    if (!p.math && inInlineSource(completionPrefix(p.selection.$from))) return;
     if (
       p.math &&
       k === p.after[0] &&
@@ -554,6 +549,26 @@ export function bindInput(
       if (e.type === "beforeinput" && slash?.typing(p, e)) {
         close();
         return; // Let Gecko insert the literal query without running snippets.
+      }
+      if (
+        e.type === "keydown" &&
+        !e.shiftKey &&
+        /^(Enter|Arrow(Up|Down|Left|Right))$/.test(e.key) &&
+        escapedPair(p)
+      ) {
+        // Let Gecko move the caret. Its default paragraph insertion, however,
+        // replays the same Enter keymap, so split with a native transaction.
+        if (e.key === "Enter") {
+          const { $from } = p.selection;
+          const list =
+            $from.depth > 1 && $from.node(-1).type === p.schema.nodes.listItem;
+          p.view.dispatch(
+            p.view.state.tr.split(p.from, list ? 2 : 1).scrollIntoView(),
+          );
+          e.preventDefault();
+        }
+        e.stopPropagation();
+        return;
       }
       const acted =
         e.type === "keydown"

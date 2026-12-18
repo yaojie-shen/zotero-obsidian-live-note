@@ -101,6 +101,7 @@ async function editor(missing = false, inherited = false) {
   const dom = d.querySelector(".primary-editor");
   Object.defineProperty(d, "activeElement", { value: dom });
   const tr = {
+    split: vi.fn(() => tr),
     replaceWith: vi.fn(() => tr),
     insertText: vi.fn(() => tr),
     setSelection: () => tr,
@@ -578,6 +579,42 @@ test.each([
   },
 );
 
+async function manual(input: string, prefix = "") {
+  const { type, view, seed } = await editor(true);
+  // Leave existing code marks and wikilinks untouched.
+  seed(prefix);
+  expect(type(input)).toBe(prefix + input);
+  seed(prefix + input.slice(0, -1));
+  expect(type("$")).toBe(prefix + input);
+  expect(view.dispatch).not.toHaveBeenCalled();
+}
+
+// These ambiguous, deliberately unescaped inputs used to trigger price
+// heuristics. With no Zotero input rules in this fixture, every character
+// must reach the host unchanged, including a possible closing delimiter.
+test.each([
+  ["$2 + x $ “Cost ", "$25"],
+  ["Cost $25 [[Evidence|Value \\$5]] ", "$a"],
+  ["", "$x+y$"],
+  ["", "$2+3$"],
+  ["", "$$"],
+  ["", "$"],
+  ["$x+y", "$"],
+  ["$x+y$", " "],
+  ["$x$", "2"],
+  ["$x$", "a"],
+  ["$x$ and ", "$y$"],
+  ["\\$25 then ", "$a+b$"],
+  ["\\\\$x", "$ "],
+  ["", "$a$$b$"],
+])("native dollar timing after %j with %j", async (prefix, input) => {
+  const { seed, type, view, key } = await editor(true);
+  seed(prefix);
+  expect(type(input)).toBe(prefix + input);
+  expect(key("Enter")).toBe(false);
+  expect(view.dispatch).not.toHaveBeenCalled();
+});
+
 test.each([
   "$25 each + tax. Let ",
   "$25 pre-tax. Let ",
@@ -600,19 +637,8 @@ test.each([
   "他说'费用 $10 保费 + 其他？'",
   "‘Trader’s fee $25 per-item。’",
   "(“They said ‘From $12 per-item.’”) Then ",
-])(
-  "Markdown does not turn the price sentence %j into a native formula",
-  async (price) => {
-    const { type, view, tr } = await editor(true);
-    expect(type(price + "$a + b")).toBe(price + "$a + b");
-    expect(view.dispatch).not.toHaveBeenCalled();
-    type("$");
-    expect(tr.replaceWith).toHaveBeenCalledWith(
-      price.length + 1,
-      price.length + 7,
-      "math",
-    );
-  },
+])("manual delimiters pass through price prose %j", (price) =>
+  manual("$a + b$", price),
 );
 
 test.each([
@@ -623,13 +649,8 @@ test.each([
   "2 xy + z。」",
   "2 xy + 「z。」",
   "2 xy + z！”",
-])(
-  "Markdown keeps quoted or decimal punctuation in math for %j",
-  async (body) => {
-    const { type, tr } = await editor(true);
-    type("$" + body + "$");
-    expect(tr.replaceWith).toHaveBeenCalledWith(1, body.length + 2, "math");
-  },
+])("manual delimiters pass through punctuation %j", (body) =>
+  manual("$" + body + "$"),
 );
 
 test.each([
@@ -641,64 +662,25 @@ test.each([
   ["[[Example|「]] ", "2 xy + z。」"],
   ["「opaque\uFFFC", "2 xy + z。」"],
   ["It's ", "2 xy + z。'"],
-])(
-  "Markdown preserves an attached formula closer after %j",
-  async (prefix, body) => {
-    const { type, tr, view } = await editor(true);
-    expect(type(prefix + "$" + body)).toBe(prefix + "$" + body);
-    expect(view.dispatch).not.toHaveBeenCalled();
-    type("$");
-    expect(tr.replaceWith).toHaveBeenCalledWith(
-      prefix.length + 1,
-      prefix.length + body.length + 2,
-      "math",
-    );
-  },
+])("manual delimiters pass through quoted prefix %j", (prefix, body) =>
+  manual("$" + body + "$", prefix),
 );
 
 test.each([
-  ["「原价 $25 每件。」$x + 「y$ 现价 $10 每件。例 ", "2 xy + z。」", true],
-  ["「原价 $25 每件。」`「` 现价 $10 每件。例 ", "2 xy + z。」", true],
-  [
-    "原价 $25 每件。「$x + 」y$ 现价 $10 每件。总计 ",
-    "300 服务费 + 运费。」",
-    false,
-  ],
+  ["「原价 $25 每件。」$x + 「y$ 现价 $10 每件。例 ", "2 xy + z。」"],
+  ["「原价 $25 每件。」`「` 现价 $10 每件。例 ", "2 xy + z。」"],
+  ["原价 $25 每件。「$x + 」y$ 现价 $10 每件。总计 ", "300 服务费 + 运费。」"],
   [
     "原价 $25 每件。「[[Example|」]] 现价 $10 每件。总计 ",
     "300 服务费 + 运费。」",
-    false,
   ],
-])(
-  "Markdown reads prior prices and markup in %j",
-  async (prefix, body, math) => {
-    const { seed, type, tr } = await editor(true);
-    seed(prefix);
-    type("$" + body + "$");
-    if (math)
-      expect(tr.replaceWith).toHaveBeenCalledWith(
-        prefix.length + 1,
-        prefix.length + body.length + 2,
-        "math",
-      );
-    else expect(tr.replaceWith).not.toHaveBeenCalled();
-  },
+])("manual delimiters pass through prior markup %j", (prefix, body) =>
+  manual("$" + body + "$", prefix),
 );
 
 test.each(["2 x", "2 xy", "2.5 α", "2 x!", "2 + x"])(
-  "Markdown preserves the quoted price after a seeded numeric formula before Han text (%s)",
-  async (body) => {
-    const { seed, type, tr, view } = await editor(true);
-    const prefix =
-      "计算$" + body + "$的值。「原价 $25 每件。现价 $10 每件。总计 ";
-    const price = "$300 服务费 + 运费。」";
-    seed(prefix);
-    expect(type(price + "$a + b ")).toBe(prefix + price + "$a + b ");
-    expect(view.dispatch).not.toHaveBeenCalled();
-    type("$");
-    const start = prefix.length + price.length + 1;
-    expect(tr.replaceWith).toHaveBeenCalledWith(start, start + 7, "math");
-  },
+  "manual delimiters pass through numeric expression %j",
+  (body) => manual("$" + body + "$"),
 );
 
 test.each([
@@ -708,18 +690,8 @@ test.each([
   "价格 $1,234.50 每件$甲,乙 \\in \\text{a。b!}$。「总计 ",
   "计算$2 x$的值。「总计 ",
   "计算$x + y$。「总计 ",
-])(
-  "Markdown leaves the seeded formula and quoted price intact after %j",
-  async (prefix) => {
-    const { seed, type, tr, view } = await editor(true);
-    const price = "$300 服务费 + 运费。」";
-    seed(prefix);
-    expect(type(price + "$a + b ")).toBe(prefix + price + "$a + b ");
-    expect(view.dispatch).not.toHaveBeenCalled();
-    type("$");
-    const start = prefix.length + price.length + 1;
-    expect(tr.replaceWith).toHaveBeenCalledWith(start, start + 7, "math");
-  },
+])("manual delimiters pass through seeded prose %j", (prefix) =>
+  manual("$a + b$", prefix),
 );
 
 test.each([
@@ -734,82 +706,24 @@ test.each([
   ["Cost $25 each + tax, let ", "甲,乙 \\in S"],
   ["Cost $25/ea. Let ", "a + b"],
   ["计算$2 x$的值", " 甲,乙 \\in S"],
-])(
-  "Markdown converts just the next delimited expression after %j",
-  async (prefix, body) => {
-    const { seed, type, tr, view } = await editor(true);
-    seed(prefix + "$" + body);
-    type("$");
-    expect(view.dispatch).toHaveBeenCalledOnce();
-    expect(tr.replaceWith).toHaveBeenCalledWith(
-      prefix.length + 1,
-      prefix.length + body.length + 2,
-      "math",
-    );
-  },
+])("manual delimiters pass through adjacent expression %j", (prefix, body) =>
+  manual("$" + body + "$", prefix),
 );
 
 test.each(["已知$2 x$求", "已知$2 xy$求", "已知$2 + x$求", "已知$x$求"])(
-  "Markdown keeps the next spaced opener after %j",
-  async (prefix) => {
-    const { seed, type, tr, view } = await editor(true);
-    seed(prefix);
-    expect(type("$")).toBe(prefix + "$");
-    expect(view.dispatch).not.toHaveBeenCalled();
-    // Zotero also tries to convert a dollar pair on the following space.
-    type(" ");
-    const start = prefix.length + 1;
-    expect(tr.insertText).toHaveBeenCalledWith(" ", start + 1, start + 1);
-    expect(tr.replaceWith).not.toHaveBeenCalled();
-    seed(prefix + "$ ");
-    type("x y + z $");
-    expect(tr.replaceWith).toHaveBeenCalledOnce();
-    expect(tr.replaceWith).toHaveBeenCalledWith(start, start + 10, "math");
-  },
+  "manual delimiters pass through spaced opener %j",
+  (prefix) => manual("$a + b$", prefix),
 );
 
-test("Markdown leaves a normal space after completed math to Zotero", async () => {
-  const { seed, type, view } = await editor(true);
-  seed("已知$2 x$求$ x y + z $");
-  expect(type(" ")).toBe("已知$2 x$求$ x y + z $ ");
-  expect(view.dispatch).not.toHaveBeenCalled();
-});
-
-test("typing the leading formula before Han prose converts only the formula", async () => {
-  const { type, seed, tr, view } = await editor(true);
-  type("计算$2 x$");
-  expect(tr.replaceWith).toHaveBeenCalledWith(3, 7, "math");
-  // Stand in for the native math atom inserted by this transaction.
-  seed("计算\uFFFC");
-  const rest =
-    "的值。「原价 $25 每件。现价 $10 每件。总计 $300 服务费 + 运费。」$a + b ";
-  expect(type(rest)).toBe("计算\uFFFC" + rest);
-  expect(view.dispatch).toHaveBeenCalledOnce();
-});
-
 test.each(["「单价 $25/件。」设", "“Cost $25/ea.” Let ", "Cost $25/ea. Let "])(
-  "Markdown types or resumes after a complete unit price %j",
-  async (price) => {
-    const { seed, type, view, tr } = await editor(true);
-    expect(type(price + "$a + b ")).toBe(price + "$a + b ");
-    expect(view.dispatch).not.toHaveBeenCalled();
-    seed(price + "$a + b");
-    type("$");
-    expect(tr.replaceWith).toHaveBeenCalledWith(
-      price.length + 1,
-      price.length + 7,
-      "math",
-    );
-    seed(price + "$a + b$");
-    type(" then $c + d ");
-    expect(view.dispatch).toHaveBeenCalledOnce();
-  },
+  "manual delimiters pass through unit price %j",
+  (price) => manual("$a + b$", price),
 );
 
 test.each(["math_inline", "code", "link"])(
-  "Markdown retains the outer quote across native %s",
+  "Manual delimiters remain native across native %s",
   async (kind) => {
-    const { seed, type, view, tr } = await editor(true);
+    const { seed, type, view } = await editor(true);
     const left = "「先看 ";
     const marked = kind !== "math_inline";
     const size = marked ? 3 : 5;
@@ -828,8 +742,7 @@ test.each(["math_inline", "code", "link"])(
     type(price + "$a + b");
     expect(view.dispatch).not.toHaveBeenCalled();
     type("$");
-    const start = left.length + size + price.length + 1;
-    expect(tr.replaceWith).toHaveBeenCalledWith(start, start + 6, "math");
+    expect(view.dispatch).not.toHaveBeenCalled();
   },
 );
 
@@ -840,23 +753,8 @@ test.each([
   "[[Evidence|Value $x]] Let ",
   "`$x` Let ",
   "price \\$5 then ",
-])(
-  "Markdown cannot reuse a protected or paired dollar after %j",
-  async (prefix) => {
-    const { seed, type, tr, view } = await editor(true);
-    seed(prefix);
-    expect(type("$")).toBe(prefix + "$");
-    expect(view.dispatch).not.toHaveBeenCalled();
-    type(" ");
-    expect(tr.replaceWith).not.toHaveBeenCalled();
-    seed(prefix + "$ a + b");
-    type("$");
-    expect(tr.replaceWith).toHaveBeenCalledWith(
-      prefix.length + 1,
-      prefix.length + 8,
-      "math",
-    );
-  },
+])("manual delimiters pass through protected prefix %j", (prefix) =>
+  manual("$a + b$", prefix),
 );
 
 test.each([
@@ -869,28 +767,34 @@ test.each([
   "2/y + z",
   "2/\\text{a。b}",
   "x + \\\\",
-])("Markdown waits for two eligible delimiters around %j", async (body) => {
-  const { type, tr, view } = await editor(true);
-  const left = "“Cost $25 each + tax.” Let ";
-  expect(type(left + "$" + body)).toBe(left + "$" + body);
-  expect(view.dispatch).not.toHaveBeenCalled();
-  type("$");
-  expect(tr.replaceWith).toHaveBeenCalledWith(
-    left.length + 1,
-    left.length + body.length + 2,
-    "math",
-  );
-});
+])("manual delimiters pass through escaped body %j", (body) =>
+  manual("$" + body + "$"),
+);
 
-test("a space cannot retry a protected dollar as a closer", async () => {
-  const { seed, type, tr, view } = await editor(true);
-  seed("Let $x + \\");
-  expect(type("$")).toBe("Let $x + \\$");
-  expect(view.dispatch).not.toHaveBeenCalled();
-  type(" ");
-  expect(tr.insertText).toHaveBeenCalledWith(" ", 12, 12);
-  expect(tr.replaceWith).not.toHaveBeenCalled();
-});
+test.each([
+  "Let $x + \\$",
+  "\\$x$",
+  "\\$x\\$",
+  "\\\\\\$x$",
+  "Cost $25 [[Evidence|Value \\$5]] $",
+])(
+  "only the follow-up character is inserted after an escaped endpoint in %j",
+  async (source) => {
+    const { type, tr, seed, key } = await editor(true);
+    seed(source);
+    expect(key("Enter")).toBe(true);
+    expect(tr.split).toHaveBeenCalledWith(source.length + 1, 1);
+    for (const key of [" ", "."]) {
+      type(key);
+      expect(tr.insertText).toHaveBeenLastCalledWith(
+        key,
+        source.length + 1,
+        source.length + 1,
+      );
+    }
+    expect(tr.replaceWith).not.toHaveBeenCalled();
+  },
+);
 
 test("plain operational errors fail instead of pausing a native check", async () => {
   const first = await editor(true);

@@ -2947,3 +2947,19 @@ test("bare group URLs after a qualified callout retain both the group ID and lib
     noWrites(f);
   }
 });
+
+test("escaped dollars and display math export exactly once", () => {
+  expect(
+    toMarkdown(
+      '<p>\\$25 then <span class="math">$x+y$</span></p><pre class="math">$$2+3$$</pre>',
+    ),
+  ).toBe("\\$25 then $x+y$\n\n$$\n2+3\n$$");
+  expect(toMarkdown("<p>\\$25 and \\$30 or $a_i$</p>")).toBe(
+    "\\$25 and \\$30 or $a_i$",
+  );
+});
+
+test.each([1, 2, 3, 4])("preserve %i backslashes before dollar source", (n) => {
+  const source = "\\".repeat(n) + (n % 2 ? "$5" : "$a_i$");
+  expect(toMarkdown("<p>" + source + "</p>")).toBe(source);
+});

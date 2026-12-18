@@ -8,7 +8,7 @@ const escape = converter.escape.bind(converter);
 converter.escape = (text) =>
   text
     .split(
-      /(\[\[[^\]\n]+\]\]|\$\$[\s\S]+?\$\$|\$(?!\s)(?:\\.|[^$\n\\])+?(?<!\s)\$)/g,
+      /((?:\\\\)*\\\$|(?:\\\\)+(?=\$)|\[\[[^\]\n]+\]\]|\$\$[\s\S]+?\$\$|\$(?!\s)(?:\\.|[^$\n\\])+?(?<!\s)\$)/g,
     )
     .map((part, i) => (i % 2 ? part : escape(part)))
     .join("");

@@ -2,6 +2,7 @@
 
 ## 1.2.0
 
+- Follow Zotero’s timing for manual inline and display math. Use `\$` for literal dollars. Slash and wiki completion no longer infer prices.
 - Type `/` at a line start or after whitespace in library and PDF reader child notes. Filter native formatting, math and link commands in English. Use the keyboard or mouse and undo the command in one step.
 - Enable or disable the slash menu independently. Keep queries literal on cancellation and let Zotero handle typing in links, code and formulas.
 - Move one-way export status from the bottom of Notes to a document icon in the formatting toolbar. Hover or focus for status, then open details for the matched filename, error text, Copy proposed text and Recheck.
