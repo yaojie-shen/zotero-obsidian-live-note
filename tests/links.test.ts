@@ -84,3 +84,13 @@ test("the library menu only accepts a single live item or one of its children", 
   ])
     expect(selectedParent(items)).toBeUndefined();
 });
+
+test.each([0, 1, 2, 3, 4])(
+  "wiki decoration honors %i backslashes before the opener",
+  (count) => {
+    const prefix = "Read " + "\\".repeat(count);
+    expect(literals(prefix + "[[Peak]]").map((link) => link.start)).toEqual(
+      count % 2 ? [] : [prefix.length],
+    );
+  },
+);

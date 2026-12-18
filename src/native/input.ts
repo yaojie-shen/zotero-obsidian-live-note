@@ -1,3 +1,4 @@
+import { escapedOpener } from "./links";
 import { enterTitle } from "./callout-input";
 import { taskMarker, calloutMarker } from "../core/markers";
 import { slashMenu } from "./slash";
@@ -33,7 +34,11 @@ export function wikiQuery(before: string) {
   const m = /\[\[([^\[\]\n|\0\uFFFC]*)$/.exec(before);
   // Evaluate the same prefix as slash commands. The opening brackets
   // and the search string are not part of a preceding expression.
-  return m && !inInlineSource(before.slice(0, m.index)) ? m : undefined;
+  return m &&
+    !escapedOpener(before, m.index) &&
+    !inInlineSource(before.slice(0, m.index))
+    ? m
+    : undefined;
 }
 
 export function bindInput(

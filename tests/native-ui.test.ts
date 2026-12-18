@@ -1321,3 +1321,11 @@ test("protect ambiguous link tails, retain balanced target delimiters and select
     expect(trailingLink(source)).toBeUndefined();
   }
 });
+
+test.each([0, 1, 2, 3, 4])(
+  "wiki completion honors %i backslashes before the opener",
+  (count) => {
+    const prefix = "Read " + "\\".repeat(count);
+    expect(wikiQuery(prefix + "[[Pe")?.[1]).toBe(count % 2 ? undefined : "Pe");
+  },
+);
