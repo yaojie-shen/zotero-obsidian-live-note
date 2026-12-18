@@ -347,7 +347,6 @@ test("empty task source keeps a normal-height native caret at the body edge", ()
   )?.[1];
   // Composition can temporarily retain a marker span in a plain row.
   expect(css).not.toMatch(/\.primary-editor \.olv-marker\s*\{/);
-  expect(css).toContain(".olv-wiki + .olv-syntax[data-start],");
   expect(rule).toContain("font-size: inherit");
   expect(rule).toContain("inline-size: 0");
   expect(rule).toContain("display: inline-flex");
@@ -355,6 +354,24 @@ test("empty task source keeps a normal-height native caret at the body edge", ()
   expect(rule).toContain("white-space: pre");
   expect(rule).toContain("caret-color: var(--olv-accent)");
 });
+test("closing wiki syntax keeps a native caret and visible IME preedit", () => {
+  const css = readFileSync("addon/chrome/content/native.css", "utf8");
+  const selector =
+    ":where(.primary-editor .olv-wiki) + .olv-syntax[data-start]";
+  const rule = css.split(selector)[1]?.split("}")[0] ?? "";
+  expect(rule).toContain("font-size: inherit");
+  expect(rule).toContain("font-family: olv-close, system-ui");
+  expect(rule).not.toMatch(/display:|color:|inline-size:/);
+  const face =
+    css
+      .split("@font-face {")
+      .find((block) => block.split("}")[0].includes("font-family: olv-close;"))
+      ?.split("}")[0] ?? "";
+  expect(face).toContain("unicode-range: U+005D;");
+  expect(face).toContain("size-adjust: 0%;");
+  expect(face).not.toContain("url(");
+});
+
 test.each(states)(
   "empty task [%s] uses only its real text and icon",
   (state) => {

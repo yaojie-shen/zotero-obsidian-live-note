@@ -265,7 +265,7 @@ export function bindReading(
       start && /^\d+$/.test(start)
         ? '.primary-editor .olv-syntax[data-start="' +
           start +
-          '"] {display:inline;color:inherit;pointer-events:auto;white-space:inherit;font-size:inherit;letter-spacing:inherit}'
+          '"] {display:inline;color:inherit;pointer-events:auto;white-space:inherit;font-size:inherit;font-family:inherit;letter-spacing:inherit}'
         : "";
   }
   function selectionChanged() {
