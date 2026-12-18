@@ -1133,3 +1133,31 @@ test("adjacent inline spans close and reopen", () => {
   expectCompletions("$a$$b ", false);
   expectCompletions("$a$$b$ ", true);
 });
+
+test("literal task quote and star survive native input rules without affecting prose", () => {
+  vi.useFakeTimers();
+  const e = liveInput();
+  const { selection, tr } = e.view.state;
+  Object.assign(selection.$from, {
+    depth: 3,
+    node: (depth: number) => ({
+      type: { name: depth === -1 ? "listItem" : "bulletList" },
+    }),
+  });
+  Object.assign(selection, { constructor: { create: () => ({}) } });
+  tr.insertText.mockReturnValue(tr);
+  Object.assign(tr, { setSelection: () => tr });
+  const quote = () =>
+    e.emit("beforeinput", { inputType: "insertText", data: '"' });
+  e.setText("[");
+  expect(quote()).toBe(true);
+  expect(tr.insertText).toHaveBeenCalledWith('"', 2, 2);
+  e.setText("[*] Read ");
+  expect(e.emit("beforeinput", { inputType: "insertText", data: "*" })).toBe(
+    true,
+  );
+  expect(tr.insertText).toHaveBeenCalledWith("*", 10, 10);
+  e.setText("Prose [");
+  expect(quote()).toBe(false);
+  e.unbind();
+});

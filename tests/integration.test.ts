@@ -2963,3 +2963,29 @@ test.each([1, 2, 3, 4])("preserve %i backslashes before dollar source", (n) => {
   const source = "\\".repeat(n) + (n % 2 ? "$5" : "$a_i$");
   expect(toMarkdown("<p>" + source + "</p>")).toBe(source);
 });
+
+test("numbered markers stay literal and a nested bullet restores its task state", () => {
+  const md = toMarkdown(
+    '<ol start="4"><li>[b] Number<ul><li>[I] Nested</li></ul></li><li><p>[*] Plain</p></li></ol>',
+  );
+  expect(md).toContain("4.  \\[b\\] Number");
+  expect(md).toContain("    -   [I] Nested");
+  expect(md).toContain("5.  \\[\\*\\] Plain");
+});
+test("whole-line formatting keeps literal markers inside the original marks", () => {
+  const md = toMarkdown(
+    "<ul><li><strong>[b] Read</strong></li><li>[*] Read <em>now</em></li></ul><blockquote><p><strong>[!tip] Title</strong></p></blockquote>",
+  );
+  expect(md).toContain("**\\[b\\] Read**");
+  expect(md).toContain("**\\[!tip\\] Title**");
+  expect(md).toMatch(/- +\[\*\] Read [*_]now[*_]/);
+});
+
+test("adjacent formatted text does not complete an invalid marker", () => {
+  expect(toMarkdown("<ul><li>[b]<strong>word</strong></li></ul>")).toContain(
+    "\\[b\\]**word**",
+  );
+  expect(
+    toMarkdown("<blockquote><p>[!info]<em>title</em></p></blockquote>"),
+  ).toContain("\\[!info\\]");
+});

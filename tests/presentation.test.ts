@@ -92,19 +92,25 @@ test("standard callouts, optional folds, fallback and invalid markers", () => {
   }
 });
 
-function decorations() {
+function decorations(view: any = { state: { selection: { from: 0, to: 0 } } }) {
   vi.stubGlobal("into", (value: object) => value);
   const w = createWindow("");
-  const render = presentation(() => true, w, {
-    node: (from: number, to: number, attrs: object) => ({ from, to, attrs }),
-    widget: (pos: number, button: HTMLButtonElement) => ({ pos, button }),
-  });
+  const render = presentation(
+    () => true,
+    w,
+    {
+      node: (from: number, to: number, attrs: object) => ({ from, to, attrs }),
+      widget: (pos: number, button: HTMLButtonElement) => ({ pos, button }),
+    },
+    view,
+  );
   return (
     text: string,
     kind = "blockquote",
     parent = "doc",
     marks: string[] = [],
     previous?: any,
+    bodySize = 0,
   ) => {
     const firstChild = {
       text,
@@ -125,11 +131,11 @@ function decorations() {
     const node = {
       type: { name: kind },
       firstChild: p,
-      nodeSize: p.nodeSize + 2,
+      nodeSize: p.nodeSize + 2 + bodySize,
       descendants: (f: Function) => f(firstChild, 1),
     };
     const spans: any[] = [];
-    render(
+    const hidden = render(
       node,
       0,
       { type: { name: parent } },
@@ -138,10 +144,11 @@ function decorations() {
       previous,
     );
     return {
+      hidden,
       spans,
       content: { size: node.nodeSize },
       nodeAt: () => node,
-      button: spans.find((s) => s.button)?.button,
+      button: spans.find((s) => s.button?.className === "olv-fold")?.button,
     };
   };
 }
@@ -167,7 +174,7 @@ test("only bullet items render task icons, and only a leading unprotected marker
       ],
     ).toBe(icon);
   }
-  for (const mark of ["link", "code"]) {
+  for (const mark of ["link", "code", "em", "strong", "backgroundColor"]) {
     expect(draw("[b] Value", "listItem", "bulletList", [mark]).spans).toEqual(
       [],
     );
@@ -215,4 +222,71 @@ test("simple source preview excludes code, wikilinks, escapes and complex math",
       .filter((s) => s.attrs?.class === "olv-subscript")
       .map((s) => text.slice(s.from - 2, s.to - 2)),
   ).toEqual(["seg"]);
+});
+
+test("anchor once outside search-splittable marker text", () => {
+  const draw = decorations();
+  const task = draw("[b] Read", "listItem", "bulletList"),
+    quote = draw("[!info]");
+  expect(
+    task.spans.filter((x) => x.button?.className === "olv-task-icon"),
+  ).toHaveLength(1);
+  expect(
+    quote.spans.filter((x) => x.button?.getAttribute("data-label") === "Info"),
+  ).toHaveLength(1);
+  expect(quote.spans.filter((x) => x.attrs?.["data-label"])).toHaveLength(0);
+});
+
+test("a hidden selection reopens the fold and collapsing moves it to the title without history", () => {
+  const select = vi.fn();
+  const tr = {
+    doc: {},
+    setSelection: (r: object) => {
+      select(r);
+      return tr;
+    },
+    setMeta: vi.fn(() => tr),
+  };
+  const selection = {
+    from: 0,
+    to: 0,
+    constructor: Object.create({
+      fromJSON: (_: object, range: object) => range,
+    }),
+  };
+  const view = { state: { selection, tr }, dispatch: vi.fn() };
+  const draw = decorations(view),
+    title = "[!tip]- Title",
+    end = title.length + 2;
+  const first = draw(title, "blockquote", "doc", [], undefined, 16);
+  expect(first.button.getAttribute("aria-expanded")).toBe("false");
+  selection.from = selection.to = end;
+  expect(first.hidden!()).toBe(false);
+  selection.from = end + 2;
+  selection.to = end + 7;
+  expect(first.hidden!()).toBe(true);
+  const shown = draw(title, "blockquote", "doc", [], first, 16);
+  expect(shown.button.getAttribute("aria-expanded")).toBe("true");
+  expect(view.dispatch).not.toHaveBeenCalled();
+  shown.button.click();
+  expect(select).toHaveBeenCalledWith({ type: "text", anchor: end, head: end });
+  expect(tr.setMeta).toHaveBeenCalledWith("addToHistory", false);
+  expect(view.dispatch).toHaveBeenCalledWith(tr);
+});
+
+test("inserting another quote at the same position cannot share live fold state", () => {
+  const selection = { from: 0, to: 0 };
+  const draw = decorations({ state: { selection } });
+  const original = draw(
+    "[!tip]- Original",
+    "blockquote",
+    "doc",
+    [],
+    undefined,
+    18,
+  );
+  const added = draw("[!tip]- New", "blockquote", "doc", [], original, 14);
+  added.button.click();
+  selection.from = selection.to = 21;
+  expect(original.hidden!()).toBe(true);
 });

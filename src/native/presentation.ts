@@ -158,7 +158,12 @@ function symbols(node: any, pos: number, span: Span) {
 }
 type Span = (a: number, b: number, attrs: object) => void;
 
-export function presentation(enabled: Enabled, w: any, Decoration: any) {
+export function presentation(
+  enabled: Enabled,
+  w: any,
+  Decoration: any,
+  view: any,
+) {
   // ProseMirror shares unchanged nodes between document versions. When an
   // edit replaces a quote, its previous node at this position owns the fold.
   const tasksOn = enabled("checkboxes"),
@@ -178,7 +183,8 @@ export function presentation(enabled: Enabled, w: any, Decoration: any) {
       return;
     const p = node.firstChild,
       first = p?.firstChild;
-    if (p?.type.name !== "paragraph" || !first?.isText || protectedText(first))
+    // Keep a marked or split prefix visible exactly as it will export.
+    if (p?.type.name !== "paragraph" || !first?.isText || first.marks.length)
       return;
     // A hard break can separate a one-line title and its body inside
     // the same paragraph. Keep native inline atom offsets intact.
@@ -209,11 +215,17 @@ export function presentation(enabled: Enabled, w: any, Decoration: any) {
     );
     const marker =
       raw.length + /^\s*/.exec(first.text.slice(raw.length))![0].length;
+    // Search and editing can split an inline decoration into many DOM
+    // fragments. A widget stays unique and never enters the saved text.
+    span(start, start + marker, { class: "olv-marker" });
     if (task) {
-      span(start, start + marker, {
-        class: "olv-marker",
-        title: msg("Click to replace the task marker"),
-      });
+      const icon = w.document.createElement("span");
+      icon.className = "olv-task-icon";
+      icon.title = msg("Click to replace the task marker");
+      icon.setAttribute("aria-hidden", "true");
+      spans.push(
+        Decoration.widget(start, icon, into({ key: "olv-task", side: -1 }, w)),
+      );
       return;
     }
     if (lineEnd < p.content.size)
@@ -224,10 +236,19 @@ export function presentation(enabled: Enabled, w: any, Decoration: any) {
     const fallback = title
       ? ""
       : id[0].toUpperCase() + id.slice(1).toLowerCase();
-    span(start, start + marker, {
-      class: "olv-marker",
-      "data-label": fallback,
-    });
+    if (fallback) {
+      const label = w.document.createElement("span");
+      label.className = "olv-label";
+      label.setAttribute("data-label", fallback);
+      label.setAttribute("aria-hidden", "true");
+      spans.push(
+        Decoration.widget(
+          start,
+          label,
+          into({ key: "olv-label" + fallback, side: -1 }, w),
+        ),
+      );
+    }
     spans.push(
       Decoration.node(
         pos + 1,
@@ -235,15 +256,26 @@ export function presentation(enabled: Enabled, w: any, Decoration: any) {
         into({ class: "olv-title" }, w),
       ),
     );
+    if (preview) symbols(node, pos, span);
     if (fold) {
       const prior =
         folds.get(node) ??
         (previous &&
           pos < previous.content.size &&
           folds.get(previous.nodeAt(pos)));
-      const state =
-        prior?.sign === fold ? prior : { sign: fold, expanded: fold === "+" };
+      // An inserted quote can occupy an older quote's position while
+      // the old node still exists further down. Never share live state.
+      const state = {
+        sign: fold,
+        expanded: prior?.sign === fold ? prior.expanded : fold === "+",
+      };
       folds.set(node, state);
+      const titleEnd = start + lineEnd;
+      const touchesBody = () => {
+        const { from, to } = view.state.selection;
+        return to > titleEnd && from < pos + node.nodeSize - 1;
+      };
+      if (touchesBody()) state.expanded = true;
       const button = w.document.createElement("button");
       button.type = "button";
       button.className = "olv-fold";
@@ -256,20 +288,25 @@ export function presentation(enabled: Enabled, w: any, Decoration: any) {
       button.onkeydown = (event: KeyboardEvent) => event.stopPropagation();
       button.onclick = (e: MouseEvent) => {
         e.stopPropagation();
+        // Never retain a selection under a fold. Moving to the end of
+        // the title is a selection-only transaction, including for lists
+        // and nested quotes. It does not consume a step in undo history.
+        if (state.expanded && touchesBody()) {
+          const { selection, tr } = view.state;
+          const range = Object.getPrototypeOf(selection.constructor).fromJSON(
+            tr.doc,
+            into({ type: "text", anchor: titleEnd, head: titleEnd }, w),
+          );
+          view.dispatch(tr.setSelection(range).setMeta("addToHistory", false));
+        }
         state.expanded = !state.expanded;
         button.setAttribute("aria-expanded", String(state.expanded));
       };
-      spans.push(
-        Decoration.widget(
-          start,
-          button,
-          into(
-            { key: "olv-fold" + fold + state.expanded + title, side: -1 },
-            w,
-          ),
-        ),
-      );
+      // A click changes the button's live ARIA state. A key based on
+      // the original attributes would let ProseMirror reuse a stale,
+      // collapsed button when search moves back into its body.
+      spans.push(Decoration.widget(start, button, into({ side: -1 }, w)));
+      return () => !state.expanded && touchesBody();
     }
-    if (preview) symbols(node, pos, span);
   };
 }

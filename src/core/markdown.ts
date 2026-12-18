@@ -24,9 +24,17 @@ for (const filter of ["li", "blockquote"] as const) {
     replacement(content, node, options) {
       const first = node.firstChild;
       const start = first?.nodeName === "P" ? first.firstChild : first;
-      if (start?.nodeType === 3) {
+      if (
+        start?.nodeType === 3 &&
+        (filter !== "li" || node.parentNode?.nodeName === "UL")
+      ) {
+        // A formatting boundary alone is not the whitespace required
+        // after a marker. A hard break or nested list ends the line.
+        const continuation =
+          start.nextSibling &&
+          !["BR", "UL", "OL", "P"].includes(start.nextSibling.nodeName);
         const marker = (filter === "li" ? taskMarker : calloutMarker)(
-          start.textContent || "",
+          (start.textContent || "") + (continuation ? "\uFFFC" : ""),
         )?.[0];
         if (marker && content.trimStart().startsWith(escape(marker)))
           content = content.replace(escape(marker), marker);

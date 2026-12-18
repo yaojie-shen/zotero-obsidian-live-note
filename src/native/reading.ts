@@ -23,20 +23,25 @@ function decorate(view: any, w: any, enabled: Enabled) {
   const SetType = view.state.search$?.decorations?.constructor;
   if (!Decoration?.inline || !SetType?.create || view.props.decorations)
     return () => {};
-  const present = presentation(enabled, w, Decoration);
+  const present = presentation(enabled, w, Decoration, view);
+  let folded: (() => boolean)[] = [];
   let last: any, decorations: any;
   const compute = expose(() => {
     try {
       const model = view.state.doc;
-      if (last === model) return decorations;
+      // Native search and cursor movement can enter hidden content
+      // without changing the document.
+      if (last === model && !folded.some((hidden) => hidden()))
+        return decorations;
+      const next: (() => boolean)[] = [];
       const spans = new w.wrappedJSObject.Array();
       function span(a: number, b: number, attrs: object) {
         spans.push(Decoration.inline(a, b, into(attrs, w)));
       }
       model.descendants((node: any, pos: number, parent: any) => {
         node = node.wrappedJSObject || node;
-        if (node.type.name === "listItem" || node.type.name === "blockquote")
-          present(
+        if (node.type.name === "listItem" || node.type.name === "blockquote") {
+          const hidden = present(
             node,
             pos,
             parent.wrappedJSObject || parent,
@@ -44,6 +49,8 @@ function decorate(view: any, w: any, enabled: Enabled) {
             span,
             last,
           );
+          if (hidden) next.push(hidden);
+        }
         if (node.type.spec.code || node.type.name.startsWith("math"))
           return false;
         if (
@@ -75,6 +82,7 @@ function decorate(view: any, w: any, enabled: Enabled) {
         }
       });
       decorations = SetType.create(model, spans);
+      folded = next;
       last = model;
       return decorations;
     } catch (e) {
@@ -91,7 +99,7 @@ function decorate(view: any, w: any, enabled: Enabled) {
     // Gecko can route a click in the gutter to the list item itself.
     const mark = (e.target as Element)
       .closest(".olv-task")
-      ?.querySelector(":scope > p:first-child > .olv-marker");
+      ?.querySelector(":scope > p:first-child > .olv-task-icon");
     if (!mark) return;
     const rect = mark.getBoundingClientRect();
     if (
@@ -115,8 +123,11 @@ function decorate(view: any, w: any, enabled: Enabled) {
   view.dom.addEventListener("mousedown", editMarker, true);
   return () => {
     view.dom.removeEventListener("mousedown", editMarker, true);
-    if (!view.isDestroyed && view.props.decorations === installed)
+    if (!view.isDestroyed && view.props.decorations === installed) {
+      const focused = w.document.activeElement?.classList.contains("olv-fold");
       view.setProps(into({ decorations: undefined }, w).wrappedJSObject);
+      if (focused) view.focus();
+    }
   };
 }
 

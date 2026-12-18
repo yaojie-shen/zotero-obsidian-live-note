@@ -1,3 +1,4 @@
+import { taskMarker, calloutMarker } from "../core/markers";
 import { slashMenu } from "./slash";
 import { completionPrefix, inInlineSource } from "./slash-commands";
 import { msg } from "./locale";
@@ -193,6 +194,14 @@ export function bindInput(
     p.view.dispatch(tr.scrollIntoView());
     return true;
   }
+  function bulletStart({ selection: { $from } }: Point) {
+    return (
+      $from.depth >= 3 &&
+      $from.index(-1) === 0 &&
+      $from.node(-1).type.name === "listItem" &&
+      $from.node(-2).type.name === "bulletList"
+    );
+  }
   function markdown(p: Point, key: string) {
     if (p.from !== p.to) return false;
     if (!" *_~=`".includes(key)) return false;
@@ -211,13 +220,24 @@ export function bindInput(
       p.view.dispatch(tr);
       return true;
     }
+    // A task star or a callout type containing "_" is syntax, not
+    // a possible opening mark. Match only the trailing prose.
+    const { $from } = p.selection;
+    const prefix = bulletStart(p)
+      ? taskMarker(input)
+      : $from.depth > 1 &&
+          $from.index(-1) === 0 &&
+          $from.node(-1).type.name === "blockquote"
+        ? calloutMarker(input)
+        : null;
+    const prose = input.slice(prefix?.[0].length ?? 0);
     const inline =
       /(\*\*|__|~~|==|`|\*|_)([^\s*_~=`\uFFFC](?:[^\n\uFFFC]*?[^\s*_~=`\uFFFC])?)\1$/.exec(
-        input,
+        prose,
       );
     if (
       !inline ||
-      (inline[1].length === 1 && input[inline.index - 1] === inline[1])
+      (inline[1].length === 1 && prose[inline.index - 1] === inline[1])
     )
       return false;
     const marker = inline[1],
@@ -459,7 +479,7 @@ export function bindInput(
   // Zotero 10 retries the last pair on a non-word character, Enter or
   // an arrow, even when one of those two dollars was escaped.
   function escapedPair(p: Point) {
-    if (p.math || p.from !== p.to || !p.before.endsWith("$")) return false;
+    if (p.math || !p.before.endsWith("$")) return false;
     const left = p.before.lastIndexOf("$", p.before.length - 2);
     if (left < 0 || left >= p.before.length - 2) return false;
     function escaped(at: number) {
@@ -467,10 +487,28 @@ export function bindInput(
       while (p.before[i - 1] === "\\") i--;
       return (at - i) % 2 === 1;
     }
-    return escaped(left) || escaped(p.before.length - 1);
+    if (!escaped(left) && !escaped(p.before.length - 1)) return false;
+    const { $from, $to } = p.selection;
+    // Zotero's input rule can consume a selection but cannot insert math
+    // in every text block (for example, a heading).
+    return $from.parent.canReplaceWith(
+      $from.index(),
+      $to.index(),
+      p.schema.nodes.math_inline,
+    );
   }
   function insert(p: Point, k: string) {
-    if (/\W/.test(k) && escapedPair(p)) {
+    // Keep the typed quote literal inside a task marker. Zotero can also
+    // consume the marker star when the first prose star is typed, before
+    // the add-on has a complete emphasis pair to format.
+    if (
+      (!p.math &&
+        ((k === '"' && p.before === "[") ||
+          (k === "*" && /^\[\*\]\s[^*]*$/.test(p.before))) &&
+        enabled("checkboxes") &&
+        bulletStart(p)) ||
+      (/\W/.test(k) && escapedPair(p))
+    ) {
       replace(p, p.from, p.to, k);
       return true;
     }
@@ -554,6 +592,7 @@ export function bindInput(
       if (
         e.type === "keydown" &&
         !e.shiftKey &&
+        p.from === p.to &&
         /^(Enter|Arrow(Up|Down|Left|Right))$/.test(e.key) &&
         escapedPair(p)
       ) {

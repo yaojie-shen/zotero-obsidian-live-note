@@ -368,7 +368,7 @@ html.olv-style #editor-container .editor .editor-core {
   font-size: 0;
   letter-spacing: 0;
 }
-.primary-editor .olv-task > p:first-child > .olv-marker,
+.primary-editor .olv-task > p:first-child > .olv-task-icon,
 .primary-editor .olv-title::before {
   content: "";
   position: absolute;
@@ -380,7 +380,7 @@ html.olv-style #editor-container .editor .editor-core {
   background: var(--olv-color);
   mask: var(--olv-icon) center/contain no-repeat;
 }
-.primary-editor .olv-task > p:first-child > .olv-marker {
+.primary-editor .olv-task > p:first-child > .olv-task-icon {
   display: inline-block;
   color: transparent;
   overflow: hidden;
@@ -406,7 +406,7 @@ html.olv-style #editor-container .editor .editor-core {
   vertical-align: -0.2em;
   margin-inline-end: 0.42em;
 }
-.primary-editor .olv-title .olv-marker[data-label]:not([data-label=""])::after {
+.primary-editor .olv-title .olv-label::after {
   content: attr(data-label);
   font-size: max(14px, var(--font-size));
 }

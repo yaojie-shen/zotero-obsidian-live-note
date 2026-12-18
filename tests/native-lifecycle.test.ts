@@ -101,6 +101,9 @@ async function editor(missing = false, inherited = false) {
   const dom = d.querySelector(".primary-editor");
   Object.defineProperty(d, "activeElement", { value: dom });
   const tr = {
+    delete: vi.fn(() => tr),
+    addMark: vi.fn(() => tr),
+    removeStoredMark: vi.fn(() => tr),
     split: vi.fn(() => tr),
     replaceWith: vi.fn(() => tr),
     insertText: vi.fn(() => tr),
@@ -111,6 +114,7 @@ async function editor(missing = false, inherited = false) {
     suffix = "";
   const runs: any[] = [];
   const parent = {
+    canReplaceWith: () => true,
     type: { name: "paragraph", spec: {} },
     content: {
       get size() {
@@ -138,6 +142,8 @@ async function editor(missing = false, inherited = false) {
       return text.length;
     },
     marks: () => [],
+    index: () => 0,
+    depth: 1,
     sameParent: () => true,
   };
   const selection = {
@@ -167,6 +173,7 @@ async function editor(missing = false, inherited = false) {
       tr,
       schema: {
         marks: {
+          em: { create: () => "italic" },
           code: { isInSet: () => false },
           link: { isInSet: () => false },
         },
@@ -678,9 +685,31 @@ test.each([
   manual("$" + body + "$", prefix),
 );
 
+// Preserve the full former currency cases. A fake editor has no native
+// conversion, so the add-on must leave every original step to the host.
+async function nativeSteps(...cases: [string, ...string[]][]) {
+  const { seed, type, view } = await editor(true);
+  for (let [prefix, ...steps] of cases) {
+    seed(prefix);
+    for (const step of steps) {
+      prefix += step;
+      expect(type(step)).toBe(prefix);
+      expect(view.dispatch).not.toHaveBeenCalled();
+    }
+  }
+}
 test.each(["2 x", "2 xy", "2.5 α", "2 x!", "2 + x"])(
   "manual delimiters pass through numeric expression %j",
-  (body) => manual("$" + body + "$"),
+  (body) =>
+    nativeSteps(
+      ["", "$" + body + "$"],
+      ["$" + body, "$"],
+      [
+        "计算$" + body + "$的值。「原价 $25 每件。现价 $10 每件。总计 ",
+        "$300 服务费 + 运费。」$a + b ",
+        "$",
+      ],
+    ),
 );
 
 test.each([
@@ -691,7 +720,11 @@ test.each([
   "计算$2 x$的值。「总计 ",
   "计算$x + y$。「总计 ",
 ])("manual delimiters pass through seeded prose %j", (prefix) =>
-  manual("$a + b$", prefix),
+  nativeSteps(
+    [prefix, "$a + b$"],
+    [prefix + "$a + b", "$"],
+    [prefix, "$300 服务费 + 运费。」$a + b ", "$"],
+  ),
 );
 
 test.each([
@@ -712,14 +745,37 @@ test.each([
 
 test.each(["已知$2 x$求", "已知$2 xy$求", "已知$2 + x$求", "已知$x$求"])(
   "manual delimiters pass through spaced opener %j",
-  (prefix) => manual("$a + b$", prefix),
+  async (prefix) => {
+    await nativeSteps(
+      [prefix, "$a + b$"],
+      [prefix + "$a + b", "$"],
+      [prefix, "$", " ", "x y + z $"],
+      [prefix + "$ ", "x y + z $"],
+    );
+  },
 );
 
 test.each(["「单价 $25/件。」设", "“Cost $25/ea.” Let ", "Cost $25/ea. Let "])(
   "manual delimiters pass through unit price %j",
-  (price) => manual("$a + b$", price),
+  async (price) => {
+    await nativeSteps(
+      [price, "$a + b$"],
+      ["", price + "$a + b "],
+      [price + "$a + b", "$"],
+      [price + "$a + b$", " then $c + d "],
+    );
+  },
 );
 
+test("resume a completed spaced formula and continue through Han text", async () => {
+  const rest =
+    "的值。「原价 $25 每件。现价 $10 每件。总计 $300 服务费 + 运费。」$a + b ";
+  await nativeSteps(
+    ["已知$2 x$求$ x y + z $", " "],
+    ["", "计算$2 x$", rest],
+    ["计算\uFFFC", rest],
+  );
+});
 test.each(["math_inline", "code", "link"])(
   "Manual delimiters remain native across native %s",
   async (kind) => {
@@ -753,9 +809,20 @@ test.each([
   "[[Evidence|Value $x]] Let ",
   "`$x` Let ",
   "price \\$5 then ",
-])("manual delimiters pass through protected prefix %j", (prefix) =>
-  manual("$a + b$", prefix),
-);
+])("manual delimiters pass through protected prefix %j", async (prefix) => {
+  const { seed, type, view, tr } = await editor(true);
+  seed(prefix);
+  expect(type("$")).toBe(prefix + "$");
+  expect(view.dispatch).not.toHaveBeenCalled();
+  type(" ");
+  expect(tr.replaceWith).not.toHaveBeenCalled();
+  expect(tr.insertText).toHaveBeenCalledTimes(prefix.includes("\\$") ? 1 : 0);
+  seed(prefix);
+  expect(type("$a + b$")).toBe(prefix + "$a + b$");
+  seed(prefix + "$ a + b");
+  expect(type("$")).toBe(prefix + "$ a + b$");
+  expect(tr.replaceWith).not.toHaveBeenCalled();
+});
 
 test.each([
   "x + \\$5",
@@ -768,9 +835,50 @@ test.each([
   "2/\\text{a。b}",
   "x + \\\\",
 ])("manual delimiters pass through escaped body %j", (body) =>
-  manual("$" + body + "$"),
+  nativeSteps(
+    ["", "$" + body + "$"],
+    ["$" + body, "$"],
+    ["", "“Cost $25 each + tax.” Let $" + body, "$"],
+  ),
 );
 
+test("task star is excluded from emphasis and model offsets stay exact", async () => {
+  const { seed, type, view, tr } = await editor(true);
+  Object.assign(view.state.selection.$from, {
+    depth: 3,
+    node: (depth: number) => ({
+      type: { name: depth === -1 ? "listItem" : "bulletList" },
+    }),
+  });
+  seed("[*] Read *now");
+  type("*");
+  expect(tr.delete.mock.calls).toEqual([
+    [14, 14],
+    [10, 11],
+  ]);
+  expect(tr.addMark).toHaveBeenCalledWith(10, 13, "italic");
+  expect(view.dispatch).toHaveBeenCalledOnce();
+});
+test("escaped replacement uses the selected range, and selection Enter stays native", async () => {
+  const { seed, type, view, tr, key } = await editor(true);
+  seed("\\$x$");
+  Object.defineProperty(view.state.selection, "to", { value: 6 });
+  expect(key("Enter")).toBe(false);
+  type(".");
+  expect(tr.insertText).toHaveBeenCalledWith(".", 5, 6);
+  expect(tr.split).not.toHaveBeenCalled();
+});
+test("heading Enter and punctuation stay native if math cannot be inserted", async () => {
+  const { seed, type, view, key } = await editor(true);
+  Object.assign(view.state.selection.$from.parent, {
+    type: { name: "heading", spec: {} },
+    canReplaceWith: () => false,
+  });
+  seed("\\$x$");
+  expect(key("Enter")).toBe(false);
+  expect(type(".")).toBe("\\$x$.");
+  expect(view.dispatch).not.toHaveBeenCalled();
+});
 test.each([
   "Let $x + \\$",
   "\\$x$",
