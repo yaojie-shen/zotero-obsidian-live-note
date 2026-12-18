@@ -1657,3 +1657,130 @@ test("a pending write cannot recover by identical bytes under a different owner"
   noWrites(g);
   expect(baseline(g).pending).toBeTruthy();
 });
+
+const codeExamples = [
+  ["lone list marker", "-\n    ~~~md\n  LINK\n    ~~~"],
+  ["second empty item", "- Example\n-\n    ~~~md\n  LINK\n    ~~~"],
+  ["thematic break", "* * *\n\n    LINK"],
+  ["quoted break", "> * * *\n>\n>     LINK"],
+  [
+    "nested ordered item",
+    "1. Outer\n\n   +\n       ~~~md\n     LINK\n       ~~~",
+  ],
+  ["tabbed item", "+\n\t~~~md\n  LINK\n\t~~~"],
+  [
+    "nested quote and list",
+    "> > 1) Outer\n> >\n> >    *\n> >        \x60\x60\x60md\n> >      LINK\n> >        \x60\x60\x60",
+  ],
+  ["mixed break indentation", "> _  _  _\n>\n> \t  LINK"],
+] as const;
+
+function withLibraries(f: Setup, group: boolean) {
+  const { item } = mock(group);
+  const alternative = {
+    ...item,
+    id: 200,
+    key: "ZX987654",
+    libraryID: 2,
+    getField: (name: string) => (name === "citationKey" ? "other" : ""),
+  };
+  const libraries = [
+    {
+      libraryID: 1,
+      libraryType: group ? "group" : "user",
+      groupID: group ? 222 : undefined,
+    },
+    {
+      libraryID: 2,
+      libraryType: group ? "user" : "group",
+      groupID: group ? undefined : 222,
+    },
+  ];
+  Object.assign(f.z.Libraries, {
+    getAll: () => libraries,
+    get: (n: number) => libraries[n - 1],
+  });
+  Object.assign(f.children, { 100: item, 200: alternative });
+  Object.assign(f.z.Items, { getAll: async (n: number) => [n * 100] });
+  return f;
+}
+
+test.each(codeExamples)(
+  "only the real file changes beside a %s example",
+  async (_, source) => {
+    for (const group of [false, true])
+      for (const scenario of ["filename", "yaml", "qualified", "conflict"]) {
+        const f = withLibraries(fixture(group), group);
+        const blank = scenario === "yaml";
+        Object.assign(f.children[2]!, { deleted: true });
+        child(f, blank ? "<p><br></p>" : "<p>Shared</p>");
+        const link = group
+          ? openLink.replace("library", "groups/222")
+          : openLink;
+        const other = group
+          ? openLink.replace("AB123456", "ZX987654")
+          : otherLink;
+        const example = source.replace("LINK", link);
+        const header = (id: string) => "---\ncitekey: " + id + "\n---\n";
+        const file = (prefix: string, body: string) =>
+          prefix +
+          "\n\n%% begin alpha %%%% end alpha %%" +
+          (body ? body + "\n\n" : "") +
+          "%% begin omega %%%% end omega %%";
+        const fallback = scenario === "filename" || blank;
+        const real = fallback ? named : qualified,
+          decoy = fallback ? qualified : named;
+        const good = fallback
+          ? (blank ? header("paper") : "") + "Reference"
+          : example + "\n\n" + quotedHeader(link);
+        const bad =
+          (blank ? header("unrelated") : "") +
+          example +
+          (fallback ? "" : "\n\n" + quotedHeader(other));
+        const shared = blank ? "" : "Shared";
+        const untouched = file(bad, shared);
+        f.disk.set(decoy, untouched);
+        if (scenario !== "conflict") f.disk.set(real, file(good, shared));
+        if (scenario === "conflict") {
+          for (const a of [
+            "open",
+            "check",
+            "save",
+            "refresh",
+            "create",
+          ] as const)
+            await expect(f.run(a)).rejects.toThrow();
+          expect(f.z.launchURL).not.toHaveBeenCalled();
+          noWrites(f);
+          const g = withLibraries(coldCopy(f, group), group);
+          child(g, "<p>Second</p>");
+          await expect(g.run("save")).rejects.toThrow();
+          noWrites(g);
+          expect(g.disk.get(decoy)).toBe(untouched);
+          continue;
+        }
+        const before = new Map(f.disk);
+        await f.run("open");
+        expect(f.z.launchURL).toHaveBeenCalledWith(
+          "obsidian://open?path=" + encodeURIComponent(real),
+        );
+        expect(await f.run("check")).toContain("Verified");
+        noWrites(f);
+        expect(f.disk).toEqual(before);
+        const vault = (t: Setup) =>
+          [...t.disk].filter(([p]) => p.startsWith("/v/")).sort();
+        for (const text of ["First", "Second"]) {
+          const run =
+            text === "First" ? f : withLibraries(coldCopy(f, group), group);
+          child(run, "<p>" + text + "</p>");
+          expect(await run.run("save")).toContain("Exported");
+          expect(run.io.move.mock.calls.map((row) => row[1])).toEqual([real]);
+          before.set(real, file(good, text));
+          expect(vault(run)).toEqual(
+            [...before].filter(([p]) => p.startsWith("/v/")).sort(),
+          );
+          expect(run.disk.get(decoy)).toBe(untouched);
+        }
+      }
+  },
+);

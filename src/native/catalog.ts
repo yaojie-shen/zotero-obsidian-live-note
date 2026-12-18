@@ -1,3 +1,4 @@
+import MarkdownIt from "markdown-it";
 import { msg } from "./locale";
 import { metadata, settings } from "../core/locator";
 type Config = ReturnType<typeof settings>;
@@ -37,88 +38,66 @@ function list(x: unknown): string[] {
       ? [x]
       : [];
 }
-// Restrict identity to ordinary prose. Mask whole examples rather than
-// joining the fragments on either side into a new, synthetic link.
+// Parse the entire document so that list indentation, lazy blockquotes,
+// thematic breaks and fence boundaries have their CommonMark meaning.
+// No HTML is rendered. Only actual link tokens can assert an identity.
+const maxNesting = 100;
+const markdown = new MarkdownIt("commonmark", { maxNesting });
+const qualified =
+  /^zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})$/;
+function inspect(body: string, includeQuotes: boolean) {
+  const parts: string[] = [],
+    links: string[] = [];
+  let quotes = 0,
+    header = true;
+  for (const block of markdown.parse(body, {})) {
+    // At the parser's depth limit descendants may be missing. Never turn
+    // a partial parse into a filename fallback or a missing-file result.
+    if (block.level >= maxNesting - 1)
+      throw Error(msg("Check Open in Zotero, library and citation key."));
+    if (block.type === "blockquote_open") quotes++;
+    if (block.type === "blockquote_close") quotes--;
+    if (block.type !== "inline" || (!includeQuotes && quotes)) continue;
+    const tokens = block.children || [];
+    let href = "",
+      code = 0;
+    for (const [i, t] of tokens.entries()) {
+      if (t.level >= maxNesting - 1)
+        throw Error(msg("Check Open in Zotero, library and citation key."));
+      if (t.type === "html_inline") {
+        if (/^<(?:pre|code)\b/i.test(t.content)) code++;
+        else if (/^<\/(?:pre|code)\b/i.test(t.content) && code) code--;
+        parts.push("\0");
+      } else if (code) continue;
+      else if (t.type === "text") {
+        if (/%% begin .+? %%/i.test(t.content)) header = false;
+        parts.push(t.content);
+      } else if (t.type === "link_open") {
+        href = String(t.attrGet("href") || "");
+        const id = qualified.exec(href);
+        const label = tokens[i + 1];
+        if (
+          header &&
+          id &&
+          label?.type === "text" &&
+          /^open in zotero$/i.test(label.content) &&
+          tokens[i + 2]?.type === "link_close"
+        )
+          links.push(id[1] + "/" + id[2]);
+        // Preserve other destinations for ambiguity and MarkDB checks.
+        parts.push("[");
+      } else if (t.type === "link_close") {
+        parts.push("](" + href + ")");
+      } else if (t.type === "image") {
+        parts.push("\0" + (t.attrGet("src") || "") + "\0");
+      } else parts.push("\0");
+    }
+    parts.push("\n");
+  }
+  return { visible: parts.join(""), links };
+}
 export function prose(body: string, includeQuotes = true) {
-  let fence = "",
-    span = "";
-  // Quotes require another > on each line. A list continues at the
-  // content column of its marker, including across blank lines.
-  const containers: ("quote" | number)[] = [];
-  return body
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((raw) => {
-      let column = 0;
-      let line = raw.includes("\t")
-        ? raw
-            .split("\t")
-            .map((part, index, parts) => {
-              if (index === parts.length - 1) return part;
-              column += part.length;
-              const spaces = 4 - (column % 4);
-              column += spaces;
-              return part + " ".repeat(spaces);
-            })
-            .join("")
-        : raw;
-      for (const [i, container] of containers.entries()) {
-        if (container === "quote") {
-          if (/^ {0,3}>/.test(line)) {
-            line = line.replace(/^ {0,3}> ?/, "");
-            continue;
-          }
-        } else if (!line.trim() || line.startsWith(" ".repeat(container))) {
-          line = line.slice(container);
-          continue;
-        }
-        // Leaving a Markdown container ends its fence implicitly.
-        containers.length = i;
-        fence = span = "";
-        break;
-      }
-      // Only the opener's own container can close it. A deeper quote
-      // inside an example is literal content, never a closing delimiter.
-      if (fence) {
-        const close = /^ {0,3}(~{3,}|\x60{3,}) *$/.exec(line);
-        if (close?.[1].startsWith(fence)) fence = "";
-        return "";
-      }
-      if (!line.trim() && span.startsWith("\x60")) span = "";
-      // Prefixes in multiline code or HTML examples are literal text.
-      while (!span) {
-        const prefix =
-          /^ {0,3}(?:> ?|(?:[-+*]|\d{1,9}[.)])(?: {1,4}(?=\S|$)| ))/.exec(
-            line,
-          )?.[0];
-        if (!prefix) break;
-        containers.push(prefix.includes(">") ? "quote" : prefix.length);
-        line = line.slice(prefix.length);
-      }
-      if (!includeQuotes && containers.includes("quote")) return "";
-      if (!span && line.startsWith("    ")) return "";
-      const block = /^ {0,3}(~{3,}|\x60{3,})/.exec(line);
-      if (!span && block) {
-        fence = block[1];
-        return "";
-      }
-      const tokens = /\\.|<!--|-->|<\/?(?:code|pre)\b[^>]*>|\x60+/gi;
-      let result = "",
-        start = 0;
-      for (const match of line.matchAll(tokens)) {
-        const token = match[0].toLowerCase();
-        if (!span) {
-          result += line.slice(start, match.index) + "\0";
-          if (token.startsWith("\x60")) span = token;
-          if (token === "<!--") span = "-->";
-          if (/^<(pre|code)\b/.test(token))
-            span = token.startsWith("<pre") ? "</pre>" : "</code>";
-        } else if (token === span) span = "";
-        start = match.index! + token.length;
-      }
-      return result + (span ? "" : line.slice(start));
-    })
-    .join("\n");
+  return inspect(body, includeQuotes).visible;
 }
 export function record(c: Config, path: string, text: string) {
   const rel = path.slice(c.root.length + 1, -3),
@@ -139,15 +118,9 @@ export function record(c: Config, path: string, text: string) {
       ? match[1] || name.replace(/^@/, "")
       : "";
   const keys = [...new Set([...values, inferred].filter(Boolean))];
-  const visible = prose(body);
+  const { visible, links } = inspect(body, true);
   const labels = visible.match(/\[open\s+in\s+zotero\]/gi) || [];
   const header = visible.split(/%% begin .+? %%/i, 1)[0];
-  const links = Array.from(
-    header.matchAll(
-      /(?<!!)\[open in zotero\]\(zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})\)/gi,
-    ),
-    (m) => m[1] + "/" + m[2],
-  );
   const legacy =
     c.strategy === "zotitemkey" && !labels.length
       ? Array.from(header.matchAll(c.zot), (m) => m[1])

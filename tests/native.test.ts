@@ -351,3 +351,37 @@ test("multiline examples cannot promote a quoted link to a real identity", () =>
     ).toBe(real.path);
   }
 });
+
+test("identity requires a parsed link, not its text or an image label", () => {
+  for (const sample of [
+    "\\" + ref(),
+    "!" + ref(),
+    "Sample <code>" + ref() + "</code>",
+    "[Open in Zotero](" +
+      "\x60zotero://select/library/items/ABCD1234\x60" +
+      ")",
+  ]) {
+    expect(entry("example", sample).links).toEqual([]);
+    expect(() =>
+      choose([entry("example", sample)], identity, "paper"),
+    ).toThrow();
+  }
+});
+
+test("CommonMark preserves legitimate resumed links after nested examples", () => {
+  for (const source of [
+    "2) Example\n\n   -\n       ~~~md\n     EXAMPLE\n       ~~~",
+    "> 1. Header\n>\n>    ---\n>\n>        EXAMPLE",
+    "  *\n\t~~~md\n\tEXAMPLE\n\t~~~",
+    "_  _  _\n\n\tEXAMPLE",
+    "Paragraph\n---\n\n    EXAMPLE",
+  ]) {
+    const example = source.replace("EXAMPLE", ref("groups/42"));
+    const real = entry("actual", example + "\n\n> [!info] Source\n> " + ref());
+    expect(real.links).toEqual([identity]);
+    expect(choose([real, entry("@paper")], identity, "paper").path).toBe(
+      real.path,
+    );
+    expect(() => choose([real], "groups/42/ABCD1234", "other")).toThrow();
+  }
+});
