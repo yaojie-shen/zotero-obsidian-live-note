@@ -350,6 +350,45 @@ function itemKeys(
     throw Error(msg("Check Open in Zotero, library and citation key."));
   return keys;
 }
+// Account and group numbers are different namespaces. Compare canonical
+// decimal text, including IDs larger than a JavaScript safe integer.
+export function positiveID(value: unknown) {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0)
+    return String(value);
+  if (typeof value === "string" && /^[1-9][0-9]*$/.test(value)) return value;
+}
+export function currentAccount(z: any) {
+  try {
+    return positiveID(z.Users?.getCurrentUserID?.());
+  } catch {
+    return undefined;
+  }
+}
+type WebOwner = {
+  kind: "users" | "groups" | "unknown";
+  id: string;
+  key: string;
+};
+function webOwners(sources: string[]) {
+  const evidence = new Map<string, WebOwner>();
+  // Retain the namespace, exact decimal spelling and entire key. A
+  // configured lookalike URL can block a match but cannot prove one.
+  const pattern =
+    /(?:\bhttps?:|(?<!:))\/\/([^/\s?#\0]+)\/(users|groups)\/([^?#\s\0]*?)\/items\/([^/?#\s\0]+)/gi;
+  for (const source of sources) {
+    for (const value of new Set([source, conflictURI(source)])) {
+      for (const [, host, scope, id, key] of value.matchAll(pattern)) {
+        const kind =
+          /^(?:(?:www|api)\.)?zotero\.org(?::443|:80)?$/i.test(host) &&
+          (scope === "users" || scope === "groups")
+            ? scope
+            : "unknown";
+        evidence.set(JSON.stringify([kind, id, key]), { kind, id, key });
+      }
+    }
+  }
+  return [...evidence.values()];
+}
 export function record(c: Config, path: string, text: string) {
   const rel = path.slice(c.root.length + 1, -3),
     name = rel.split("/").pop()!,
@@ -400,6 +439,19 @@ export function record(c: Config, path: string, text: string) {
     c.strategy === "zotitemkey"
       ? itemKeys(body, c.zot, readable, destinations, destinationKeys)
       : [];
+  // Preserve web ownership separately. Removing a duplicate key below
+  // must not erase a conflicting or unproved account for that key.
+  const owners =
+    c.strategy === "zotitemkey"
+      ? webOwners([
+          ...destinations,
+          readable,
+          ...properties.filter((value) =>
+            /^(?:https?:)?\/\//i.test(value.trim()),
+          ),
+        ])
+      : [];
+  for (const owner of owners) destinationKeys.add(owner.key);
   // A literal match can corroborate a URL. An unresolved destination
   // alone blocks citation fallback and a competing target elsewhere.
   for (const key of legacy) destinationKeys.delete(key);
@@ -444,6 +496,7 @@ export function record(c: Config, path: string, text: string) {
         )),
     explicit,
     yamlKeys,
+    owners,
     destinationKeys,
     filename,
     ambiguousKey: ambiguousKey || destinationKeys.size > 0,
@@ -471,7 +524,12 @@ export function record(c: Config, path: string, text: string) {
 export type Entry = ReturnType<typeof record>;
 export type Reference = Pick<Entry, "path" | "rel" | "name">;
 export class NoMatch extends Error {}
-export function choose(entries: Entry[], identity: string, cite: string) {
+export function choose(
+  entries: Entry[],
+  identity: string,
+  cite: string,
+  account: () => string | undefined = () => undefined,
+) {
   entries = entries.filter((e) => e.eligible);
   // A visible but malformed reference to this item is evidence of a
   // possible duplicate, even if its filename cannot supply a citation key.
@@ -516,6 +574,14 @@ export function choose(entries: Entry[], identity: string, cite: string) {
   if (candidates.length > 1)
     throw Error(msg("Multiple matches. Check for duplicates."));
   const e = candidates[0];
+  for (const { kind, id, key } of e.owners) {
+    const agrees =
+      kind === "users"
+        ? identity === "library/" + key && account() === id
+        : kind === "groups" && identity === "groups/" + id + "/" + key;
+    if (!positiveID(id) || !agrees)
+      throw Error(msg("Check Open in Zotero, library and citation key."));
+  }
   if (
     e.ambiguousKey ||
     (e.explicit && cite && e.explicit.toLowerCase() !== cite.toLowerCase()) ||
@@ -702,6 +768,7 @@ export function catalog(z: any, io: CatalogIO) {
       identity: string,
       cite: string,
       names?: Reference[],
+      account = () => currentAccount(z),
     ) {
       const id = ++generation;
       const version = vaultVersion;
@@ -714,6 +781,7 @@ export function catalog(z: any, io: CatalogIO) {
         Array.from(fresh.values(), (v) => v.entry),
         identity,
         cite,
+        account,
       );
     },
     async entries() {

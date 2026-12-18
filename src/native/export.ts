@@ -15,6 +15,8 @@ import {
   type Reference,
   type Catalog,
   config,
+  currentAccount,
+  positiveID,
   prose,
   safePath,
   choose,
@@ -329,6 +331,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     if (
       parent.deleted ||
       !parent.isRegularItem() ||
+      (libraryType === "group" && !positiveID(groupID)) ||
       !["user", "group"].includes(lib.libraryType)
     )
       throw Error(msg("Parent unavailable."));
@@ -343,9 +346,18 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     if (!valid() || config(z).root !== root) return "";
     const settings = action === "open" ? undefined : await loadFormat(io, path);
     if (!valid() || config(z).root !== root) return "";
+    // Read the active account only for a personal web identity. Pin it
+    // for this operation, including the output and both write checks.
+    let requiredAccount: string | undefined;
+    const account = () => {
+      const active = currentAccount(z);
+      if (requiredAccount && requiredAccount !== active) throw changed();
+      requiredAccount ??= active;
+      return active;
+    };
     const names: Reference[] = [];
     const lookup = (rows?: Reference[]) =>
-      catalog.match(c, id, cite, rows).catch((e) => {
+      catalog.match(c, id, cite, rows, account).catch((e) => {
         if (create && e instanceof NoMatch) return undefined;
         throw e;
       });
@@ -363,6 +375,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       z.Libraries.get(libraryID)?.libraryType === libraryType &&
       (libraryType !== "group" ||
         z.Libraries.get(libraryID)?.groupID === groupID) &&
+      (!requiredAccount || account() === requiredAccount) &&
       signature(config(z)) === binding &&
       citation(parent, z.BetterBibTeX) === cite;
 
@@ -401,7 +414,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     const text = initial && decode(initial);
     if (
       text !== undefined &&
-      choose([record(c, match!.path, text)], id, cite).fallback !==
+      choose([record(c, match!.path, text)], id, cite, account).fallback !==
         match!.fallback
     )
       throw Error(msg("File or editor changed. Review and retry."));
@@ -582,6 +595,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
           explicit,
           legacy,
           keys,
+          ...(entry.owners.length ? [entry.owners] : []),
         ]),
       );
     }
@@ -651,7 +665,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       };
     }
     if (match) {
-      const after = choose([output], id, cite);
+      const after = choose([output], id, cite, account);
       if (!match.fallback && after.fallback) throw changed();
     } else if (
       output.explicit ||
@@ -662,7 +676,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     ) {
       // A manual-only layout can lack an identifier. If the template
       // supplies one it must identify this parent, even outside a filter.
-      choose([{ ...output, eligible: true }], id, cite);
+      choose([{ ...output, eligible: true }], id, cite, account);
     }
     if (!childrenCurrent()) throw changed();
     if (!current()) return "";
@@ -676,6 +690,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
           verified?.imageRecipe !== interrupted.proposed?.imageRecipe)
       )
         throw changed();
+      if (!current()) return "";
       if (verified) memory.set(key, { raw: initialState, base: verified });
       return (
         (manual ? msg("Already up to date · ") : msg("Verified · ")) +

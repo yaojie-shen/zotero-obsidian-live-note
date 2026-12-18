@@ -108,6 +108,10 @@ Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an
 
 </details>
 
+### Web item ownership
+
+With MarkDB item-key matching, a personal Zotero web item URL must agree with the current Zotero account and the exact item key. A group URL must agree with the group ID and key. If matching pauses, check the account in Zotero and inspect the header for links to other accounts or groups, including unused reference definitions. A matching key alone cannot resolve conflicting owners. Local **Open in Zotero** links without web ownership evidence work without signing in.
+
 ### Template compatibility
 
 <details>

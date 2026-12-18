@@ -2233,7 +2233,10 @@ test.each([
 
 test("a real personal source match survives cold Save and the configured filename filter", async () => {
   for (const filter of [undefined, "^actual[.]md$"]) {
-    const configure = (f: Setup) => useWebPattern(f, false, webPattern, filter);
+    const configure = (f: Setup) => {
+      Object.assign(f.z, { Users: { getCurrentUserID: () => 111 } });
+      return useWebPattern(f, false, webPattern, filter);
+    };
     const f = configure(fixture());
     Object.assign(f.children[2]!, { deleted: true });
     child(f, "<p>Shared</p>");
@@ -2572,3 +2575,375 @@ test.each(["", "\n", "\r\n", "\t", "&#9;"])(
     }
   },
 );
+
+const accountPattern =
+  "https://www[.]zotero[.]org/(?:users|groups)/[^ ]+?/items/([A-Z0-9]{8})";
+function webOwner(kind: string, id: string, key = "AB123456") {
+  return "https://www.zotero.org/" + kind + "/" + id + "/items/" + key;
+}
+function accountFixture(
+  get: (() => unknown) | undefined,
+  group = false,
+  f = fixture(group),
+  pattern = accountPattern,
+) {
+  useWebPattern(f, group, pattern);
+  Object.assign(f.z, {
+    Users: {
+      userLibraryID: 111,
+      getLocalUserKey: () => "111",
+      getCurrentUserID: get,
+    },
+  });
+  Object.assign(f.children[2]!, { deleted: true });
+  child(f, "<p>Initial</p>");
+  return f;
+}
+test.each([
+  "inline",
+  "definition",
+  "shadowed",
+  "html",
+  "label",
+  "standalone",
+  "mixed",
+])(
+  "%s web ownership is checked before opening, verifying or writing",
+  async (form) => {
+    for (const current of [111, 333, undefined]) {
+      const pattern =
+        form === "label"
+          ? "Item ID: \\[([A-Z0-9]{8})\\]\\(https://www[.]zotero[.]org/users/[0-9]+/items/\\1\\)"
+          : accountPattern;
+      const setup = (f?: Setup) =>
+        accountFixture(
+          current === undefined ? undefined : () => current,
+          false,
+          f,
+          pattern,
+        );
+      const f = setup();
+      const u = webOwner("users", "111");
+      const src = (
+        {
+          inline: "[Web](" + u + ")",
+          definition: "[ref]: " + u,
+          shadowed: "[ref]: https://example.org\n[REF]: " + u,
+          html:
+            '<div><a href="' + u.replace(":", "&#58;") + '">Source</a></div>',
+          label: "Item ID: [AB123456](" + u + ")",
+          standalone: "[Web](" + u + ")",
+          mixed: "[src]: " + u + "\n[other]: " + webOwner("users", "333"),
+        } as Record<string, string>
+      )[form];
+      const header = (form === "standalone" ? "" : openLink + "\n\n") + src;
+      f.disk.set(qualified, identityFile(header, "Initial"));
+      if (form !== "standalone")
+        f.disk.set(
+          named,
+          identityFile("---\ncitekey: paper\n---\nSource", "Initial"),
+        );
+      const before = new Map(f.disk);
+      if (current !== 111 || form === "mixed") {
+        for (const action of ["open", "check", "refresh", "create"] as const)
+          await expect(f.run(action)).rejects.toThrow();
+        child(f, "<p>First</p>");
+        await expect(f.run("save")).rejects.toThrow();
+        const cold = setup(coldCopy(f));
+        child(cold, "<p>Second</p>");
+        await expect(cold.run("save")).rejects.toThrow();
+        for (const t of [f, cold]) {
+          noWrites(t);
+          expect(t.z.launchURL).not.toHaveBeenCalled();
+          expect(t.disk).toEqual(before);
+        }
+        continue;
+      }
+      expect(await f.run("check")).toContain("Verified");
+      await f.run("open");
+      expect(f.z.launchURL).toHaveBeenCalledWith(
+        "obsidian://open?path=" + encodeURIComponent(qualified),
+      );
+      noWrites(f);
+      for (const text of ["First", "Second"]) {
+        const t = text === "First" ? f : setup(coldCopy(f));
+        child(t, "<p>" + text + "</p>");
+        await t.run("save");
+        expect(t.io.move.mock.calls.map((row) => row[1])).toEqual([qualified]);
+        expect(t.disk.get(qualified)).toBe(identityFile(header, text));
+        expect(t.disk.get(named)).toBe(before.get(named));
+      }
+    }
+  },
+);
+
+test("a numeric personal ID is canonical, exact, and never inferred from local identifiers", async () => {
+  const long = "900719925474099312345678901234567890";
+  for (const [account, owner, ok] of [
+    [111, "111", true],
+    ["111", "111", true],
+    [long, long, true],
+    [long, long.slice(0, -1) + "1", false],
+    [Number(long), long, false],
+    [Number.MAX_SAFE_INTEGER + 1, "9007199254740992", false],
+    [undefined, "111", false],
+    [null, "111", false],
+    [true, "1", false],
+    [{}, "111", false],
+    [-1, "1", false],
+    [0, "0", false],
+    ["0", "0", false],
+    [1.5, "1", false],
+    [" 111", "111", false],
+    ["0111", "111", false],
+    [111, "0111", false],
+    [111, "+111", false],
+    [111, "1.11e2", false],
+    [111, "local/111", false],
+    [111, "111.0", false],
+    ["throw", "111", false],
+  ] as const) {
+    const f = accountFixture(() => {
+      if (account === "throw") throw Error("offline");
+      return account;
+    });
+    f.disk.set(
+      qualified,
+      identityFile(
+        openLink + "\n\n[Source](" + webOwner("users", owner) + ")",
+        "Initial",
+      ),
+    );
+    if (ok) expect(await f.run("check")).toContain("Verified");
+    else await expect(f.run("check")).rejects.toThrow();
+    noWrites(f);
+  }
+});
+test("owner kind distinguishes same-key personal and group items", async () => {
+  for (const group of [true, false])
+    for (const [kind, id] of [
+      ["groups", "222"],
+      ["groups", "333"],
+      ["users", "222"],
+    ]) {
+      const f = accountFixture(() => 222, group);
+      const direct = group
+        ? openLink.replace("library", "groups/222")
+        : openLink;
+      f.disk.set(
+        qualified,
+        identityFile(
+          direct + "\n\n[Web](" + webOwner(kind, id) + ")",
+          "Initial",
+        ),
+      );
+      const valid = group
+        ? kind === "groups" && id === "222"
+        : kind === "users";
+      if (valid) expect(await f.run("check")).toContain("Verified");
+      else await expect(f.run("check")).rejects.toThrow();
+      noWrites(f);
+    }
+});
+
+test("local links and ordinary identifiers require no current account", async () => {
+  const get = vi.fn(() => {
+    throw Error("unavailable");
+  });
+  for (const header of [
+    openLink,
+    openLink + "\n\n~~~\n[Web](" + webOwner("users", "333") + ")\n~~~",
+    "identifier: AB123456",
+  ]) {
+    const f = accountFixture(
+      get,
+      false,
+      fixture(),
+      "identifier: ([A-Z0-9]{8})",
+    );
+    f.disk.set(qualified, identityFile(header, "Initial"));
+    await f.run("check");
+    child(f, "<p>Fresh</p>");
+    await f.run("save");
+    expect(f.disk.get(qualified)).toBe(identityFile(header, "Fresh"));
+  }
+  expect(get).not.toHaveBeenCalled();
+});
+
+test("account change at confirmation, staging or cold Save cannot reuse a prior match", async () => {
+  for (const mode of ["prompt", "stage", "cold"]) {
+    let account = 111;
+    const f = accountFixture(() => account);
+    const initial = identityFile(
+      openLink + "\n\n[src]: " + webOwner("users", "111"),
+      "Initial",
+    );
+    f.disk.set(qualified, initial);
+    await f.run("check");
+    child(f, "<p>First</p>");
+    if (mode === "prompt") {
+      f.z.Prompt.confirm.mockImplementationOnce(() => {
+        account = 333;
+        return 0;
+      });
+      await expect(f.run("refresh")).rejects.toThrow();
+      noWrites(f);
+    } else if (mode === "stage") {
+      const write = f.io.writeUTF8.getMockImplementation()!;
+      f.io.writeUTF8.mockImplementation(async (p, s) => {
+        await write(p, s);
+        if (p.includes(".zon-tmp-")) account = 333;
+      });
+      await expect(f.run("save")).rejects.toThrow();
+      expect(f.disk.get(qualified)).toBe(initial);
+      expect(f.io.move).not.toHaveBeenCalled();
+      expect(
+        [...f.disk.keys()].some(
+          (k) =>
+            k.includes(".zon-tmp-") ||
+            (k.startsWith("/profile/") && k.endsWith(".json")),
+        ),
+      ).toBe(false);
+    } else {
+      await f.run("save");
+      for (const switchedHeader of [false, true]) {
+        const g = accountFixture(() => 333, false, coldCopy(f));
+        if (switchedHeader)
+          g.disk.set(
+            qualified,
+            g.disk.get(qualified)!.replace("users/111", "users/333"),
+          );
+        const before = new Map(g.disk);
+        child(g, "<p>Cold</p>");
+        await expect(g.run("save")).rejects.toThrow();
+        noWrites(g);
+        expect(g.disk).toEqual(before);
+      }
+    }
+  }
+});
+
+test.each(["create", "refresh"] as const)(
+  "a same-key web arrival during %s cannot duplicate the selected item",
+  async (action) => {
+    for (const id of ["111", "333"])
+      for (const phase of ["prompt", "stage"]) {
+        const f = accountFixture(() => 111);
+        if (action === "refresh")
+          f.disk.set(named, identityFile(openLink, "Previous"));
+        const before = new Map(f.disk),
+          sibling = identityFile("[src]: " + webOwner("users", id), "Initial");
+        const insert = () => {
+          before.set(qualified, sibling);
+          f.disk.set(qualified, sibling);
+        };
+        if (phase === "prompt")
+          f.z.Prompt.confirm.mockImplementationOnce(() => {
+            insert();
+            return 0;
+          });
+        else {
+          const write = f.io.writeUTF8.getMockImplementation()!;
+          f.io.writeUTF8.mockImplementation(async (p, s) => {
+            await write(p, s);
+            if (p.includes(".zon-tmp-")) insert();
+          });
+        }
+        await expect(f.run(action)).rejects.toThrow();
+        expect(f.z.Prompt.confirm).toHaveBeenCalledOnce();
+        expect(f.io.move).not.toHaveBeenCalled();
+        if (phase === "prompt") noWrites(f);
+        expect(f.disk.get(qualified)).toBe(sibling);
+        expect(
+          [...f.disk].filter(([key]) => key.startsWith("/v/")).sort(),
+        ).toEqual([...before].filter(([key]) => key.startsWith("/v/")).sort());
+      }
+  },
+);
+test("a generated web identity must be proved and remain current through Create", async () => {
+  for (const when of ["initial", "confirmation", "stage"]) {
+    let active = when === "initial" ? "333" : "111";
+    const f = accountFixture(() => active);
+    f.fields.url = webOwner("users", "111");
+    f.disk.set(layout, "[Web]({{url}})\n\n" + f.disk.get(layout));
+    const before = new Map(f.disk);
+    if (when === "confirmation")
+      f.z.Prompt.confirm.mockImplementationOnce(() => {
+        active = "333";
+        return 0;
+      });
+    if (when === "stage") {
+      const write = f.io.writeUTF8.getMockImplementation()!;
+      f.io.writeUTF8.mockImplementation(async (p, s) => {
+        await write(p, s);
+        if (p.includes(".zon-tmp-")) active = "333";
+      });
+    }
+    await expect(f.run("create")).rejects.toThrow();
+    expect(f.io.move).not.toHaveBeenCalled();
+    expect(f.disk).toEqual(before);
+    expect(f.z.Prompt.confirm).toHaveBeenCalledTimes(
+      when === "initial" ? 0 : 1,
+    );
+    if (when !== "stage") noWrites(f);
+  }
+});
+test("numeric evidence remains scoped even for equivalent keys in mixed libraries", async () => {
+  for (const [scope, source] of [
+    [
+      "unknown",
+      webOwner("users", "111").replace("www.zotero.org", "example.org"),
+    ],
+    ["group", webOwner("groups", "111")],
+    ["other user", webOwner("users", "333")],
+    [
+      "mixed",
+      webOwner("users", "111") + ")\n\n[other](" + webOwner("groups", "111"),
+    ],
+    ["different key", webOwner("users", "111", "AB123457")],
+    ["partial key", webOwner("users", "111") + ".extra"],
+    ["relative authority", webOwner("users", "333").replace("https:", "")],
+  ]) {
+    const f = accountFixture(
+      () => 111,
+      false,
+      fixture(),
+      "/items/([A-Z0-9]{8})",
+    );
+    f.disk.set(
+      qualified,
+      identityFile(openLink + "\n\n[Web](" + source + ")", "Initial"),
+    );
+    await expect(f.run("open"), scope).rejects.toThrow();
+    noWrites(f);
+  }
+});
+
+test("bare group URLs after a qualified callout retain both the group ID and library type", async () => {
+  const large = "9007199254740993123456789";
+  for (const [group, owner, active, allowed] of [
+    [false, "222", "111", false],
+    [false, "222", "222", false],
+    [false, "333", "222", false],
+    ["222", "333", "222", false],
+    ["222", "222", undefined, true],
+    [large, large, undefined, true],
+    [large, large.slice(0, -1) + "8", undefined, false],
+  ] as const) {
+    const f = accountFixture(() => active, !!group);
+    if (group)
+      Object.assign(f.z.Libraries, {
+        get: () => ({ libraryType: "group", groupID: group }),
+      });
+    const direct = group
+      ? openLink.replace("library", "groups/" + group)
+      : openLink;
+    f.disk.set(
+      qualified,
+      identityFile(quotedHeader(direct) + webOwner("groups", owner), "Initial"),
+    );
+    if (allowed) expect(await f.run("check")).toContain("Verified");
+    else await expect(f.run("check")).rejects.toThrow();
+    noWrites(f);
+  }
+});
