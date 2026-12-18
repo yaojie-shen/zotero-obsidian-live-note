@@ -69,6 +69,10 @@ At 320 and 490 px, compare light and dark native bullet lists and blockquotes wi
 
 Type each task state, including the straight quote, with Markdown shortcuts on and off. Complete `[*] Read *now` with another star. Check the state, emphasis and one undo. Apply bold to a whole marker and title, search for `info` in a title-only callout, and verify a nested task under a numbered row. Start a folded quote and enter a body with both Enter and Shift+Enter. Navigate to hidden text by arrow and search, collapse over a selection and disable the add-on while a chevron has focus. Verify native copy serialization, citation actions and highlight actions in a callout. In a paragraph select only A in `\$x$Arest` and type a period. Repeat with formatted text. Compare Enter in a heading and a list item ending with the same escaped pair.
 
+### Empty task caret
+
+In a narrow library and PDF note, use native key input to type `- [l]`. Pause at the closing bracket and again after Space for at least one full caret blink cycle. Compare Gecko’s caret rectangle and captures with drawing the native caret enabled and disabled. The caret should blink at full text height at the body edge, beside the red icon. Record focus, DOM range, ProseMirror selection and paragraph position. Repeat for all states, nested items, an ordinary bullet, light and dark themes, and with task rendering toggled. Try immediate English and IME input, two wiki completions, Escape, arrows, Backspace, Enter, undo and redo. Save and restart. Check for extra characters in stored text and exported Markdown.
+
 ### First-paint regression
 
 Open a native child note containing `<a href="Baseline Methods">baselines</a>` and a literal `[[Baseline Methods|baselines]]` with one matching Markdown file in the vault.

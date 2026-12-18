@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { calloutMarker, taskMarker } from "../src/core/markers";
 import { calloutStyle, presentation } from "../src/native/presentation";
@@ -334,5 +335,45 @@ test.each([
     expect(
       draw([marker, " Text", "strong"], "listItem", "orderedList").spans,
     ).toEqual([]);
+  },
+);
+
+// Domino cannot paint a caret. Pin the layout contract here and use the
+// native blink-cycle check in DEVELOPING.md to verify the actual pixels.
+test("empty task source keeps a normal-height native caret at the body edge", () => {
+  const css = readFileSync("addon/chrome/content/native.css", "utf8");
+  const rule = /\.olv-task > p:first-child \.olv-marker\s*\{([^}]*)\}/.exec(
+    css,
+  )?.[1];
+  // Composition can temporarily retain a marker span in a plain row.
+  expect(css).not.toMatch(/\.primary-editor \.olv-marker\s*\{/);
+  expect(css).toContain(".olv-wiki + .olv-syntax[data-start],");
+  expect(rule).toContain("font-size: inherit");
+  expect(rule).toContain("inline-size: 0");
+  expect(rule).toContain("display: inline-flex");
+  expect(rule).toContain("justify-content: flex-end");
+  expect(rule).toContain("white-space: pre");
+  expect(rule).toContain("caret-color: var(--olv-accent)");
+});
+test.each(states)(
+  "empty task [%s] uses only its real text and icon",
+  (state) => {
+    const draw = decorations();
+    for (const tail of ["", " "]) {
+      const text = "[" + state + "]" + tail;
+      const { spans, nodeAt } = draw(text, "listItem", "bulletList");
+      expect(spans[1]).toMatchObject({
+        from: 2,
+        to: 2 + text.length,
+        attrs: { class: "olv-marker" },
+      });
+      expect(
+        spans.filter((s) => s.button).map((s) => s.button.className),
+      ).toEqual(["olv-task-icon"]);
+      expect(nodeAt().firstChild.firstChild.text).toBe(text);
+      expect(toMarkdown("<ul><li>" + text + "</li></ul>")).toBe(
+        "-   [" + state + "]",
+      );
+    }
   },
 );
