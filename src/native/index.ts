@@ -261,11 +261,13 @@ export function mount(
     )
       ? bindReading(d, files, enabled, log)
       : () => {};
-    const unbind = ["slash", "markdown", "latex", "links", "papers"].some(
+    const shortcuts = ["slash", "markdown", "latex", "links", "papers"].some(
       enabled,
-    )
-      ? bindInput(d, files, enabled, () => suite, log)
-      : () => {};
+    );
+    const unbind =
+      shortcuts || enabled("checkboxes") || enabled("callouts")
+        ? bindInput(d, files, enabled, () => suite, log, shortcuts)
+        : () => {};
     const unbindCallouts = enabled("callouts")
       ? bindCalloutInput(d, log)
       : () => {};

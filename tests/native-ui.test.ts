@@ -1225,3 +1225,16 @@ test("a plain quote choice identifies a marker that would hide literal text", as
   expect(wouldBeCallout(paragraph("ordinary"))).toBe(false);
   expect(wouldBeCallout(paragraph("[!tip]Literal"))).toBe(false);
 });
+
+test.each(["Plain ", "[b]word ", "[z] Text ", "[b] "])(
+  "ordinary non-bullet links remain native after %j",
+  (prefix) => {
+    const e = liveInput();
+    e.setText(prefix + "[paper](https://example.org");
+    expect(e.emit("beforeinput", { inputType: "insertText", data: ")" })).toBe(
+      false,
+    );
+    expect(e.view.dispatch).not.toHaveBeenCalled();
+    e.unbind();
+  },
+);

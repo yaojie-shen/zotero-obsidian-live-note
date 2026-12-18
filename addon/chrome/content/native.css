@@ -366,6 +366,7 @@ html.olv-style #editor-container .editor .editor-core {
 }
 /* The right edge of the invisible source is the real caret position.
    Keep normal text height for titles, empty tasks and completed links. */
+.primary-editor .olv-callout .olv-math-syntax,
 :where(.olv-task, .olv-callout) .olv-wiki + .olv-syntax[data-start],
 .primary-editor .olv-title .olv-marker,
 .primary-editor .olv-task > p:first-child .olv-marker {

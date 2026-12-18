@@ -85,16 +85,33 @@ export function completionPrefix({ parent, parentOffset }: any) {
 
 // Only unmatched source delimiters suppress completion. Native content,
 // completed wikilinks and escaped characters do not supply delimiters.
-export function inInlineSource(before: string) {
+function sourceContext(before: string) {
   const line = before.split(/[\n\0\uFFFC]/).at(-1)!;
-  let open = "";
-  for (const [token] of line.matchAll(/\\.|\[\[[^\[\]]*\]\]|`+|\$\$?/g)) {
+  let open = "",
+    plain = 0;
+  for (const { 0: token, index } of line.matchAll(
+    /\\.|\[\[[^\[\]]*\]\]|`+|\$\$?/g,
+  )) {
     if (open) {
       // Inside a single-dollar span, $$ closes it and opens the next.
-      if (token === open) open = "";
+      if (token === open) {
+        open = "";
+        plain = index + token.length;
+      }
     } else if (token.startsWith("`") || token.startsWith("$")) open = token;
   }
-  return !!open;
+  return { open, line, plain };
+}
+
+export function inInlineSource(before: string) {
+  return !!sourceContext(before).open;
+}
+
+// A closing emphasis marker may only pair with an opener in the prose
+// after the last formula. Leave the pending backtick for its own shortcut.
+export function markdownTail(before: string) {
+  const { open, line, plain } = sourceContext(before);
+  return open.startsWith("$") ? "" : line.slice(plain);
 }
 
 export function slashBoundary(before: string, hardBreak: boolean) {

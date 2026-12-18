@@ -377,3 +377,44 @@ test.each(states)(
     }
   },
 );
+
+test("raw callout math and cleared titles use the native full-height caret rule", () => {
+  const css = readFileSync("addon/chrome/content/native.css", "utf8");
+  const group = css
+    .split("display: inline-flex;")
+    .find((_, i, a) => a[i + 1]?.trimStart().startsWith("inline-size: 0;"));
+  expect(group?.slice(group.lastIndexOf("}"))).toContain(
+    ".olv-title .olv-marker",
+  );
+  expect(group?.slice(group.lastIndexOf("}"))).toContain(".olv-math-syntax");
+  const text = "[!tip] $h_{seg}$";
+  const { spans } = decorations()(text);
+  expect(
+    spans.find((x) => x.to === text.length + 2 && x.from === text.length + 1)
+      ?.attrs.class,
+  ).toContain("olv-math-syntax");
+});
+
+test("the empty title label follows its real source to keep a range deletion collapsed", () => {
+  const text = "[!tip]- ";
+  const { spans } = decorations()(text);
+  expect(spans.find((s) => s.button?.className === "olv-label")?.pos).toBe(
+    2 + text.length,
+  );
+});
+
+test("raw math source offsets distinguish composition runs without restyling wiki syntax", () => {
+  const text = "[!info] $f$ and $h_{seg}$";
+  const { spans } = decorations()(text);
+  const runs = spans.filter((s) => s.attrs?.class === "olv-math-syntax");
+  expect(runs.map((r) => text.slice(r.from - 2, r.to - 2))).toEqual([
+    "$",
+    "$",
+    "$",
+    "_{",
+    "}",
+    "$",
+  ]);
+  for (const run of runs)
+    expect(run.attrs["data-olv-offset"]).toBe(String(run.from));
+});

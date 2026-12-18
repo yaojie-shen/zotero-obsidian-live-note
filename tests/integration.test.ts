@@ -3050,3 +3050,11 @@ test("unwrapping ambiguous marker prose preserves literal brackets on export", (
     toMarkdown("<blockquote><p>[!note]</p><p>[!tip] Literal</p></blockquote>"),
   ).toContain("> \\[!tip\\] Literal");
 });
+
+test("repeated subscripts, literal code dollars and narrow marker links survive export", () => {
+  const html =
+    '<p><span class="math">$x_i+y_j$</span> <span class="math">$a_{i}+b_{j}$</span> <code>\\$x$</code></p><ul><li>[b] <strong>Read</strong> <a href="https://example.org">paper</a></li></ul><blockquote><p>[!tip] Read <a href="https://example.org">paper</a></p></blockquote>';
+  expect(toMarkdown(html)).toBe(
+    "$x_i+y_j$ $a_{i}+b_{j}$ `\\$x$`\n\n-   [b] **Read** [paper](https://example.org)\n\n> [!tip] Read [paper](https://example.org)",
+  );
+});
