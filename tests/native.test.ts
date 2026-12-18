@@ -276,3 +276,78 @@ test("code and YAML examples do not establish identity", () => {
       .fallback,
   ).toBe(true);
 });
+
+test.each(["> ", "  > ", ">> ", "> > ", ">   > ", "   > > > "])(
+  "qualified links in quoted headers %j retain their library",
+  (prefix) => {
+    const personal = entry(
+      "actual",
+      prefix + "[!info] Source\n" + prefix + ref(),
+    );
+    const group = entry("@paper", prefix + ref("groups/42"));
+    expect(choose([personal, group], identity, "paper").path).toBe(
+      personal.path,
+    );
+    expect(choose([personal, group], "groups/42/ABCD1234", "other").path).toBe(
+      group.path,
+    );
+    expect(() => choose([group], identity, "paper")).toThrow();
+  },
+);
+test.each(["~~~", "\x60\x60\x60"])(
+  "fence closers stay in the same container (%s)",
+  (fence) => {
+    const real = entry("@paper");
+    for (const body of [
+      fence + "\n> " + fence + "\n" + ref() + "\n" + fence,
+      "> " + fence + "\n> > " + fence + "\n> " + ref() + "\n> " + fence,
+      "> " + fence + "\n" + fence + "\n" + ref() + "\n" + fence,
+      "> > " + fence + "\n> > " + ref() + "\n> > " + fence,
+      ">     " + ref(),
+      "> \x60" + ref() + "\x60",
+      "> <code>" + ref() + "</code>",
+    ]) {
+      expect(
+        choose([entry("example", body), real], identity, "paper").path,
+      ).toBe(real.path);
+    }
+    for (const body of [
+      "> " +
+        fence +
+        "\n> " +
+        ref("groups/42") +
+        "\n> " +
+        fence +
+        "\n> " +
+        ref(),
+      "> > " + fence + "\n> > " + ref("groups/42") + "\n> " + ref(),
+      "> " + fence + "\n> " + ref("groups/42") + "\n\n" + ref(),
+      "    " + fence + "\n\n" + ref(),
+    ])
+      expect(
+        choose([entry("actual", body), real], identity, "paper").path,
+      ).toBe("/v/actual.md");
+  },
+);
+test("conflicting or malformed callout identities cannot authorize fallback", () => {
+  for (const text of [
+    "> " + ref() + "\n> " + ref("groups/42"),
+    "> " + ref() + "\n> [Other](zotero://select/groups/42/items/ABCD1234)",
+    "> [Open in Zotero](zotero://select/library/items/BAD)",
+    "> [Reference](zotero://select/groups/42/items/ABCD1234)",
+  ])
+    expect(() => choose([entry("@paper", text)], identity, "paper")).toThrow();
+});
+
+test("multiline examples cannot promote a quoted link to a real identity", () => {
+  for (const example of [
+    "<!--\n> " + ref() + "\n-->",
+    "<pre>\n> " + ref() + "\n</pre>",
+    "<code>\n> " + ref() + "\n</code>",
+  ]) {
+    const real = entry("@paper");
+    expect(
+      choose([entry("example", example), real], identity, "paper").path,
+    ).toBe(real.path);
+  }
+});

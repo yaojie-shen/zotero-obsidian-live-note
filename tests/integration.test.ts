@@ -1257,3 +1257,403 @@ test("reconciliation requires a changed area, not newline changes or identical c
   await f.run("save");
   expect(baseline(f).children).toEqual(["NOTE"]);
 });
+
+function coldCopy(f: Setup, group = false) {
+  const g = fixture(group);
+  g.disk.clear();
+  for (const [k, v] of f.disk) g.disk.set(k, v);
+  for (const id of [1, 2, 3]) Object.assign(g.children[id]!, f.children[id]);
+  Object.assign(g.fields, f.fields);
+  return g;
+}
+const quotedHeader = (s: string) => "> [!info] Source\n> > " + s + "\n\n";
+const otherLink = openLink.replace(
+  "library/items/AB123456",
+  "groups/222/items/ZX987654",
+);
+const named = "/v/@paper.md",
+  qualified = "/v/actual.md";
+test.each([true, false])(
+  "a conflicting callout cannot take a filename match, blank=%s",
+  async (blank) => {
+    const f = fixture();
+    Object.assign(f.children[2]!, { deleted: true });
+    child(f, blank ? "<p><br></p>" : "<p>Shared</p>");
+    const gap =
+      "%% begin alpha %%%% end alpha %%" +
+      (blank ? "" : "Shared\n\n") +
+      "%% begin omega %%%% end omega %%";
+    const other = quotedHeader(otherLink) + gap;
+    f.disk.set(named, other);
+    for (const action of [
+      "open",
+      "check",
+      "save",
+      "refresh",
+      "create",
+    ] as const)
+      await expect(f.run(action)).rejects.toThrow();
+    noWrites(f);
+    expect(f.z.launchURL).not.toHaveBeenCalled();
+    f.disk.set(qualified, quotedHeader(openLink) + gap);
+    expect(await f.run("check")).toContain("actual.md");
+    noWrites(f);
+    child(f, "<p>First edit</p>");
+    await f.run("save");
+    expect(f.io.move.mock.calls.map((row) => row[1])).toEqual([qualified]);
+    expect(f.disk.get(named)).toBe(other);
+    const g = coldCopy(f);
+    child(g, "<p>Second edit</p>");
+    await g.run("save");
+    expect(g.io.move.mock.calls.map((row) => row[1])).toEqual([qualified]);
+    expect(g.disk.get(qualified)).toContain("Second edit");
+    expect(g.disk.get(named)).toBe(other);
+  },
+);
+test("a group header outranks an unrelated personal filename even after a fresh scan", async () => {
+  const f = fixture(true);
+  child(f, "<p>Old</p>");
+  await f.run("create");
+  const raw = f.disk.get(path)!;
+  f.disk.delete(path);
+  const group = openLink.replace("library", "groups/222");
+  const personal = raw.replace(group, quotedHeader(openLink));
+  f.disk.set(named, personal);
+  f.disk.set(qualified, raw.replace(group, quotedHeader(group)));
+  resetWrites(f);
+  await f.run("check");
+  noWrites(f);
+  child(f, "<p>New</p>");
+  await f.run("save");
+  expect(f.disk.get(named)).toBe(personal);
+  expect(f.disk.get(qualified)).toContain("New");
+});
+test.each(["create", "refresh"] as const)(
+  "a callout arriving during %s confirmation cancels every write",
+  async (action) => {
+    const f = fixture();
+    if (action === "refresh") {
+      await f.run("create");
+      resetWrites(f);
+      f.fields.title = "New title";
+    }
+    const original = f.disk.get(path);
+    f.z.Prompt.confirm.mockImplementationOnce(() => {
+      f.disk.set(qualified, quotedHeader(openLink));
+      return 0;
+    });
+    await expect(f.run(action)).rejects.toThrow();
+    noWrites(f);
+    expect(f.disk.get(path)).toBe(original);
+    expect(f.disk.get(qualified)).toBe(quotedHeader(openLink));
+  },
+);
+test("an ambiguous qualified target cannot hide a duplicate under a different label", async () => {
+  const f = fixture();
+  f.disk.set(
+    qualified,
+    quotedHeader(openLink.replace("Open in Zotero", "Reference")),
+  );
+  await expect(f.run("create")).rejects.toThrow();
+  noWrites(f);
+});
+
+function profileFile(f: Setup) {
+  return [...f.disk.keys()].find(
+    (p) => p.startsWith("/profile/") && p.endsWith(".json"),
+  )!;
+}
+async function recreateFixture() {
+  const f = fixture();
+  filterFirst(f);
+  child(f, "<p>Another child</p>");
+  await f.run("create");
+  expect(baseline(f).children).toEqual(["SECOND"]);
+  f.disk.delete(path);
+  swapTags(f);
+  resetWrites(f);
+  return f;
+}
+test("a failed profile reservation cannot create Markdown under an old owner", async () => {
+  const f = await recreateFixture(),
+    state = profileFile(f);
+  const old = new Map(f.disk);
+  const write = f.io.writeUTF8.getMockImplementation()!;
+  f.io.writeUTF8.mockImplementation(async (p, s) => {
+    if (p === state) throw Error("reservation failed");
+    await write(p, s);
+  });
+  await expect(f.run("create")).rejects.toThrow("reservation failed");
+  expect(f.disk).toEqual(old);
+  expect(f.io.move).not.toHaveBeenCalled();
+  expect(f.io.copy).not.toHaveBeenCalled();
+  const g = coldCopy(f);
+  await g.run("create");
+  expect(baseline(g).children).toEqual(["NOTE"]);
+});
+test.each(["create", "save"] as const)(
+  "an interrupted %s cannot restore stale authority after the note moves",
+  async (action) => {
+    const f = await recreateFixture();
+    if (action === "save") {
+      await f.run("create");
+      child(f, "<p>New text</p>");
+      resetWrites(f);
+    }
+    const old = f.disk.get(path),
+      state = profileFile(f);
+    const write = f.io.writeUTF8.getMockImplementation()!;
+    f.io.writeUTF8.mockImplementation(async (p, s) => {
+      if (p === state && f.disk.get(path) !== old) throw Error("commit failed");
+      await write(p, s);
+    });
+    await expect(f.run(action)).rejects.toThrow("commit failed");
+    expect(f.io.move).toHaveBeenCalledOnce();
+    expect(f.disk.get(path)).toContain(
+      action === "save" ? "New text" : "Another child",
+    );
+    if (old)
+      expect(
+        [...f.disk].find(
+          ([p]) => p.startsWith("/profile/") && p.endsWith(".md"),
+        )?.[1],
+      ).toBe(old);
+    expect(baseline(f).pending).toBeTruthy();
+    expect(baseline(f).hash).toBeUndefined();
+    const g = coldCopy(f);
+    filterFirst(g);
+    Object.assign(g.children[2]!, {
+      getTags: () => [],
+      getNote: () => "<p>Former owner</p>",
+    });
+    const unchanged = new Map(g.disk);
+    for (const a of ["check", "save", "refresh"] as const)
+      await expect(g.run(a)).rejects.toThrow();
+    noWrites(g);
+    expect(g.disk).toEqual(unchanged);
+    const h = coldCopy(f);
+    await expect(h.run("save")).rejects.toThrow();
+    expect(await h.run("check")).toContain("Verified");
+    noWrites(h);
+    child(h, "<p>Recovered</p>");
+    await h.run("save");
+    expect(baseline(h).children).toEqual(["NOTE"]);
+    expect(baseline(h).pending).toBeUndefined();
+  },
+);
+test("an equal aggregate cannot silently gain another participating owner", async () => {
+  const f = fixture();
+  filterFirst(f);
+  child(f, "<p>Shared</p>");
+  Object.assign(f.children[2]!, {
+    getNote: () => "<p>Shared</p><p>Shared</p>",
+  });
+  await f.run("create");
+  resetWrites(f);
+  Object.assign(f.children[1]!, { getTags: () => [] });
+  Object.assign(f.children[2]!, { getNote: () => "<p>Shared</p>" });
+  for (const action of ["check", "save", "refresh"] as const)
+    await expect(f.run(action)).rejects.toThrow();
+  noWrites(f);
+  expect(baseline(f).children).toEqual(["SECOND"]);
+});
+
+test.each(["indented opener", "indented closer"])(
+  "list continuation %s cannot redirect first or cold Save",
+  async (style) => {
+    const f = fixture();
+    const { item } = mock();
+    const group = {
+      ...item,
+      id: 200,
+      key: "ZX987654",
+      libraryID: 2,
+      getField: (k: string) => (k === "citationKey" ? "other" : ""),
+    };
+    const libraries = [
+      { libraryID: 1, libraryType: "user" },
+      { libraryID: 2, libraryType: "group", groupID: 222 },
+    ];
+    function bind(g: Setup) {
+      Object.assign(g.z.Libraries, {
+        getAll: () => libraries,
+        get: (n: number) => libraries[n - 1],
+      });
+      Object.assign(g.children, { 100: item, 200: group });
+      Object.assign(g.z.Items, { getAll: async (n: number) => [n * 100] });
+    }
+    bind(f);
+    child(f, "<p>Shared</p>");
+    Object.assign(f.children[2]!, { deleted: true });
+    const gap =
+      "\n\n%% begin alpha %%%% end alpha %%Shared\n\n%% begin omega %%%% end omega %%";
+    const example =
+      style === "indented opener"
+        ? "- Example\n\n    ~~~md\n    " + openLink + "\n    ~~~"
+        : "- Example\n\n  ~~~md\n  Code\n    ~~~";
+    const wrong = example + "\n\n" + quotedHeader(otherLink) + gap;
+    f.disk.set(named, wrong);
+    const original = quotedHeader(openLink) + gap;
+    f.disk.set(qualified, original);
+    expect(await f.run("check")).toContain("actual.md");
+    noWrites(f);
+    child(f, "<p>First</p>");
+    await f.run("save");
+    expect(f.io.move.mock.calls.map((row) => row[1])).toEqual([qualified]);
+    expect(f.disk.get(named)).toBe(wrong);
+    const g = coldCopy(f);
+    bind(g);
+    child(g, "<p>Second</p>");
+    await g.run("save");
+    expect(g.io.move.mock.calls.map((row) => row[1])).toEqual([qualified]);
+    expect(g.disk.get(named)).toBe(wrong);
+    expect(g.disk.get(qualified)).toBe(original.replace("Shared", "Second"));
+    const single = fixture();
+    bind(single);
+    single.disk.set(named, wrong);
+    await expect(single.run("open")).rejects.toThrow();
+    expect(single.z.launchURL).not.toHaveBeenCalled();
+    noWrites(single);
+  },
+);
+
+test.each(["create", "save"] as const)(
+  "a failed %s move restores the exact prior state",
+  async (action) => {
+    const f = await recreateFixture();
+    if (action === "save") {
+      await f.run("create");
+      child(f, "<p>Changed</p>");
+      resetWrites(f);
+    }
+    const state = profileFile(f),
+      old = f.disk.get(state),
+      note = f.disk.get(path);
+    f.io.move.mockImplementationOnce(async () => {
+      expect(baseline(f).pending).toBeTruthy();
+      throw Error("move failed");
+    });
+    await expect(f.run(action)).rejects.toThrow("move failed");
+    expect(f.disk.get(state)).toBe(old);
+    expect(f.disk.get(path)).toBe(note);
+    expect([...f.disk.keys()].some((p) => p.includes(".zon-tmp-"))).toBe(false);
+    const next = coldCopy(f);
+    await next.run(action);
+    expect(baseline(next).children).toEqual(["NOTE"]);
+  },
+);
+
+test("an error reported after the move keeps the actual image, note and pending record", async () => {
+  const f = fixture();
+  const move = f.io.move.getMockImplementation()!;
+  f.io.move.mockImplementationOnce(async (from, to, opts) => {
+    await move(from, to, opts);
+    throw Error("late move error");
+  });
+  await expect(f.run("create")).rejects.toThrow();
+  expect(f.disk.get(path)).toContain("ANN12345.png");
+  expect(f.disk.get(picture)).toBe("image");
+  expect(baseline(f).pending).toBeTruthy();
+  const g = coldCopy(f);
+  await expect(g.run("save")).rejects.toThrow();
+  expect(await g.run("check")).toContain("Verified");
+  noWrites(g);
+});
+test("a competing state change at confirmation, staging or finalization is never overwritten", async () => {
+  for (const when of ["confirmation", "stage", "commit"]) {
+    const f = await recreateFixture(),
+      state = profileFile(f);
+    const competing = JSON.stringify({ pending: "other transaction" });
+    if (when === "confirmation")
+      f.z.Prompt.confirm.mockImplementationOnce(() => {
+        f.disk.set(state, competing);
+        return 0;
+      });
+    if (when === "stage") {
+      const write = f.io.writeUTF8.getMockImplementation()!;
+      f.io.writeUTF8.mockImplementation(async (p, s) => {
+        await write(p, s);
+        if (p.includes(".zon-tmp-")) f.disk.set(state, competing);
+      });
+    }
+    if (when === "commit") {
+      const move = f.io.move.getMockImplementation()!;
+      f.io.move.mockImplementationOnce(async (from, to, opts) => {
+        await move(from, to, opts);
+        f.disk.set(state, competing);
+      });
+    }
+    await expect(f.run("create")).rejects.toThrow();
+    if (when === "confirmation") noWrites(f);
+    expect(f.disk.has(path)).toBe(when === "commit");
+    expect(f.disk.get(state)).toBe(competing);
+    expect([...f.disk.keys()].some((p) => p.includes(".zon-tmp-"))).toBe(false);
+  }
+});
+test("an equal gap cannot transfer a paragraph between the same two keys", async () => {
+  const f = fixture();
+  child(f, "<p>A</p><p>B</p>");
+  Object.assign(f.children[2]!, { getNote: () => "<p>C</p>" });
+  await f.run("create");
+  const g = coldCopy(f);
+  child(g, "<p>A</p>");
+  Object.assign(g.children[2]!, { getNote: () => "<p>B</p><p>C</p>" });
+  for (const a of ["check", "save", "refresh"] as const)
+    await expect(g.run(a)).rejects.toThrow(/excluded/);
+  noWrites(g);
+});
+test("an unrelated creator during staging cannot reactivate a deleted note's state", async () => {
+  const f = await recreateFixture();
+  const write = f.io.writeUTF8.getMockImplementation()!;
+  f.io.writeUTF8.mockImplementation(async (p, s) => {
+    await write(p, s);
+    if (p.includes(".zon-tmp-")) f.disk.set(path, "competing note");
+  });
+  await expect(f.run("create")).rejects.toThrow();
+  expect(f.io.move).not.toHaveBeenCalled();
+  expect(f.disk.get(path)).toBe("competing note");
+  expect(baseline(f).pending).toBeTruthy();
+});
+
+test("a rejected redistribution cannot authorize a later edit in this session", async () => {
+  const f = fixture();
+  filterFirst(f);
+  child(f, "<p>Shared</p>");
+  Object.assign(f.children[2]!, {
+    getNote: () => "<p>Shared</p><p>Shared</p>",
+  });
+  await f.run("create");
+  resetWrites(f);
+  Object.assign(f.children[1]!, { getTags: () => [] });
+  Object.assign(f.children[2]!, { getNote: () => "<p>Shared</p>" });
+  await expect(f.run("check")).rejects.toThrow(/excluded/);
+  Object.assign(f.children[1]!, { getTags: () => [{ tag: "omit" }] });
+  await expect(f.run("save")).rejects.toThrow(/excluded/);
+  noWrites(f);
+  Object.assign(f.children[2]!, {
+    getNote: () => "<p>Shared</p><p>Shared</p>",
+  });
+  expect(await f.run("check")).toContain("Verified");
+  noWrites(f);
+  Object.assign(f.children[2]!, { getNote: () => "<p>Revised</p>" });
+  await f.run("save");
+  expect(f.disk.get(path)).toContain("Revised");
+});
+
+test("a pending write cannot recover by identical bytes under a different owner", async () => {
+  const f = await recreateFixture(),
+    state = profileFile(f);
+  const write = f.io.writeUTF8.getMockImplementation()!;
+  f.io.writeUTF8.mockImplementation(async (p, s) => {
+    if (p === state && f.disk.has(path)) throw Error("final write failed");
+    await write(p, s);
+  });
+  await expect(f.run("create")).rejects.toThrow("final write failed");
+  const g = coldCopy(f);
+  filterFirst(g);
+  Object.assign(g.children[2]!, { getTags: () => [] });
+  await expect(g.run("check")).rejects.toThrow();
+  await expect(g.run("save")).rejects.toThrow();
+  noWrites(g);
+  expect(baseline(g).pending).toBeTruthy();
+});

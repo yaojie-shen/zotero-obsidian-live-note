@@ -39,27 +39,69 @@ function list(x: unknown): string[] {
 }
 // Restrict identity to ordinary prose. Mask whole examples rather than
 // joining the fragments on either side into a new, synthetic link.
-export function prose(body: string) {
+export function prose(body: string, includeQuotes = true) {
   let fence = "",
     span = "";
+  // Quotes require another > on each line. A list continues at the
+  // content column of its marker, including across blank lines.
+  const containers: ("quote" | number)[] = [];
   return body
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .map((line) => {
-      const block =
-        /^(?:[ \t]*>)*[ \t]*(?:[-+*] +|\d+[.)] +)?(~{3,}|\x60{3,})(.*)$/.exec(
-          line,
-        );
+    .map((raw) => {
+      let column = 0;
+      let line = raw.includes("\t")
+        ? raw
+            .split("\t")
+            .map((part, index, parts) => {
+              if (index === parts.length - 1) return part;
+              column += part.length;
+              const spaces = 4 - (column % 4);
+              column += spaces;
+              return part + " ".repeat(spaces);
+            })
+            .join("")
+        : raw;
+      for (const [i, container] of containers.entries()) {
+        if (container === "quote") {
+          if (/^ {0,3}>/.test(line)) {
+            line = line.replace(/^ {0,3}> ?/, "");
+            continue;
+          }
+        } else if (!line.trim() || line.startsWith(" ".repeat(container))) {
+          line = line.slice(container);
+          continue;
+        }
+        // Leaving a Markdown container ends its fence implicitly.
+        containers.length = i;
+        fence = span = "";
+        break;
+      }
+      // Only the opener's own container can close it. A deeper quote
+      // inside an example is literal content, never a closing delimiter.
       if (fence) {
-        const close = /^ {0,3}(~{3,}|\x60{3,})[ \t]*$/.exec(line);
+        const close = /^ {0,3}(~{3,}|\x60{3,}) *$/.exec(line);
         if (close?.[1].startsWith(fence)) fence = "";
         return "";
       }
+      if (!line.trim() && span.startsWith("\x60")) span = "";
+      // Prefixes in multiline code or HTML examples are literal text.
+      while (!span) {
+        const prefix =
+          /^ {0,3}(?:> ?|(?:[-+*]|\d{1,9}[.)])(?: {1,4}(?=\S|$)| ))/.exec(
+            line,
+          )?.[0];
+        if (!prefix) break;
+        containers.push(prefix.includes(">") ? "quote" : prefix.length);
+        line = line.slice(prefix.length);
+      }
+      if (!includeQuotes && containers.includes("quote")) return "";
+      if (!span && line.startsWith("    ")) return "";
+      const block = /^ {0,3}(~{3,}|\x60{3,})/.exec(line);
       if (!span && block) {
         fence = block[1];
         return "";
       }
-      if (!span && /^(?: {4}| *\t| {0,3}>)/.test(line)) return "";
       const tokens = /\\.|<!--|-->|<\/?(?:code|pre)\b[^>]*>|\x60+/gi;
       let result = "",
         start = 0;
@@ -102,7 +144,7 @@ export function record(c: Config, path: string, text: string) {
   const header = visible.split(/%% begin .+? %%/i, 1)[0];
   const links = Array.from(
     header.matchAll(
-      /\[open in zotero\]\(zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})\)/gi,
+      /(?<!!)\[open in zotero\]\(zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})\)/gi,
     ),
     (m) => m[1] + "/" + m[2],
   );
@@ -110,10 +152,20 @@ export function record(c: Config, path: string, text: string) {
     c.strategy === "zotitemkey" && !labels.length
       ? Array.from(header.matchAll(c.zot), (m) => m[1])
       : [];
-  const ambiguousURI =
-    !labels.length &&
-    /zotero:\/\/select\//i.test(header) &&
-    (!legacy.length || /zotero:\/\/select\/groups\//i.test(header));
+  const references = Array.from(
+    header.matchAll(
+      /zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})/gi,
+    ),
+    (m) => m[1].toLowerCase() + "/" + m[2].toUpperCase(),
+  );
+  const uriCount = header.match(/zotero:\/\/select\//gi)?.length || 0;
+  const ambiguousURI = labels.length
+    ? uriCount !== links.length ||
+      references.some((ref) => !links.includes(ref))
+    : !!uriCount &&
+      (uriCount !== 1 ||
+        !legacy.length ||
+        /zotero:\/\/select\/groups\//i.test(header));
   const title = list(props.title)[0] || "";
   const aliases = list(props.aliases ?? props.alias);
   const paper =
@@ -125,10 +177,12 @@ export function record(c: Config, path: string, text: string) {
     path,
     eligible:
       !!match ||
-      (!c.customFilter && !!(links.length || values.length || legacy.length)),
+      (!c.customFilter &&
+        !!(references.length || values.length || legacy.length)),
     explicit,
     ambiguousKey,
     ambiguousURI,
+    references,
     keys,
     links,
     labels: labels.length,
@@ -153,6 +207,10 @@ export type Reference = Pick<Entry, "path" | "rel" | "name">;
 export class NoMatch extends Error {}
 export function choose(entries: Entry[], identity: string, cite: string) {
   entries = entries.filter((e) => e.eligible);
+  // A visible but malformed reference to this item is evidence of a
+  // possible duplicate, even if its filename cannot supply a citation key.
+  if (entries.some((e) => e.references.includes(identity) && e.ambiguousURI))
+    throw Error(msg("Check Open in Zotero, library and citation key."));
   const exact = entries.filter((e) => e.links.includes(identity));
   const candidates = exact.length
     ? exact

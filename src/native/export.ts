@@ -46,7 +46,7 @@ export function region(text: string) {
         "Check the template frontmatter and protected blocks against the existing note.",
       ),
     );
-  const visible = prose(body);
+  const visible = prose(body, false);
   const positions = markers.map((s) => text.indexOf(s));
   if (
     names.length !== 2 ||
@@ -74,9 +74,12 @@ type Base = {
   children: string[];
   blank?: string[];
   normalizedHash?: string;
+  ownership?: string;
   recipe?: string;
   imageRecipe?: string;
 };
+type Pending = { pending: string; fileHash: string; proposed?: Base };
+type Comparison = { raw: string | undefined; base: Base; conflict?: boolean };
 const normalizeArea = (s: string) =>
   s.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
 function lostOwner(base: Base, children: string[], blank: string[]) {
@@ -130,7 +133,7 @@ export interface Disk extends CatalogIO {
   writeUTF8(
     path: string,
     text: string,
-    options: { mode: "create"; flush: true } | { tmpPath: string },
+    options: { mode: "create"; flush: true } | { tmpPath: string; flush: true },
   ): Promise<unknown>;
   makeDirectory(
     path: string,
@@ -280,9 +283,9 @@ type Inputs = {
 export type Command = "open" | "create" | "refresh";
 // Read-only checks must not create profile files. Retain their comparisons
 // across editor instances sharing the same disk, until a write supersedes them.
-const comparisons = new WeakMap<Disk, Map<string, Base>>();
+const comparisons = new WeakMap<Disk, Map<string, Comparison>>();
 export function exporter({ z, io, win, catalog, render }: Inputs) {
-  const memory = comparisons.get(io) ?? new Map<string, Base>();
+  const memory = comparisons.get(io) ?? new Map<string, Comparison>();
   comparisons.set(io, memory);
   const dir = z.Profile.dir + "/obsidian-live";
   const digest = async (value: string | Uint8Array) => {
@@ -421,6 +424,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       destinations,
       data,
       childrenCurrent,
+      contributions,
     } = await prepareImport({
       z,
       win,
@@ -471,28 +475,67 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       "-" +
       (await digest(JSON.stringify([root, file, id])));
     const state = dir + "/" + key + ".json";
-    if (catalog.symlink(dir) || catalog.symlink(state))
-      throw Error("Unsafe backup path.");
+    const ownership = await digest(JSON.stringify(contributions));
+    const readState = async () => {
+      if (catalog.symlink(dir) || catalog.symlink(state))
+        throw Error("Unsafe backup path.");
+      if (!(await io.exists(state))) return undefined;
+      if ((await io.stat(state)).type !== "regular") throw changed();
+      return io.readUTF8(state);
+    };
+    const initialState = await readState();
+    const stored: Base | Pending | undefined =
+      initialState === undefined ? undefined : JSON.parse(initialState);
+    const cached = memory.get(key);
+    if (cached && cached.raw !== initialState) {
+      memory.delete(key);
+      throw changed();
+    }
+    if (cached?.conflict && !create && action !== "check")
+      throw Error(msg("Child removed, moved or excluded."));
+    const interrupted = stored && "pending" in stored ? stored : undefined;
     let base: Base | undefined =
-      memory.get(key) ??
-      ((await io.exists(state))
-        ? JSON.parse(await io.readUTF8(state))
-        : undefined);
+      cached?.base ?? (stored && !("pending" in stored) ? stored : undefined);
+    if (interrupted && !create && !cached) {
+      // Only a fresh comparison of the exact completed note and intended
+      // contributions can recover an interrupted profile write.
+      if (
+        action !== "check" ||
+        !initial ||
+        interrupted.fileHash !== (await digest(initial)) ||
+        interrupted.proposed?.ownership !== ownership
+      )
+        throw changed();
+      base = interrupted.proposed;
+    }
     // Equal text does not prove that the same child produced it. Guard
     // ownership before preview, recipe checks or any baseline replacement.
     // A read-only recheck may recognize a deliberately reconciled area.
     if (action === "refresh" && blank.length && !base)
       throw Error(msg("Empty child note. Restore its content."));
-    if (base && text !== undefined && lostOwner(base, keys, blank)) {
-      const area = normalizeArea(region(text).body);
-      if (
-        action !== "check" ||
-        !base.normalizedHash ||
-        base.normalizedHash === (await digest(area)) ||
-        area !== normalizeArea(region(rendered).body)
-      )
-        throw Error(msg("Child removed, moved or excluded."));
-      base = undefined;
+    if (base && text !== undefined) {
+      const sameArea =
+        normalizeArea(region(text).body) ===
+        normalizeArea(region(rendered).body);
+      const differentSplit =
+        sameArea &&
+        (keys.length !== base.children.length ||
+          (base.ownership !== undefined && base.ownership !== ownership));
+      if (lostOwner(base, keys, blank) || differentSplit) {
+        // Keep the old evidence, never the proposed split. A rejected
+        // comparison requires a new successful check in this session.
+        if (differentSplit)
+          memory.set(key, { raw: initialState, base, conflict: true });
+        const area = normalizeArea(region(text).body);
+        if (
+          action !== "check" ||
+          !base.normalizedHash ||
+          base.normalizedHash === (await digest(area)) ||
+          area !== normalizeArea(region(rendered).body)
+        )
+          throw Error(msg("Child removed, moved or excluded."));
+        base = undefined;
+      }
     }
     // Bind automatic authority to the exact rendering recipe. A legacy
     // state or a changed layout can be reverified by equality only.
@@ -546,7 +589,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       if (!result.trim())
         throw Error(msg("Empty or inconsistent template output."));
     } else {
-      preview?.(region(rendered).body);
+      if (!interrupted) preview?.(region(rendered).body);
       result = plan(
         text!,
         rendered,
@@ -573,6 +616,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       verified = {
         hash: await digest(body),
         children: keys,
+        ownership,
         blank,
         normalizedHash: await digest(normalizeArea(body)),
         recipe: await recipeFor(output),
@@ -597,7 +641,15 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     if (!current()) return "";
     if (result === text) {
       if (copies.size) throw Error(msg("Restore missing vault images."));
-      if (verified) memory.set(key, verified);
+      if ((await readState()) !== initialState) throw changed();
+      if (
+        interrupted &&
+        !cached &&
+        (verified?.recipe !== interrupted.proposed?.recipe ||
+          verified?.imageRecipe !== interrupted.proposed?.imageRecipe)
+      )
+        throw changed();
+      if (verified) memory.set(key, { raw: initialState, base: verified });
       return (
         (manual ? msg("Already up to date · ") : msg("Verified · ")) +
         file.split("/").pop()
@@ -622,7 +674,30 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       if (accepted !== 0 || !current()) return "";
     }
     const original = initial && (await digest(initial));
-    const check = async () => {
+    const fileHash = await digest(result);
+    const reservation =
+      verified || initialState !== undefined
+        ? JSON.stringify({
+            pending: win.crypto.randomUUID(),
+            fileHash,
+            proposed: verified,
+          })
+        : undefined;
+    async function updateState(
+      expected: string | undefined,
+      next: string | undefined,
+    ) {
+      if ((await readState()) !== expected) throw changed();
+      if (next === undefined) await io.remove(state);
+      else {
+        const tmpPath = state + "." + win.crypto.randomUUID();
+        if (catalog.symlink(tmpPath) || (await io.exists(tmpPath)))
+          throw changed();
+        await io.writeUTF8(state, next, { tmpPath, flush: true });
+      }
+      if ((await readState()) !== next) throw changed();
+    }
+    const check = async (expectedState: string | undefined) => {
       if (!current()) throw Error(msg("Export cancelled."));
       const latest = await loadFormat(io, path);
       if (
@@ -659,6 +734,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         )
           throw changed();
       }
+      if ((await readState()) !== expectedState) throw changed();
       const target = safePath(root, file, catalog.symlink);
       if (
         !current() ||
@@ -669,7 +745,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       )
         throw Error(msg("File or editor changed. Review and retry."));
     };
-    await check();
+    await check(initialState);
     if (!current()) throw Error(msg("Export cancelled."));
     if (!childrenCurrent()) throw changed();
     if (initial) {
@@ -681,17 +757,23 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         await io.write(backup, initial, { mode: "create", flush: true });
       if ((await digest(await io.read(backup))) !== original)
         throw Error(msg("Backup verification failed."));
-    } else {
-      await io.makeDirectory(file.slice(0, file.lastIndexOf("/")), {
-        createAncestors: true,
-        ignoreExisting: true,
-      });
+    } else if (reservation) {
+      await io.makeDirectory(dir, { ignoreExisting: true });
     }
     const temp = file + ".zon-tmp-" + win.crypto.randomUUID();
     const created = new Map<string, string>();
     let moved = false,
+      attempted = false,
       staged = false;
     try {
+      // Replace superseded authorization with a verified pending record
+      // before writing the vault. A crash must never revive the old owner.
+      if (reservation) await updateState(initialState, reservation);
+      if (create)
+        await io.makeDirectory(file.slice(0, file.lastIndexOf("/")), {
+          createAncestors: true,
+          ignoreExisting: true,
+        });
       for (const [to, from] of copies) {
         await io.makeDirectory(
           safePath(root, to, catalog.symlink).slice(0, to.lastIndexOf("/")),
@@ -715,13 +797,15 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         flush: true,
       });
       staged = true;
-      await check();
+      await check(reservation);
       if (
         decode(await io.read(safePath(root, temp, catalog.symlink))) !== result
       )
         throw changed();
+      if ((await readState()) !== reservation) throw changed();
       if (!current()) throw Error(msg("Export cancelled."));
       if (!childrenCurrent()) throw changed();
+      attempted = true;
       await io.move(
         safePath(root, temp, catalog.symlink),
         safePath(root, file, catalog.symlink),
@@ -729,15 +813,15 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       );
       moved = true;
       if (create) catalog.invalidateLinks();
-      if (verified) {
-        memory.set(key, verified);
-        if (catalog.symlink(dir) || catalog.symlink(state))
-          throw Error("Unsafe backup path.");
-        if (create) await io.makeDirectory(dir, { ignoreExisting: true });
-        await io.writeUTF8(state, JSON.stringify(verified), {
-          tmpPath: state + "." + win.crypto.randomUUID(),
-        });
-        memory.delete(key);
+      memory.delete(key);
+      if (reservation) {
+        if (
+          (await digest(
+            await io.read(safePath(root, file, catalog.symlink)),
+          )) !== fileHash
+        )
+          throw changed();
+        await updateState(reservation, verified && JSON.stringify(verified));
       }
       return (
         (create ? msg("Created · ") : msg("Exported · ")) +
@@ -745,6 +829,14 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       );
     } finally {
       if (!moved) {
+        // A move may take effect and then report an error. Preserve the
+        // note, its images and the pending state if the result is present.
+        const target = safePath(root, file, catalog.symlink);
+        const now = (await io.exists(target))
+          ? await digest(await io.read(target))
+          : undefined;
+        if (now !== original) memory.delete(key);
+        if (attempted && now === fileHash) throw changed();
         if (
           staged &&
           (await io.exists(temp)) &&
@@ -762,6 +854,19 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
             )) === hash
           )
             await io.remove(safePath(root, dest, catalog.symlink));
+        // Roll back only our own reservation, and only when the exact
+        // original note (or the original absence) is still in place.
+        if (
+          reservation &&
+          now === original &&
+          (await readState()) === reservation &&
+          ((await io.exists(target))
+            ? await digest(
+                await io.read(safePath(root, target, catalog.symlink)),
+              )
+            : undefined) === original
+        )
+          await updateState(reservation, initialState);
       }
     }
   };
@@ -1041,6 +1146,7 @@ async function prepareImport({
   const keys = [];
   const blank: string[] = [];
   const sections = new Map<number, string>();
+  const contributions: { at: number; key: string; body: string }[] = [];
   let clean = marked;
   for (const n of data.notes) {
     const begin = token(n.id, false),
@@ -1055,7 +1161,13 @@ async function prepareImport({
       j !== area.lastIndexOf(end)
     )
       throw inconsistent();
-    sections.set(n.id, area.slice(i + begin.length, j));
+    const section = area.slice(i + begin.length, j);
+    sections.set(n.id, section);
+    contributions.push({
+      at: i,
+      key: n.key,
+      body: section.replaceAll(imageToken, ""),
+    });
     clean = clean.replace(begin, "").replace(end, "");
     if (!n.note) {
       if (!automatic)
@@ -1089,6 +1201,11 @@ async function prepareImport({
     copies,
     destinations,
     childrenCurrent,
+    // Keep the rendered split as well as the combined gap. Two children
+    // can trade paragraphs without changing a single byte in the file.
+    contributions: contributions
+      .sort((a, b) => a.at - b.at)
+      .map(({ key, body }) => [key, body]),
     keys,
     blank,
   };
