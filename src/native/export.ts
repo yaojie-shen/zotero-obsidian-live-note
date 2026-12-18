@@ -72,9 +72,19 @@ export function region(text: string) {
 type Base = {
   hash: string;
   children: string[];
+  blank?: string[];
+  normalizedHash?: string;
   recipe?: string;
   imageRecipe?: string;
 };
+const normalizeArea = (s: string) =>
+  s.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
+function lostOwner(base: Base, children: string[], blank: string[]) {
+  return base.children.some(
+    (k) =>
+      !children.includes(k) || (blank.includes(k) && !base.blank?.includes(k)),
+  );
+}
 export function plan(
   text: string,
   rendered: string,
@@ -82,25 +92,26 @@ export function plan(
   base: Base | undefined,
   children: string[],
   write: boolean,
+  blank: string[] = [],
 ) {
   const { names, before, body, after } = region(text);
   const proposed = region(rendered);
   if (names.some((name, i) => name !== proposed.names[i]))
     throw Error(msg("Check both protected block names and their order."));
   const next = proposed.body;
-  const norm = (s: string) =>
-    s.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
-  if (Boolean(children.length) !== Boolean(norm(next)))
+  if (base && lostOwner(base, children, blank))
+    throw Error(msg("Child removed, moved or excluded."));
+  const hasContent = children.length > blank.length;
+  if (hasContent !== Boolean(normalizeArea(next)))
     throw Error(msg("Empty or inconsistent template output."));
-  if (norm(next) === norm(body)) return text;
+  if (normalizeArea(next) === normalizeArea(body)) return text;
   if (!base || base.hash !== hash)
     throw Error(
       base
         ? msg("External edit in import area.")
         : msg("Import area differs. No verified baseline."),
     );
-  if (!children.length || base.children.some((k) => !children.includes(k)))
-    throw Error(msg("Child removed, moved or excluded."));
+  if (!hasContent) throw Error(msg("Child removed, moved or excluded."));
   if (!write) throw Error(msg("Changes pending the next native save."));
   return (
     before +
@@ -267,8 +278,12 @@ type Inputs = {
   render: (s: string) => string;
 };
 export type Command = "open" | "create" | "refresh";
+// Read-only checks must not create profile files. Retain their comparisons
+// across editor instances sharing the same disk, until a write supersedes them.
+const comparisons = new WeakMap<Disk, Map<string, Base>>();
 export function exporter({ z, io, win, catalog, render }: Inputs) {
-  const memory = new Map<string, Base>();
+  const memory = comparisons.get(io) ?? new Map<string, Base>();
+  comparisons.set(io, memory);
   const dir = z.Profile.dir + "/obsidian-live";
   const digest = async (value: string | Uint8Array) => {
     const bytes =
@@ -398,23 +413,29 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         throw markerError();
       }
     }
-    const { rendered, keys, copies, destinations, data, childrenCurrent } =
-      await prepareImport({
-        z,
-        win,
-        render,
-        io,
-        names,
-        parent,
-        cite,
-        root,
-        path,
-        fmt,
-        source,
-        allowBlank: action === "check" && !region(text!).body.trim(),
-        manual,
-        previous: text,
-      });
+    const {
+      rendered,
+      keys,
+      blank,
+      copies,
+      destinations,
+      data,
+      childrenCurrent,
+    } = await prepareImport({
+      z,
+      win,
+      render,
+      io,
+      names,
+      parent,
+      cite,
+      root,
+      path,
+      fmt,
+      source,
+      manual,
+      previous: text,
+    });
     let file = match?.path;
     if (!file) {
       const output = relativePath(
@@ -452,11 +473,27 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     const state = dir + "/" + key + ".json";
     if (catalog.symlink(dir) || catalog.symlink(state))
       throw Error("Unsafe backup path.");
-    const base: Base | undefined =
+    let base: Base | undefined =
       memory.get(key) ??
       ((await io.exists(state))
         ? JSON.parse(await io.readUTF8(state))
         : undefined);
+    // Equal text does not prove that the same child produced it. Guard
+    // ownership before preview, recipe checks or any baseline replacement.
+    // A read-only recheck may recognize a deliberately reconciled area.
+    if (action === "refresh" && blank.length && !base)
+      throw Error(msg("Empty child note. Restore its content."));
+    if (base && text !== undefined && lostOwner(base, keys, blank)) {
+      const area = normalizeArea(region(text).body);
+      if (
+        action !== "check" ||
+        !base.normalizedHash ||
+        base.normalizedHash === (await digest(area)) ||
+        area !== normalizeArea(region(rendered).body)
+      )
+        throw Error(msg("Child removed, moved or excluded."));
+      base = undefined;
+    }
     // Bind automatic authority to the exact rendering recipe. A legacy
     // state or a changed layout can be reverified by equality only.
     const recipeFor = (entry: ReturnType<typeof record>) => {
@@ -488,7 +525,15 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         throw markerError();
       // A previous successful export still protects against an edited import or a removed child.
       if (text !== undefined && base)
-        plan(text, rendered, await digest(region(text).body), base, keys, true);
+        plan(
+          text,
+          rendered,
+          await digest(region(text).body),
+          base,
+          keys,
+          true,
+          blank,
+        );
       try {
         result = fullNote(rendered, text);
       } catch {
@@ -514,6 +559,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
           : undefined,
         keys,
         action === "save",
+        blank,
       );
     }
     const output = record(c, file, result);
@@ -523,10 +569,12 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     const blocks = manual ? protectedBlocks(result) : undefined;
     if (!blocks || blocks.size === 2) {
       const body = region(result).body;
-      if (manual) plan(result, rendered, "", undefined, keys, false);
+      if (manual) plan(result, rendered, "", undefined, keys, false, blank);
       verified = {
         hash: await digest(body),
         children: keys,
+        blank,
+        normalizedHash: await digest(normalizeArea(body)),
         recipe: await recipeFor(output),
         imageRecipe,
       };
@@ -683,10 +731,13 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       if (create) catalog.invalidateLinks();
       if (verified) {
         memory.set(key, verified);
-        if (!create)
-          await io.writeUTF8(state, JSON.stringify(verified), {
-            tmpPath: state + "." + win.crypto.randomUUID(),
-          });
+        if (catalog.symlink(dir) || catalog.symlink(state))
+          throw Error("Unsafe backup path.");
+        if (create) await io.makeDirectory(dir, { ignoreExisting: true });
+        await io.writeUTF8(state, JSON.stringify(verified), {
+          tmpPath: state + "." + win.crypto.randomUUID(),
+        });
+        memory.delete(key);
       }
       return (
         (create ? msg("Created · ") : msg("Exported · ")) +
@@ -730,7 +781,6 @@ async function prepareImport({
   path,
   fmt,
   source,
-  allowBlank,
   manual,
   previous,
 }: Omit<Inputs, "catalog"> & {
@@ -741,7 +791,6 @@ async function prepareImport({
   path: (relative: string) => string;
   fmt: ExportFormat;
   source: string;
-  allowBlank: boolean;
   manual: boolean;
   previous?: string;
 }) {
@@ -935,9 +984,18 @@ async function prepareImport({
       if (link) a.replaceWith(wikiText(link));
     }
     const content = toMarkdown(fragment);
-    if (!content.trim() && allowBlank) continue;
-    if (!content.trim())
-      throw Error(msg("Empty child note. Restore its content."));
+    if (!content.trim()) {
+      // A genuinely empty paragraph can participate in a verified loop.
+      // Never classify dropped text or a missing embed as an empty child.
+      if (
+        fragment.textContent?.trim() ||
+        fragment.querySelector(
+          "img,iframe,object,svg,video,audio,[data-annotation]",
+        )
+      )
+        throw Error(msg("Empty child note. Restore its content."));
+      continue;
+    }
     n.note = content + "\n\n";
   }
   // Verify provenance, not substring equality. A second render tags each
@@ -950,13 +1008,15 @@ async function prepareImport({
     marker + (end ? "E" : "B") + id + ":";
   const notes = all.map((n) => ({
     ...n,
-    note:
-      n.note &&
-      n.note.replace(
-        /^(\s*)([\s\S]*?\S)(\s*)$/,
-        (_, left, body, right) =>
-          left + token(n.id, false) + body + token(n.id, true) + right,
-      ),
+    note: !included.has(n.id)
+      ? ""
+      : !n.note
+        ? token(n.id, false) + token(n.id, true)
+        : n.note.replace(
+            /^(\s*)([\s\S]*?\S)(\s*)$/,
+            (_, left, body, right) =>
+              left + token(n.id, false) + body + token(n.id, true) + right,
+          ),
   }));
   const imageToken = marker + "I:";
   const annotations = data.annotations.map((image) => ({
@@ -979,10 +1039,10 @@ async function prepareImport({
   )
     throw inconsistent();
   const keys = [];
+  const blank: string[] = [];
   const sections = new Map<number, string>();
   let clean = marked;
   for (const n of data.notes) {
-    if (!n.note) continue;
     const begin = token(n.id, false),
       end = token(n.id, true);
     const i = area.indexOf(begin),
@@ -990,13 +1050,18 @@ async function prepareImport({
     if (
       i < 0 ||
       j < i ||
-      !area.slice(i + begin.length, j).trim() ||
+      Boolean(area.slice(i + begin.length, j).trim()) !== Boolean(n.note) ||
       i !== area.lastIndexOf(begin) ||
       j !== area.lastIndexOf(end)
     )
       throw inconsistent();
     sections.set(n.id, area.slice(i + begin.length, j));
     clean = clean.replace(begin, "").replace(end, "");
+    if (!n.note) {
+      if (!automatic)
+        throw Error(msg("Empty child note. Restore its content."));
+      blank.push(n.key);
+    }
     keys.push(n.key);
   }
   // A coincidental filename in a different child or a saved block
@@ -1014,6 +1079,10 @@ async function prepareImport({
   }
   clean = clean.replaceAll(imageToken, "");
   if (clean !== rendered || clean.includes(marker)) throw inconsistent();
+  // A literal gap with no child output is a template error, even when
+  // there is an older baseline with different owners.
+  if (automatic && !sections.size && normalizeArea(region(rendered).body))
+    throw inconsistent();
   return {
     rendered,
     data,
@@ -1021,5 +1090,6 @@ async function prepareImport({
     destinations,
     childrenCurrent,
     keys,
+    blank,
   };
 }

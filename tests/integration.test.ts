@@ -1095,3 +1095,165 @@ test("a new file cannot claim a different item", async () => {
     noWrites(f);
   }
 });
+
+function reopened(f: Setup, preview = vi.fn()) {
+  const { item } = mock();
+  const execute = exporter({
+    io: f.io,
+    z: f.z,
+    render,
+    win: { document: createDocument(), TextEncoder, TextDecoder, crypto },
+    catalog: catalog(f.z, f.io),
+  });
+  return (action: "check" | "save" | "refresh") =>
+    execute(item, action, () => true, preview);
+}
+function swapTags(f: Setup) {
+  Object.assign(f.children[1]!, { getTags: () => [] });
+  Object.assign(f.children[2]!, { getTags: () => [{ tag: "omit" }] });
+}
+
+test.each(["check", "save"] as const)(
+  "identical text cannot switch owners on %s or after reopening",
+  async (action) => {
+    const f = fixture();
+    child(f, "<p>Another child</p>");
+    filterFirst(f);
+    await f.run("create");
+    const original = new Map(f.disk);
+    resetWrites(f);
+    swapTags(f);
+    await expect(f.run(action)).rejects.toThrow(/excluded/);
+    const preview = vi.fn();
+    const run = reopened(f, preview);
+    for (const a of ["check", "save", "refresh"] as const)
+      await expect(run(a)).rejects.toThrow(/excluded/);
+    child(f, "<p>Different text</p>");
+    await expect(f.run("save")).rejects.toThrow(/excluded/);
+    await expect(run("save")).rejects.toThrow(/excluded/);
+    expect(preview).not.toHaveBeenCalled();
+    expect(f.disk).toEqual(original);
+    noWrites(f);
+  },
+);
+test("a changed filter cannot silently replace verified ownership, even with equal prose", async () => {
+  const f = fixture();
+  filterFirst(f);
+  child(f, "<p>Another child</p>");
+  await f.run("create");
+  f.fields.title = "New title";
+  await f.run("refresh");
+  resetWrites(f);
+  f.disk.set(
+    layout,
+    f.disk.get(layout)!.replace("if not (n.tags", "if (n.tags"),
+  );
+  const preview = vi.fn(),
+    run = reopened(f, preview);
+  await expect(run("check")).rejects.toThrow(/excluded/);
+  child(f, "<p>Different text</p>");
+  await expect(run("save")).rejects.toThrow(/excluded/);
+  expect(preview).not.toHaveBeenCalled();
+  noWrites(f);
+});
+test("first text in a selected blank alongside a sibling needs no manual rewrite", async () => {
+  const f = fixture();
+  child(f, "<p><br></p>");
+  f.disk.set(
+    path,
+    openLink +
+      " %% begin alpha %%%% end alpha %%Another child\n\n%% begin omega %%%% end omega %%",
+  );
+  expect(await f.run("check")).toContain("Verified");
+  noWrites(f);
+  child(f, "<p>First text</p>");
+  await f.run("save");
+  expect(f.disk.get(path)).toContain("First text\n\nAnother child");
+  expect(baseline(f).children).toEqual(["NOTE", "SECOND"]);
+  resetWrites(f);
+  child(f, "<p></p>");
+  await expect(f.run("save")).rejects.toThrow();
+  noWrites(f);
+});
+test("a verified blank remains eligible when a sibling changes before its first edit", async () => {
+  const f = fixture();
+  child(f, "<p></p>");
+  await f.run("create");
+  Object.assign(f.children[2]!, { getNote: () => "<p>Revised</p>" });
+  const run = reopened(f);
+  await run("save");
+  expect(baseline(f).children).toEqual(["NOTE", "SECOND"]);
+  child(f, "<p>First text</p>");
+  await run("save");
+  expect(f.disk.get(path)).toContain("First text\n\nRevised");
+});
+test("a single unfiltered blank gets its first text and a newly added child can follow", async () => {
+  const f = fixture();
+  Object.assign(f.children[2]!, { deleted: true });
+  child(f, "<p></p>");
+  f.disk.set(
+    path,
+    openLink +
+      " %% begin alpha %%%% end alpha %%%% begin omega %%%% end omega %%",
+  );
+  await f.run("check");
+  noWrites(f);
+  child(f, "<p>First</p>");
+  await f.run("save");
+  Object.assign(f.children[2]!, { deleted: false });
+  await f.run("save");
+  expect(f.disk.get(path)).toContain("First\n\nAnother child");
+});
+test("an excluded blank does not acquire ownership or images on its first edit", async () => {
+  const f = fixture();
+  filterFirst(f);
+  child(f, "<p></p>");
+  await f.run("create");
+  expect(baseline(f).children).toEqual(["SECOND"]);
+  resetWrites(f);
+  child(f, html);
+  expect(await reopened(f)("save")).toContain("Verified");
+  expect(f.disk.has(picture)).toBe(false);
+  noWrites(f);
+});
+
+test("closing and reopening after a read-only match preserves the original owner in this session", async () => {
+  const f = fixture();
+  filterFirst(f);
+  child(f, "<p>Another child</p>");
+  f.disk.set(
+    path,
+    openLink +
+      " %% begin alpha %%%% end alpha %%Another child\n\n%% begin omega %%%% end omega %%",
+  );
+  await f.run("check");
+  swapTags(f);
+  const preview = vi.fn(),
+    run = reopened(f, preview);
+  await expect(run("check")).rejects.toThrow(/excluded/);
+  child(f, "<p>Different</p>");
+  await expect(run("save")).rejects.toThrow(/excluded/);
+  expect(preview).not.toHaveBeenCalled();
+  noWrites(f);
+});
+
+test("reconciliation requires a changed area, not newline changes or identical child text", async () => {
+  const f = fixture();
+  filterFirst(f);
+  child(f, "<p>Another child</p>");
+  await f.run("create");
+  resetWrites(f);
+  swapTags(f);
+  f.disk.set(
+    path,
+    f.disk.get(path)!.replace("Another child", "\nAnother child"),
+  );
+  await expect(f.run("check")).rejects.toThrow(/excluded/);
+  child(f, "<p>Reconciled</p>");
+  f.disk.set(path, f.disk.get(path)!.replace("Another child", "Reconciled"));
+  expect(await f.run("check")).toContain("Verified");
+  noWrites(f);
+  child(f, "<p>Next edit</p>");
+  await f.run("save");
+  expect(baseline(f).children).toEqual(["NOTE"]);
+});
