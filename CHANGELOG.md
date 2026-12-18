@@ -3,6 +3,9 @@
 ## 1.1.2
 
 - Read export paths from the first Zotero Integration format in the selected vault. Stop before writing on missing or unsafe required settings while keeping editing and navigation active.
+- Follow child-note filters when preparing annotation images, attachments, and verified child keys. Pause when the template drops a required embed or the add-on cannot verify the rendered notes.
+- Ignore code examples when matching item links, reject ambiguous citation fields, and recheck for duplicates and changed image bytes before writing.
+- Verify the template's persist blocks and generated area before automatic updates. Stop a full refresh if repairing YAML would change protected text.
 - Show the localized Obsidian title and alias on the first visible frame of a recognized native link, keeping Zotero's Edit and Unlink controls and original note HTML.
 - Reuse verified filenames for display and recheck the vault before opening or exporting. Leave ordinary URLs alone and keep Zotero's popup for ambiguous, missing, or slow lookups.
 - Reload rules and discard pending work when the effective vault changes, including MarkDB-inherited directories.
