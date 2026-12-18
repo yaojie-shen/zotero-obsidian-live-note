@@ -8,6 +8,8 @@ export type Request = {
   strictPath?: boolean;
   data: Record<string, unknown>;
   previous?: string;
+  inspectNotes?: boolean;
+  marker?: string;
 };
 function filterby(
   arr: unknown[],
@@ -64,7 +66,10 @@ function format(value: string, pattern: string) {
 }
 class PersistExtension implements nunjucks.Extension {
   tags = ["persist"];
-  constructor(private saved: Map<string, string>) {}
+  constructor(
+    private saved: Map<string, string>,
+    private marker = "",
+  ) {}
   parse(parser: nunjucks.parser.Parser, nodes: typeof nunjucks.nodes) {
     const token = parser.nextToken()!;
     const args = parser.parseSignature(null, true);
@@ -77,11 +82,13 @@ class PersistExtension implements nunjucks.Extension {
     const existing = this.saved.get(name) || "";
     const generated = body();
     return new nunjucks.runtime.SafeString(
-      "%% begin " +
+      this.marker +
+        "%% begin " +
         name +
         " %%" +
         existing +
         (existing ? generated.trimStart() : generated) +
+        this.marker +
         "%% end " +
         name +
         " %%",
@@ -91,7 +98,8 @@ class PersistExtension implements nunjucks.Extension {
 // Only serialized data crosses the Gecko sandbox boundary. No file or web
 // loaders. Built-in replace uses RegExp.replace for r/.../ and all string hits.
 export function render(json: string) {
-  const { source, data, previous, strictPath }: Request = JSON.parse(json);
+  const { source, data, previous, strictPath, inspectNotes, marker }: Request =
+    JSON.parse(json);
   const env = new nunjucks.Environment([], {
     autoescape: false,
     throwOnUndefined: !!strictPath,
@@ -100,7 +108,21 @@ export function render(json: string) {
   env.addFilter("format", format);
   env.addExtension(
     "PersistExtension",
-    new PersistExtension(retained(previous || "")),
+    new PersistExtension(retained(previous || ""), marker),
   );
+  // Discover which children pass the template's metadata/tag conditions
+  // before resolving their images. No child bodies are needed in this pass.
+  if (inspectNotes && Array.isArray(data.notes)) {
+    const read = new Set<number>();
+    for (const child of data.notes)
+      Object.defineProperty(child, "note", {
+        get() {
+          read.add(child.id);
+          return "note";
+        },
+      });
+    env.renderString(source, data);
+    return JSON.stringify([...read]);
+  }
   return env.renderString(source, data);
 }

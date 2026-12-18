@@ -1,5 +1,5 @@
 import { msg } from "./locale";
-import { properties, settings } from "../core/locator";
+import { metadata, settings } from "../core/locator";
 type Config = ReturnType<typeof settings>;
 export const config = (z: any) => settings((k) => z.Prefs.get(k));
 export function safePath(
@@ -37,19 +37,69 @@ function list(x: unknown): string[] {
       ? [x]
       : [];
 }
+// Restrict identity to ordinary prose. Mask whole examples rather than
+// joining the fragments on either side into a new, synthetic link.
+export function prose(body: string) {
+  let fence = "",
+    span = "";
+  return body
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => {
+      const block =
+        /^(?:[ \t]*>)*[ \t]*(?:[-+*] +|\d+[.)] +)?(~{3,}|\x60{3,})(.*)$/.exec(
+          line,
+        );
+      if (fence) {
+        const close = /^ {0,3}(~{3,}|\x60{3,})[ \t]*$/.exec(line);
+        if (close?.[1].startsWith(fence)) fence = "";
+        return "";
+      }
+      if (!span && block) {
+        fence = block[1];
+        return "";
+      }
+      if (!span && /^(?: {4}| *\t| {0,3}>)/.test(line)) return "";
+      const tokens = /\\.|<!--|-->|<\/?(?:code|pre)\b[^>]*>|\x60+/gi;
+      let result = "",
+        start = 0;
+      for (const match of line.matchAll(tokens)) {
+        const token = match[0].toLowerCase();
+        if (!span) {
+          result += line.slice(start, match.index) + "\0";
+          if (token.startsWith("\x60")) span = token;
+          if (token === "<!--") span = "-->";
+          if (/^<(pre|code)\b/.test(token))
+            span = token.startsWith("<pre") ? "</pre>" : "</code>";
+        } else if (token === span) span = "";
+        start = match.index! + token.length;
+      }
+      return result + (span ? "" : line.slice(start));
+    })
+    .join("\n");
+}
 export function record(c: Config, path: string, text: string) {
   const rel = path.slice(c.root.length + 1, -3),
     name = rel.split("/").pop()!,
     match = c.filter.exec(name + ".md");
-  const props = properties(text.replace(/^\uFEFF/, ""));
-  const explicit = list(props[c.keyword] ?? props.citekey)[0] || "";
+  const { props, body, invalid } = metadata(text.replace(/^\uFEFF/, ""));
+  const fields = [...new Set([c.keyword, "citekey"])]
+    .filter((k) => Object.hasOwn(props, k))
+    .map((k) => props[k]);
+  const values = [...new Set(fields.flatMap(list))];
+  const ambiguousKey =
+    invalid ||
+    values.length > 1 ||
+    fields.some((v) => typeof v !== "string" || !v || v !== v.trim());
+  const explicit = ambiguousKey ? "" : values[0] || "";
   const inferred =
     match && c.strategy === "citekeyregexp"
       ? match[1] || name.replace(/^@/, "")
       : "";
-  const keys = [...new Set([explicit, inferred].filter(Boolean))];
-  const labels = text.match(/\[open\s+in\s+zotero\]/gi) || [];
-  const header = text.split(/%% begin .+? %%/i, 1)[0];
+  const keys = [...new Set([...values, inferred].filter(Boolean))];
+  const visible = prose(body);
+  const labels = visible.match(/\[open\s+in\s+zotero\]/gi) || [];
+  const header = visible.split(/%% begin .+? %%/i, 1)[0];
   const links = Array.from(
     header.matchAll(
       /\[open in zotero\]\(zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})\)/gi,
@@ -75,7 +125,9 @@ export function record(c: Config, path: string, text: string) {
     path,
     eligible:
       !!match ||
-      (!c.customFilter && !!(links.length || explicit || legacy.length)),
+      (!c.customFilter && !!(links.length || values.length || legacy.length)),
+    explicit,
+    ambiguousKey,
     ambiguousURI,
     keys,
     links,
@@ -115,6 +167,7 @@ export function choose(entries: Entry[], identity: string, cite: string) {
     throw Error(msg("Multiple matches. Check for duplicates."));
   const e = candidates[0];
   if (
+    e.ambiguousKey ||
     e.ambiguousURI ||
     e.labels !== e.links.length ||
     e.labels > 1 ||

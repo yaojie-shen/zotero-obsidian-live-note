@@ -670,3 +670,428 @@ test("a configured custom matcher still restricts qualified links", async () => 
   await expect(f.run("save")).rejects.toThrow(/No match/);
   noWrites(f);
 });
+
+const layout = "/v/" + template;
+const picture = layouts[0].image;
+const openLink = "[Open in Zotero](zotero://select/library/items/AB123456)";
+const plainLoop = "{% for n in notes %}{{n.note}}{% endfor %}";
+function filterFirst(f: Setup) {
+  Object.assign(f.children[1]!, { getTags: () => [{ tag: "omit" }] });
+  f.disk.set(
+    layout,
+    f.disk
+      .get(layout)!
+      .replace(
+        "{{n.note}}",
+        '{% if not (n.tags | filterby("tag","equals","omit") | length) %}{{n.note}}{% endif %}',
+      ),
+  );
+}
+function baseline(f: Setup) {
+  const state = [...f.disk].find(
+    ([p]) => p.startsWith("/profile/") && p.endsWith(".json"),
+  );
+  return JSON.parse(state![1]);
+}
+
+test("a filtered annotation cannot enter the separate image loop or the baseline", async () => {
+  const f = fixture();
+  filterFirst(f);
+  await f.run("create");
+  expect(f.disk.get(path)).not.toMatch(/Sample|ANN12345/);
+  expect(f.disk.get(path)).toContain("Another child");
+  expect(f.disk.has(picture)).toBe(false);
+  f.fields.title = "Revised";
+  await f.run("refresh");
+  expect(baseline(f).children).toEqual(["SECOND"]);
+  resetWrites(f);
+  child(f, html.replace("Sample", "Hidden revision"));
+  expect(await f.run("save")).toContain("Verified");
+  noWrites(f);
+  Object.assign(f.children[2]!, { getNote: () => "<p>Visible revision</p>" });
+  await f.run("save");
+  expect(f.disk.get(path)).toContain("Visible revision");
+  expect(f.disk.get(path)).not.toMatch(/Hidden revision|ANN12345/);
+  expect(f.disk.has(picture)).toBe(false);
+});
+
+test("adding an image to an excluded note needs no folder and causes no export", async () => {
+  const f = fixture();
+  filterFirst(f);
+  configure(f, {
+    templatePath: template,
+    outputPathTemplate: format.outputPathTemplate,
+  });
+  child(f, "<p>Hidden</p>");
+  await f.run("create");
+  resetWrites(f);
+  child(f, html);
+  await f.run("save");
+  noWrites(f);
+  expect(f.disk.get(path)).not.toContain("ANN12345");
+});
+
+const attached = '<p>Photograph<img data-attachment-key="IMG12345"></p>';
+test("only the included child's file attachment is copied", async () => {
+  const f = fixture();
+  filterFirst(f);
+  Object.assign(f.children[2]!, { getNote: () => attached });
+  Object.assign(f.z.Items, {
+    getByLibraryAndKeyAsync: async (_lib: number, key: string) =>
+      key === "IMG12345"
+        ? {
+            parentID: 2,
+            isFileAttachment: () => true,
+            getFilePathAsync: async () => "/cache/photo.jpg",
+          }
+        : null,
+  });
+  f.disk.set("/cache/photo.jpg", "photo");
+  await f.run("create");
+  expect(f.disk.get(path)).toContain("![[blue/media/paper/IMG12345.jpg]]");
+  expect(f.disk.get(picture.replace("ANN12345.png", "IMG12345.jpg"))).toBe(
+    "photo",
+  );
+  expect(f.disk.has(picture)).toBe(false);
+  expect(f.io.copy).toHaveBeenCalledOnce();
+});
+test("ambiguous selection, misplaced notes and missing embeds do not stage anything", async () => {
+  for (const transform of [
+    (s: string) => s.replace("{{n.note}}", "{{n.note | truncate(6)}}"),
+    (s: string) => s.replace(plainLoop, "") + plainLoop,
+    (s: string) => s.replace("![[{{a.imageRelativePath}}]]", ""),
+  ]) {
+    const f = fixture();
+    f.disk.set(layout, transform(f.disk.get(layout)!));
+    await expect(f.run("create")).rejects.toThrow();
+    noWrites(f);
+  }
+});
+
+test.each(["", "other"])(
+  "reused image bytes changed to %j during confirmation",
+  async (bytes) => {
+    const f = fixture();
+    f.disk.set(picture, "image");
+    f.z.Prompt.confirm.mockImplementationOnce(() => {
+      f.disk.set(picture, bytes);
+      return 0;
+    });
+    await expect(f.run("create")).rejects.toThrow();
+    noWrites(f);
+  },
+);
+test("stop on equal-size source replacement or a duplicate introduced at confirmation", async () => {
+  for (const action of ["create", "refresh"] as const) {
+    for (const race of ["image", "duplicate"]) {
+      const f = fixture();
+      if (action === "refresh") {
+        await f.run("create");
+        f.fields.title = "Revised";
+        resetWrites(f);
+      }
+      f.z.Prompt.confirm.mockImplementationOnce(() => {
+        if (race === "duplicate") f.disk.set("/v/extra.md", openLink);
+        else
+          f.disk.set(
+            action === "create" ? "/cache/library/ANN12345.png" : picture,
+            "other",
+          );
+        return 0;
+      });
+      await expect(f.run(action)).rejects.toThrow();
+      noWrites(f);
+    }
+  }
+});
+test("recheck copied images and matches after staging and keep unrelated bytes", async () => {
+  for (const race of ["image", "duplicate"]) {
+    const f = fixture();
+    f.io.writeUTF8.mockImplementationOnce(async (p, text) => {
+      f.disk.set(p, text);
+      if (race === "image") f.disk.set(picture, "other");
+      else f.disk.set("/v/extra.md", openLink);
+    });
+    await expect(f.run("create")).rejects.toThrow();
+    expect(f.disk.get(picture)).toBe(race === "image" ? "other" : undefined);
+    expect(f.disk.has(path)).toBe(false);
+    expect(f.io.move).not.toHaveBeenCalled();
+  }
+});
+
+test("a fenced example cannot take a filename match", async () => {
+  const f = fixture();
+  child(f, "<p>First</p>");
+  await f.run("create");
+  const note = f.disk.get(path)!.slice(f.disk.get(path)!.indexOf("%% begin"));
+  const example = "~~~md\n" + openLink + "\n~~~\n" + note;
+  f.disk.delete(path);
+  f.disk.set("/v/example.md", example);
+  f.disk.set("/v/@paper.md", note);
+  await f.run("check");
+  child(f, "<p>Second</p>");
+  await f.run("save");
+  expect(f.disk.get("/v/example.md")).toBe(example);
+  expect(f.disk.get("/v/@paper.md")).toContain("Second");
+});
+test("a list of citation keys cannot identify an export", async () => {
+  const f = fixture();
+  await f.run("create");
+  f.disk.set(
+    path,
+    f.disk
+      .get(path)!
+      .replace(/^.*?%% begin/, "---\ncitekey: [paper, second]\n---\n%% begin"),
+  );
+  resetWrites(f);
+  for (const action of ["check", "refresh", "save", "open"] as const)
+    await expect(f.run(action)).rejects.toThrow();
+  noWrites(f);
+});
+
+test("only executed persist tags can supply boundaries", async () => {
+  const f = fixture();
+  child(
+    f,
+    "<p>%% begin a %%user%% end a %%First%% begin b %%hand%% end b %%</p>",
+  );
+  f.disk.set(layout, "[Open in Zotero]({{desktopURI}}) {{notes[0].note}}");
+  await expect(f.run("create")).rejects.toThrow(/protected block/);
+  f.disk.set(
+    path,
+    openLink + " %% begin a %%user%% end a %%First%% begin b %%hand%% end b %%",
+  );
+  await expect(f.run("check")).rejects.toThrow();
+  noWrites(f);
+});
+test("a modified template must match again before it can update the gap", async () => {
+  const f = fixture();
+  child(f, "<p>First</p>");
+  await f.run("create");
+  resetWrites(f);
+  const original = f.disk.get(layout)!;
+  child(f, "<p>Second</p>");
+  for (const replacement of ["Constant text", "New heading\n" + plainLoop]) {
+    f.disk.set(layout, original.replace(plainLoop, replacement));
+    await expect(f.run("save")).rejects.toThrow();
+    await expect(f.run("check")).rejects.toThrow();
+    noWrites(f);
+  }
+  f.disk.set(layout, "Header\n" + original);
+  await expect(f.run("save")).rejects.toThrow();
+  noWrites(f);
+  child(f, "<p>First</p>");
+  await f.run("check");
+  child(f, "<p>Third</p>");
+  await f.run("save");
+  expect(f.disk.get(path)).toContain("Third");
+  expect(f.disk.get(path)).not.toContain("Header");
+});
+test("YAML repair cannot rewrite even a single protected byte", async () => {
+  const block =
+    '%% begin custom %%\nsummary: "a "quoted" value"\n# %% end custom %%';
+  expect(() =>
+    fullNote(
+      "---\n# %% begin custom %%\n# %% end custom %%\n---\nnew",
+      "---\n# " + block + "\n---\nold",
+    ),
+  ).toThrow();
+  const f = fixture();
+  child(f, "<p>First</p>");
+  f.disk.set(path, openLink + "\n" + block);
+  f.disk.set(
+    layout,
+    '---\n# {% persist "custom" %}{% endpersist %}\n---\n[Open in Zotero]({{desktopURI}})',
+  );
+  await expect(f.run("refresh")).rejects.toThrow(/frontmatter/);
+  noWrites(f);
+});
+
+test("filter identical prose by tags and keep the visible annotation", async () => {
+  const f = fixture();
+  Object.assign(f.children[2]!, { getNote: () => html });
+  f.disk.set(
+    layout,
+    f.disk
+      .get(layout)!
+      .replace(
+        "{{n.note}}",
+        '{% if not (n.tags | filterby("tag","equals","sample") | length) %}{{n.note | trim}}{% endif %}',
+      ),
+  );
+  await f.run("create");
+  expect(f.disk.get(path)!.match(/## Sample/g)).toHaveLength(1);
+  expect(f.io.copy).toHaveBeenCalledOnce();
+  child(f, html.replace("Sample", "Revised"));
+  await f.run("save");
+  expect(baseline(f).children).toEqual(["NOTE"]);
+  expect(f.disk.get(path)).toContain("Revised");
+  expect(f.disk.get(path)).not.toContain("## Sample");
+  resetWrites(f);
+  Object.assign(f.children[1]!, { getTags: () => [{ tag: "sample" }] });
+  await expect(f.run("save")).rejects.toThrow();
+  noWrites(f);
+});
+test("a child excluded during confirmation cannot be exported", async () => {
+  const f = fixture();
+  f.disk.set(
+    layout,
+    f.disk
+      .get(layout)!
+      .replace(
+        "{{n.note}}",
+        "{% if not (n.tags | length) %}{{n.note}}{% endif %}",
+      ),
+  );
+  f.z.Prompt.confirm.mockImplementationOnce(() => {
+    Object.assign(f.children[1]!, { getTags: () => [{ tag: "omit" }] });
+    return 0;
+  });
+  await expect(f.run("create")).rejects.toThrow();
+  noWrites(f);
+});
+test("reject images with a different parent, a misleading literal embed or a mismatched vault copy", async () => {
+  for (const issue of [
+    "wrong attachment",
+    "wrong annotation",
+    "literal",
+    "collision",
+  ]) {
+    const f = fixture();
+    if (issue === "wrong attachment") {
+      child(f, attached);
+      Object.assign(f.z.Items, {
+        getByLibraryAndKeyAsync: async () => ({
+          parentID: 2,
+          isFileAttachment: () => true,
+          getFilePathAsync: async () => "/cache/photo.jpg",
+        }),
+      });
+      f.disk.set("/cache/photo.jpg", "photo");
+    }
+    if (issue === "wrong annotation")
+      Object.assign(f.children[4]!, { key: "PDF12346" });
+    if (issue === "literal")
+      f.disk.set(
+        layout,
+        f.disk
+          .get(layout)!
+          .replace("{{a.imageRelativePath}}", picture.slice(3)),
+      );
+    if (issue === "collision") f.disk.set(picture, "other");
+    await expect(f.run("create")).rejects.toThrow();
+    noWrites(f);
+  }
+});
+test("reuse an intact vault copy while the annotation cache is unavailable", async () => {
+  const f = fixture();
+  f.disk.set(picture, "image");
+  f.disk.delete("/cache/library/ANN12345.png");
+  await f.run("create");
+  expect(await f.run("check")).toContain("Verified");
+  expect(f.io.copy).not.toHaveBeenCalled();
+  expect(f.disk.get(path)).toContain("![[" + picture.slice(3) + "]]");
+});
+test("a stale or legacy baseline needs a fresh comparison, even at the same path", async () => {
+  for (const issue of ["identity", "legacy", "layout"]) {
+    const f = fixture();
+    child(f, "<p>First</p>");
+    await f.run("create");
+    child(f, "<p>Second</p>");
+    await f.run("save");
+    if (issue === "identity")
+      f.disk.set(
+        path,
+        "---\ncitekey: paper\n---\n" + f.disk.get(path)!.replace(openLink, ""),
+      );
+    if (issue === "legacy") {
+      const state = [...f.disk.keys()].find(
+        (p) => p.startsWith("/profile/") && p.endsWith(".json"),
+      )!;
+      const { hash, children } = baseline(f);
+      f.disk.set(state, JSON.stringify({ hash, children }));
+    }
+    if (issue === "layout") f.disk.set(layout, "Header\n" + f.disk.get(layout));
+    const { item } = mock();
+    const execute = exporter({
+      io: f.io,
+      z: f.z,
+      render,
+      win: { document: createDocument(), TextEncoder, TextDecoder, crypto },
+      catalog: catalog(f.z, f.io),
+    });
+    resetWrites(f);
+    child(f, "<p>Third</p>");
+    await expect(execute(item, "save", () => true)).rejects.toThrow();
+    noWrites(f);
+    child(f, "<p>Second</p>");
+    await execute(item, "check", () => true);
+    child(f, "<p>Third</p>");
+    await execute(item, "save", () => true);
+    expect(f.disk.get(path)).toContain("Third");
+  }
+});
+test("an old image destination cannot redirect automatic saves", async () => {
+  const f = fixture();
+  await f.run("create");
+  resetWrites(f);
+  configure(f, { ...format, imageOutputPathTemplate: "other/media" });
+  child(f, html.replace("Sample", "Changed"));
+  await expect(f.run("save")).rejects.toThrow();
+  noWrites(f);
+});
+test("the two blocks must be real even if the source contains dormant tags", async () => {
+  const f = fixture();
+  child(f, "<p>First</p>");
+  f.disk.set(
+    layout,
+    "{% if false %}" +
+      f.disk.get(layout)! +
+      "{% endif %}%% begin a %%%% end a %%" +
+      plainLoop +
+      "%% begin b %%%% end b %%",
+  );
+  await expect(f.run("create")).rejects.toThrow();
+  noWrites(f);
+});
+
+test("a verified recipe survives restart and a changed template can be reconciled", async () => {
+  const f = fixture();
+  await f.run("create");
+  child(f, html.replace("Sample", "Saved"));
+  await f.run("save");
+  const { item } = mock();
+  const execute = exporter({
+    io: f.io,
+    z: f.z,
+    render,
+    win: { document: createDocument(), TextEncoder, TextDecoder, crypto },
+    catalog: catalog(f.z, f.io),
+  });
+  child(f, html.replace("Sample", "Updated"));
+  await execute(item, "save", () => true);
+  expect(f.disk.get(path)).toContain("## Updated");
+  f.disk.set(
+    layout,
+    f.disk.get(layout)!.replace(plainLoop, "Notes\n" + plainLoop),
+  );
+  await execute(item, "refresh", () => true);
+  expect(f.disk.get(path)).toContain("Notes\n## Updated");
+  child(f, html.replace("Sample", "Reconciled"));
+  await execute(item, "save", () => true);
+  expect(f.disk.get(path)).toContain("Notes\n## Reconciled");
+});
+test("a new file cannot claim a different item", async () => {
+  for (const header of [
+    "---\ncitekey: different\n---\n",
+    openLink.replace("AB123456", "AB123457"),
+  ]) {
+    const f = fixture();
+    f.disk.set(
+      layout,
+      f.disk.get(layout)!.replace(/^.*?{% persist/, header + "{% persist"),
+    );
+    await expect(f.run("create")).rejects.toThrow();
+    noWrites(f);
+  }
+});

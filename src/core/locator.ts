@@ -1,11 +1,20 @@
 import { parse } from "yaml";
-export function properties(text: string): Record<string, unknown> {
-  const raw = /^---\s*?\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(text);
-  if (raw?.index === 0)
-    try {
-      return parse(raw[1], { schema: "failsafe", maxAliasCount: 10 }) || {};
-    } catch {}
-  return {};
+// Do not interpret examples in frontmatter as Markdown links. A broken
+// header cannot silently turn into a filename-only authorization.
+export function metadata(text: string) {
+  const empty: Record<string, unknown> = {};
+  if (!/^---[ \t]*\r?\n/.test(text))
+    return { props: empty, body: text, invalid: false };
+  const front = /^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(text);
+  if (!front) return { props: empty, body: "", invalid: true };
+  const body = text.slice(front[0].length);
+  try {
+    const props =
+      parse(front[1], { schema: "failsafe", maxAliasCount: 10 }) ?? empty;
+    if (typeof props === "object" && !Array.isArray(props))
+      return { props: props as Record<string, unknown>, body, invalid: false };
+  } catch {}
+  return { props: empty, body, invalid: true };
 }
 export function settings(get: (key: string) => any) {
   function pref<T>(name: string, d: T): T {

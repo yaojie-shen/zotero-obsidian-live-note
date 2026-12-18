@@ -1,5 +1,5 @@
 import { parse } from "yaml";
-import { finish, importPattern } from "./persist";
+import { finish, importPattern, retained } from "./persist";
 
 export const configFile =
   ".obsidian/plugins/obsidian-zotero-desktop-connector/data.json";
@@ -19,9 +19,10 @@ export function firstFormat(raw: string): ExportFormat | undefined {
 // Repair only invalid, single-line quoted scalars (e.g. a title with quotes).
 // Refuse any remaining YAML error before creating images or touching the note.
 function validateFrontmatter(text: string) {
-  const front = /^---\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(text);
+  const front = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(text);
   if (front?.index !== 0) {
-    if (/^---\r?\n/.test(text)) throw Error("Unclosed YAML frontmatter.");
+    if (/^\uFEFF?---[ \t]*\r?\n/.test(text))
+      throw Error("Unclosed YAML frontmatter.");
     return text;
   }
   const check = (s: string) =>
@@ -49,7 +50,14 @@ function validateFrontmatter(text: string) {
 // A full refresh is explicit. A new import date alone is never a reason
 // to rewrite the document or take a backup.
 export function fullNote(rendered: string, previous?: string) {
-  const text = validateFrontmatter(finish(rendered, previous));
+  const finished = finish(rendered, previous);
+  const text = validateFrontmatter(finished);
+  if (text !== finished) {
+    const after = retained(text);
+    for (const [name, body] of retained(finished))
+      if (after.get(name) !== body)
+        throw Error("Cannot repair protected YAML.");
+  }
   if (
     previous !== undefined &&
     text.replace(importPattern, "") === previous.replace(importPattern, "")

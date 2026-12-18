@@ -134,6 +134,7 @@ export async function context(item: any, z: any, convert: Convert) {
         if (a.annotationType === "image")
           images.push({
             id: a.key as string,
+            parentKey: file.key as string | undefined,
             cache: z.Annotations.getCacheImagePath(a) as string,
           });
       }

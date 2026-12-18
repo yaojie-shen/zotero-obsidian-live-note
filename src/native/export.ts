@@ -6,7 +6,7 @@ import {
   type ExportFormat,
   fullNote,
 } from "../core/integration";
-import { citation, obsidianURI } from "../core/locator";
+import { citation, metadata, obsidianURI } from "../core/locator";
 import { toMarkdown } from "../core/markdown";
 import { retained, checkSync } from "../core/persist";
 import { context, loadItem } from "../core/zotero-data";
@@ -15,6 +15,7 @@ import {
   type Reference,
   type Catalog,
   config,
+  prose,
   safePath,
   choose,
   record,
@@ -38,12 +39,21 @@ export function region(text: string) {
     "%% begin " + name + " %%",
     "%% end " + name + " %%",
   ]);
+  const { body, invalid } = metadata(text.replace(/^\uFEFF/, ""));
+  if (invalid && !body)
+    throw Error(
+      msg(
+        "Check the template frontmatter and protected blocks against the existing note.",
+      ),
+    );
+  const visible = prose(body);
   const positions = markers.map((s) => text.indexOf(s));
   if (
     names.length !== 2 ||
     positions.some(
       (p, i) =>
         p < 0 ||
+        !visible.includes(markers[i]) ||
         p !== text.lastIndexOf(markers[i]) ||
         (i > 0 && positions[i - 1] >= p),
     ) ||
@@ -59,7 +69,12 @@ export function region(text: string) {
     after: text.slice(b),
   };
 }
-type Base = { hash: string; children: string[] };
+type Base = {
+  hash: string;
+  children: string[];
+  recipe?: string;
+  imageRecipe?: string;
+};
 export function plan(
   text: string,
   rendered: string,
@@ -213,7 +228,7 @@ async function validateDestinations(
   io: Disk,
   root: string,
   file: string,
-  targets: Set<string>,
+  targets: string[],
 ) {
   const invalid = msg(
     "Check the output file and image folder for path conflicts in Zotero Integration.",
@@ -267,6 +282,14 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     new win.TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
       bytes,
     );
+  const changed = () => Error(msg("File or editor changed. Review and retry."));
+  async function imageDigest(path: string) {
+    const stat = await io.stat(path);
+    if (stat.type !== "regular" || !stat.size) throw changed();
+    const bytes = await io.read(path);
+    if (!bytes.length || bytes.length !== stat.size) throw changed();
+    return digest(bytes);
+  }
   return async (
     parent: any,
     action: "check" | "save" | Command,
@@ -278,7 +301,13 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     if (!root) throw Error(msg("Choose a vault in Settings."));
     const path = (r: string, plugin = false) =>
       safePath(root, root + "/" + r, catalog.symlink, plugin);
-    const lib = z.Libraries.get(parent.libraryID);
+    const { libraryID, key: parentKey } = parent;
+    const lib = z.Libraries.get(libraryID);
+    const libraryType = lib.libraryType,
+      groupID = libraryType === "group" ? lib.groupID : undefined;
+    const signature = (settings: typeof c) =>
+      JSON.stringify([settings, String(settings.filter), String(settings.zot)]);
+    const binding = signature(c);
     if (
       parent.deleted ||
       !parent.isRegularItem() ||
@@ -297,10 +326,12 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     const settings = action === "open" ? undefined : await loadFormat(io, path);
     if (!valid() || config(z).root !== root) return "";
     const names: Reference[] = [];
-    const match = await catalog.match(c, id, cite, names).catch((e) => {
-      if (create && e instanceof NoMatch) return undefined;
-      throw e;
-    });
+    const lookup = (rows?: Reference[]) =>
+      catalog.match(c, id, cite, rows).catch((e) => {
+        if (create && e instanceof NoMatch) return undefined;
+        throw e;
+      });
+    const match = await lookup(names);
     if (create && match)
       throw Error(msg("A matching note already exists. Use Open in Obsidian."));
     if (manual && (!cite || /[\\/:\x00-\x1f]/.test(cite)))
@@ -308,11 +339,18 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     const current = () =>
       valid() &&
       !parent.deleted &&
-      config(z).root === root &&
+      parent.isRegularItem() &&
+      parent.key === parentKey &&
+      parent.libraryID === libraryID &&
+      z.Libraries.get(libraryID)?.libraryType === libraryType &&
+      (libraryType !== "group" ||
+        z.Libraries.get(libraryID)?.groupID === groupID) &&
+      signature(config(z)) === binding &&
       citation(parent, z.BetterBibTeX) === cite;
 
     if (!valid()) return "";
-    if (match?.fallback || create) {
+    async function uniqueCitation() {
+      if (!match?.fallback && !create) return;
       // Unqualified citation keys cannot distinguish personal and group libraries.
       for (const library of z.Libraries.getAll()) {
         if (!["user", "group"].includes(library.libraryType)) continue;
@@ -331,6 +369,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         }
       }
     }
+    await uniqueCitation();
     if (!current()) return "";
     if (action === "open" && match) {
       await z.launchURL(
@@ -359,22 +398,23 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         throw markerError();
       }
     }
-    const { rendered, keys, copies, targets, data } = await prepareImport({
-      z,
-      win,
-      render,
-      io,
-      names,
-      parent,
-      cite,
-      root,
-      path,
-      fmt,
-      source,
-      allowBlank: action === "check" && !region(text!).body.trim(),
-      manual,
-      previous: text,
-    });
+    const { rendered, keys, copies, destinations, data, childrenCurrent } =
+      await prepareImport({
+        z,
+        win,
+        render,
+        io,
+        names,
+        parent,
+        cite,
+        root,
+        path,
+        fmt,
+        source,
+        allowBlank: action === "check" && !region(text!).body.trim(),
+        manual,
+        previous: text,
+      });
     let file = match?.path;
     if (!file) {
       const output = relativePath(
@@ -382,9 +422,27 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       );
       file = path(/\.md$/i.test(output) ? output : output + ".md");
     }
+    const targets = [...destinations.keys()];
     await validateDestinations(io, root, file, targets);
     if (create && (await io.exists(file)))
       throw Error(msg("Output file already exists."));
+    const expected = new Map<string, string>();
+    for (const t of targets) {
+      const hash = await imageDigest(
+        copies.get(t) ?? safePath(root, t, catalog.symlink),
+      );
+      // An existing export can outlive the local cache. When both exist
+      // refuse collisions instead of linking to an unrelated vault image.
+      const source = destinations.get(t)?.from;
+      if (
+        !copies.has(t) &&
+        source &&
+        (await io.exists(source)) &&
+        (await imageDigest(source)) !== hash
+      )
+        throw changed();
+      expected.set(t, hash);
+    }
     const key =
       parent.libraryID +
       "-" +
@@ -399,8 +457,35 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       ((await io.exists(state))
         ? JSON.parse(await io.readUTF8(state))
         : undefined);
+    // Bind automatic authority to the exact rendering recipe. A legacy
+    // state or a changed layout can be reverified by equality only.
+    const recipeFor = (entry: ReturnType<typeof record>) => {
+      const { links, legacy, keys, explicit } = entry;
+      return digest(
+        JSON.stringify([
+          template,
+          source,
+          [...protectedBlocks(rendered).keys()],
+          binding,
+          cite,
+          links,
+          explicit,
+          legacy,
+          keys,
+        ]),
+      );
+    };
+    const imageRecipe = targets.length
+      ? await digest(JSON.stringify(fmt.imageOutputPathTemplate))
+      : undefined;
     let result: string;
     if (manual) {
+      if (
+        text !== undefined &&
+        protectedBlocks(text).size === 2 &&
+        protectedBlocks(rendered).size !== 2
+      )
+        throw markerError();
       // A previous successful export still protects against an edited import or a removed child.
       if (text !== undefined && base)
         plan(text, rendered, await digest(region(text).body), base, keys, true);
@@ -421,11 +506,17 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         text!,
         rendered,
         await digest(region(text!).body),
-        base,
+        base?.recipe === (await recipeFor(record(c, file, text!))) &&
+          (!imageRecipe ||
+            !base.imageRecipe ||
+            base.imageRecipe === imageRecipe)
+          ? base
+          : undefined,
         keys,
         action === "save",
       );
     }
+    const output = record(c, file, result);
     let verified: Base | undefined;
     // Manual-only templates can contain additional persist blocks. Never
     // issue an automatic export baseline for those custom layouts.
@@ -433,8 +524,28 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     if (!blocks || blocks.size === 2) {
       const body = region(result).body;
       if (manual) plan(result, rendered, "", undefined, keys, false);
-      verified = { hash: await digest(body), children: keys };
+      verified = {
+        hash: await digest(body),
+        children: keys,
+        recipe: await recipeFor(output),
+        imageRecipe,
+      };
     }
+    if (match) {
+      const after = choose([output], id, cite);
+      if (!match.fallback && after.fallback) throw changed();
+    } else if (
+      output.explicit ||
+      output.labels ||
+      output.ambiguousURI ||
+      output.ambiguousKey ||
+      output.legacy.length
+    ) {
+      // A manual-only layout can lack an identifier. If the template
+      // supplies one it must identify this parent, even outside a filter.
+      choose([{ ...output, eligible: true }], id, cite);
+    }
+    if (!childrenCurrent()) throw changed();
     if (!current()) return "";
     if (result === text) {
       if (copies.size) throw Error(msg("Restore missing vault images."));
@@ -474,6 +585,18 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         throw Error(
           msg("The export format or template changed. Review it and retry."),
         );
+      // A confirmation dialog can remain open indefinitely. Recheck both
+      // library uniqueness and the strict, uncached vault match.
+      await uniqueCitation();
+      const latestMatch = await lookup().catch((e) => {
+        if (e instanceof NoMatch) throw changed();
+        throw e;
+      });
+      if (
+        latestMatch?.path !== match?.path ||
+        latestMatch?.fallback !== match?.fallback
+      )
+        throw changed();
       await validateDestinations(io, root, file, targets);
       for (const t of targets) {
         const exists = await io.exists(safePath(root, t, catalog.symlink));
@@ -481,18 +604,26 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
           throw Error(msg("File or editor changed. Review and retry."));
         if (!copies.has(t) && !exists)
           throw Error(msg("Restore missing vault images."));
+        if (
+          (await imageDigest(
+            copies.get(t) ?? safePath(root, t, catalog.symlink),
+          )) !== expected.get(t)
+        )
+          throw changed();
       }
       const target = safePath(root, file, catalog.symlink);
       if (
         !current() ||
         (create
           ? await io.exists(target)
-          : (await digest(await io.read(target))) !== original)
+          : (await io.stat(target)).type !== "regular" ||
+            (await digest(await io.read(target))) !== original)
       )
         throw Error(msg("File or editor changed. Review and retry."));
     };
     await check();
     if (!current()) throw Error(msg("Export cancelled."));
+    if (!childrenCurrent()) throw changed();
     if (initial) {
       const backup = dir + "/" + key + "-" + original + ".md";
       if (catalog.symlink(backup) || catalog.symlink(dir))
@@ -518,7 +649,8 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
           safePath(root, to, catalog.symlink).slice(0, to.lastIndexOf("/")),
           { createAncestors: true, ignoreExisting: true },
         );
-        const imageHash = await digest(await io.read(from));
+        const imageHash = expected.get(to)!;
+        if ((await imageDigest(from)) !== imageHash) throw changed();
         await io.copy(from, safePath(root, to, catalog.symlink), {
           noOverwrite: true,
         });
@@ -536,7 +668,12 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       });
       staged = true;
       await check();
+      if (
+        decode(await io.read(safePath(root, temp, catalog.symlink))) !== result
+      )
+        throw changed();
       if (!current()) throw Error(msg("Export cancelled."));
+      if (!childrenCurrent()) throw changed();
       await io.move(
         safePath(root, temp, catalog.symlink),
         safePath(root, file, catalog.symlink),
@@ -557,7 +694,12 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       );
     } finally {
       if (!moved) {
-        if (staged)
+        if (
+          staged &&
+          (await io.exists(temp)) &&
+          decode(await io.read(safePath(root, temp, catalog.symlink))) ===
+            result
+        )
           await io.remove(safePath(root, temp, catalog.symlink), {
             ignoreAbsent: true,
           });
@@ -604,11 +746,25 @@ async function prepareImport({
   previous?: string;
 }) {
   const copies = new Map<string, string>();
-  const targets = new Set<string>();
-  const images: { img: HTMLImageElement; child: any }[] = [];
+  const destinations = new Map<string, { id: number; from?: string }>();
+  const candidates: { img: HTMLImageElement; child: any }[] = [];
   const recovered = new Map<HTMLAnchorElement, string>();
   const fragments = new Map<number, DocumentFragment>();
+  const snapshots: (() => boolean)[] = [];
   const input = await context(parent, z, (html, child) => {
+    const { id, key } = child;
+    const tags = JSON.stringify(child.getTags());
+    snapshots.push(
+      () =>
+        !child.deleted &&
+        child.id === id &&
+        child.key === key &&
+        (child.parentID === undefined || child.parentID === parent.id) &&
+        (child.libraryID === undefined ||
+          child.libraryID === parent.libraryID) &&
+        child.getNote() === html &&
+        JSON.stringify(child.getTags()) === tags,
+    );
     const template = win.document.implementation
       .createHTMLDocument("")
       .createElement("template");
@@ -644,10 +800,46 @@ async function prepareImport({
     }
     fragments.set(child.id, template.content);
     for (const img of template.content.querySelectorAll("img"))
-      images.push({ img, child });
+      candidates.push({ img, child });
     return "";
   });
+  const childIds = JSON.stringify(parent.getNotes());
+  const childrenCurrent = () =>
+    childIds === JSON.stringify(parent.getNotes()) &&
+    snapshots.every((check) => check());
   const { data } = input;
+  const all = data.notes;
+  const inconsistent = () =>
+    Error(msg("Empty or inconsistent template output."));
+  if (
+    new Set(all.map((n) => n.id)).size !== all.length ||
+    new Set(all.map((n) => n.key)).size !== all.length ||
+    all.some((n) => !n.key || !Number.isInteger(n.id))
+  )
+    throw inconsistent();
+  function evaluate(options: object = {}) {
+    try {
+      return render(
+        JSON.stringify({
+          source,
+          data,
+          previous: manual ? previous : undefined,
+          ...options,
+        }),
+      );
+    } catch {
+      throw Error(
+        msg(
+          "Check the syntax and fields of the selected Zotero Integration template.",
+        ),
+      );
+    }
+  }
+  const included = new Set<number>(
+    JSON.parse(evaluate({ inspectNotes: true })),
+  );
+  data.notes = all.filter((n) => included.has(n.id));
+  const images = candidates.filter(({ child }) => included.has(child.id));
   if (images.length) {
     if (!cite || /[\\/:\[\]#|]/.test(cite))
       throw Error(msg("Check the image folder and citation key."));
@@ -659,7 +851,17 @@ async function prepareImport({
       const ann = img.getAttribute("data-annotation");
       const a = ann ? JSON.parse(decodeURIComponent(ann)) : null;
       const attached = img.getAttribute("data-attachment-key");
-      const annotation = input.images.find((im) => im.id === a?.annotationKey);
+      const matches = input.images.filter((im) => im.id === a?.annotationKey);
+      const annotation = matches[0];
+      if (ann && matches.length !== 1)
+        throw Error(
+          msg("Restore the missing image attachment or annotation in Zotero."),
+        );
+      if (
+        annotation?.parentKey &&
+        !String(a.attachmentURI).endsWith("/items/" + annotation.parentKey)
+      )
+        throw Error(msg("Incomplete annotation link."));
       let from = annotation?.cache,
         name = annotation?.id,
         ext = "png";
@@ -670,6 +872,9 @@ async function prepareImport({
         );
         if (
           attachment?.parentID === child.id &&
+          (!attachment.key || attachment.key === attached) &&
+          (!attachment.libraryID ||
+            attachment.libraryID === parent.libraryID) &&
           !attachment.deleted &&
           attachment.isFileAttachment()
         ) {
@@ -687,7 +892,10 @@ async function prepareImport({
         );
       const relative = folder + "/" + name + "." + ext;
       const target = path(relative);
-      targets.add(target);
+      const owner = destinations.get(target);
+      if (owner && (owner.id !== child.id || owner.from !== from))
+        throw inconsistent();
+      destinations.set(target, { id: child.id, from });
       if (!(await io.exists(target))) {
         if (
           !from ||
@@ -732,33 +940,86 @@ async function prepareImport({
       throw Error(msg("Empty child note. Restore its content."));
     n.note = content + "\n\n";
   }
-  let rendered: string;
-  try {
-    rendered = render(
-      JSON.stringify({ source, data, previous: manual ? previous : undefined }),
-    );
-  } catch {
-    throw Error(
-      msg(
-        "Check the syntax and fields of the selected Zotero Integration template.",
+  // Verify provenance, not substring equality. A second render tags each
+  // emitted child and each executed persist boundary with fresh nonces.
+  // Removing those tags must exactly reproduce the ordinary, filtered
+  // output, even for indexed loops, duplicate prose or a template filter.
+  const rendered = evaluate();
+  const marker = win.crypto.randomUUID() as string;
+  const token = (id: number, end: boolean) =>
+    marker + (end ? "E" : "B") + id + ":";
+  const notes = all.map((n) => ({
+    ...n,
+    note:
+      n.note &&
+      n.note.replace(
+        /^(\s*)([\s\S]*?\S)(\s*)$/,
+        (_, left, body, right) =>
+          left + token(n.id, false) + body + token(n.id, true) + right,
       ),
-    );
+  }));
+  const imageToken = marker + "I:";
+  const annotations = data.annotations.map((image) => ({
+    ...image,
+    imageRelativePath: imageToken + image.imageRelativePath,
+  }));
+  const traced = evaluate({ marker, data: { ...data, notes, annotations } });
+  const blocks = protectedBlocks(rendered);
+  const boundary = new RegExp(marker + "(?=%% (?:begin|end) )", "g");
+  if ((traced.match(boundary)?.length || 0) !== 2 * blocks.size)
+    throw markerError();
+  const marked = traced.replace(boundary, "");
+  const automatic = !manual || blocks.size === 2;
+  const area = automatic ? region(marked).body : marked;
+  if (
+    previous !== undefined &&
+    [...protectedBlocks(marked).values()].some((value) =>
+      value.includes(marker),
+    )
+  )
+    throw inconsistent();
+  const keys = [];
+  const sections = new Map<number, string>();
+  let clean = marked;
+  for (const n of data.notes) {
+    if (!n.note) continue;
+    const begin = token(n.id, false),
+      end = token(n.id, true);
+    const i = area.indexOf(begin),
+      j = area.indexOf(end);
+    if (
+      i < 0 ||
+      j < i ||
+      !area.slice(i + begin.length, j).trim() ||
+      i !== area.lastIndexOf(begin) ||
+      j !== area.lastIndexOf(end)
+    )
+      throw inconsistent();
+    sections.set(n.id, area.slice(i + begin.length, j));
+    clean = clean.replace(begin, "").replace(end, "");
+    keys.push(n.key);
   }
-  const proposed =
-    manual && protectedBlocks(rendered).size !== 2
-      ? rendered
-      : region(rendered).body;
-  for (const image of data.annotations)
-    if (!proposed.includes("![[" + image.imageRelativePath + "]]"))
-      throw Error(msg("Template dropped an annotation image."));
-  for (const target of targets)
-    if (!proposed.includes("![[" + target.slice(root.length + 1) + "]]"))
+  // A coincidental filename in a different child or a saved block
+  // cannot stand in for an embed dropped by the template.
+  const annotationPaths = new Set(
+    data.annotations.map((a) => a.imageRelativePath),
+  );
+  for (const [target, { id }] of destinations) {
+    const relative = target.slice(root.length + 1);
+    if (annotationPaths.has(relative)) {
+      if (!area.includes("![[" + imageToken + relative + "]]"))
+        throw Error(msg("Template dropped an annotation image."));
+    } else if (!sections.get(id)?.includes("![[" + relative + "]]"))
       throw Error(msg("Template dropped an attachment."));
+  }
+  clean = clean.replaceAll(imageToken, "");
+  if (clean !== rendered || clean.includes(marker)) throw inconsistent();
   return {
     rendered,
     data,
     copies,
-    targets,
-    keys: data.notes.filter((n) => n.note.trim()).map((n) => n.key),
+    destinations,
+    childrenCurrent,
+    keys,
   };
 }

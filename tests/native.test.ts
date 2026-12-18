@@ -247,3 +247,32 @@ test("link destinations are checked again without rereading note bodies", async 
   expect((await files.references()).length).toBe(2);
   expect(reads).toBe(1);
 });
+
+test("code and YAML examples do not establish identity", () => {
+  for (const s of [
+    "    " + ref(),
+    "\t" + ref(),
+    "~~~markdown\n" + ref() + "\n~~~",
+    "\x60\x60\x60\n" + ref() + "\n\x60\x60\x60",
+    "\x60" + ref() + "\x60",
+    "\x60\x60a\n" + ref() + "\nb\x60\x60",
+    "<pre>" + ref() + "</pre>",
+    "<!-- " + ref() + " -->",
+    "---\nexample: '" + ref() + "'\n---",
+  ])
+    expect(() => choose([entry("sample", s)], identity, "paper")).toThrow();
+  for (const yaml of [
+    "citekey: [paper, other]",
+    "citekey: [other, paper]",
+    "citekey: paper\ncitekey: other",
+    "citekey:\n  key: paper",
+  ]) {
+    expect(() =>
+      choose([entry("@paper", "---\n" + yaml + "\n---")], identity, "paper"),
+    ).toThrow();
+  }
+  expect(
+    choose([entry("custom", "---\ncitekey: paper\n---")], identity, "paper")
+      .fallback,
+  ).toBe(true);
+});
