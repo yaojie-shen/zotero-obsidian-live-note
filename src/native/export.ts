@@ -508,6 +508,9 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         throw changed();
       base = interrupted.proposed;
     }
+    const imageRecipe = targets.length
+      ? await digest(JSON.stringify(fmt.imageOutputPathTemplate))
+      : undefined;
     // Equal text does not prove that the same child produced it. Guard
     // ownership before preview, recipe checks or any baseline replacement.
     // A read-only recheck may recognize a deliberately reconciled area.
@@ -517,11 +520,37 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       const sameArea =
         normalizeArea(region(text).body) ===
         normalizeArea(region(rendered).body);
-      const differentSplit =
+      let differentSplit =
         sameArea &&
         (keys.length !== base.children.length ||
           (base.ownership !== undefined && base.ownership !== ownership));
-      if (lostOwner(base, keys, blank) || differentSplit) {
+      const removed = lostOwner(base, keys, blank);
+      // A new blank can join a read-only comparison only if removing
+      // exactly those empty contributions reproduces all prior evidence.
+      if (
+        action === "check" &&
+        differentSplit &&
+        !removed &&
+        !interrupted &&
+        !cached?.conflict &&
+        base.ownership &&
+        keys.length > base.children.length &&
+        base.hash === (await digest(region(text).body)) &&
+        base.imageRecipe === imageRecipe &&
+        base.recipe === (await recipeFor(record(c, file, text)))
+      ) {
+        const prior = new Set(base.children);
+        const emptyAdditions = contributions.every(
+          ([k, body]) => prior.has(k) || (blank.includes(k) && body === ""),
+        );
+        const existing = contributions.filter(([k]) => prior.has(k));
+        if (
+          emptyAdditions &&
+          (await digest(JSON.stringify(existing))) === base.ownership
+        )
+          differentSplit = false;
+      }
+      if (removed || differentSplit) {
         // Keep the old evidence, never the proposed split. A rejected
         // comparison requires a new successful check in this session.
         if (differentSplit)
@@ -539,7 +568,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     }
     // Bind automatic authority to the exact rendering recipe. A legacy
     // state or a changed layout can be reverified by equality only.
-    const recipeFor = (entry: ReturnType<typeof record>) => {
+    function recipeFor(entry: ReturnType<typeof record>) {
       const { links, legacy, keys, explicit } = entry;
       return digest(
         JSON.stringify([
@@ -554,10 +583,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
           keys,
         ]),
       );
-    };
-    const imageRecipe = targets.length
-      ? await digest(JSON.stringify(fmt.imageOutputPathTemplate))
-      : undefined;
+    }
     let result: string;
     if (manual) {
       if (

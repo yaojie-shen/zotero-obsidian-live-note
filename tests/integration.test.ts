@@ -1784,3 +1784,117 @@ test.each(codeExamples)(
       }
   },
 );
+
+async function storedSibling() {
+  const f = fixture();
+  Object.assign(f.children[1]!, { deleted: true });
+  await f.run("create");
+  resetWrites(f);
+  Object.assign(f.children[1]!, { deleted: false });
+  child(f, "<p><br></p>");
+  return f;
+}
+test("a new selected blank joins an unchanged sibling on a read-only check", async () => {
+  const f = await storedSibling();
+  const before = new Map(f.disk);
+  expect(await f.run("check")).toContain("Verified");
+  noWrites(f);
+  expect(f.disk).toEqual(before);
+  expect(baseline(f).children).toEqual(["SECOND"]);
+  child(f, "<p>First text</p>");
+  await f.run("save");
+  expect(f.disk.get(path)).toBe(
+    before.get(path)!.replace("Another child", "First text\n\nAnother child"),
+  );
+  expect(baseline(f).children).toEqual(["NOTE", "SECOND"]);
+  const g = coldCopy(f);
+  child(g, "<p>Second text</p>");
+  await g.run("save");
+  expect(g.disk.get(path)).toBe(
+    f.disk.get(path)!.replace("First text", "Second text"),
+  );
+});
+test("new blanks cannot bypass absent, rejected or pending ownership evidence", async () => {
+  for (const mode of [
+    "missing digest",
+    "rejected",
+    "pending",
+    "changed template",
+    "changed area",
+  ]) {
+    const f = await storedSibling();
+    if (mode === "missing digest") {
+      const state = baseline(f);
+      delete state.ownership;
+      f.disk.set(profileFile(f), JSON.stringify(state));
+    }
+    if (mode === "rejected") {
+      child(f, "<p>Another child</p>");
+      Object.assign(f.children[2]!, { getNote: () => "<p></p>" });
+      await expect(f.run("check")).rejects.toThrow(/excluded/);
+      child(f, "<p><br></p>");
+      Object.assign(f.children[2]!, { getNote: () => "<p>Another child</p>" });
+    }
+    if (mode === "pending") {
+      const state = profileFile(f);
+      f.disk.delete(path);
+      Object.assign(f.children[1]!, { deleted: true });
+      const write = f.io.writeUTF8.getMockImplementation()!;
+      f.io.writeUTF8.mockImplementation(async (p, s) => {
+        if (p === state && f.disk.has(path)) throw Error("profile failure");
+        await write(p, s);
+      });
+      await expect(f.run("create")).rejects.toThrow("profile failure");
+      expect(baseline(f).pending).toBeTruthy();
+      Object.assign(f.children[1]!, { deleted: false });
+      resetWrites(f);
+    }
+    if (mode === "changed template")
+      f.disk.set(layout, "Header\n" + f.disk.get(layout));
+    if (mode === "changed area")
+      f.disk.set(
+        path,
+        f.disk.get(path)!.replace("Another child", "\nAnother child"),
+      );
+    const before = new Map(f.disk);
+    await expect(f.run("check")).rejects.toThrow();
+    noWrites(f);
+    expect(f.disk).toEqual(before);
+  }
+});
+test("an additional blank cannot conceal redistribution between previous owners", async () => {
+  const f = fixture();
+  child(f, "<p>A</p><p>B</p>");
+  Object.assign(f.children[2]!, { getNote: () => "<p>C</p>" });
+  await f.run("create");
+  const g = coldCopy(f);
+  child(g, "<p>A</p>");
+  Object.assign(g.children[2]!, { getNote: () => "<p>B</p><p>C</p>" });
+  g.children[3] = {
+    id: 3,
+    key: "THIRD",
+    getNote: () => "<p><br></p>",
+    getTags: () => [],
+  };
+  const before = new Map(g.disk);
+  await expect(g.run("check")).rejects.toThrow(/excluded/);
+  await expect(g.run("save")).rejects.toThrow(/excluded/);
+  noWrites(g);
+  expect(g.disk).toEqual(before);
+});
+test("excluded blanks never join the prior comparison", async () => {
+  const f = fixture();
+  filterFirst(f);
+  Object.assign(f.children[1]!, { deleted: true });
+  await f.run("create");
+  resetWrites(f);
+  Object.assign(f.children[1]!, { deleted: false });
+  child(f, "<p></p>");
+  const before = new Map(f.disk);
+  await f.run("check");
+  child(f, html);
+  await f.run("save");
+  expect(f.disk).toEqual(before);
+  expect(baseline(f).children).toEqual(["SECOND"]);
+  noWrites(f);
+});
