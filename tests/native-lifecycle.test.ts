@@ -1404,3 +1404,84 @@ test.each([
     expect(tr.addMark).not.toHaveBeenCalled();
   },
 );
+
+test("a literal alias backtick cannot close code or suppress later prose formatting", async () => {
+  const { seed, view, tr, type } = await editor(true);
+  Object.assign(view.state.selection.$from, {
+    depth: 2,
+    node: () => ({ type: { name: "blockquote" } }),
+  });
+  const left = "[!tip] [[Evidence|",
+    prefix = left + "Value ` $5]] ";
+  const resume = (tail: string) =>
+    seed(
+      prefix + tail,
+      { isText: true, text: left, nodeSize: left.length, marks: [] },
+      {
+        isText: true,
+        text: "Value",
+        nodeSize: 5,
+        marks: [{ type: { name: "link" } }],
+      },
+    );
+  resume("`$a_i+b");
+  expect.soft(type("_")).toBe(prefix + "`$a_i+b_");
+  expect.soft(tr.delete).not.toHaveBeenCalled();
+  expect.soft(tr.addMark).not.toHaveBeenCalled();
+  resume("a_i+b");
+  type("_");
+  expect(tr.addMark).toHaveBeenCalledWith(
+    prefix.length + 2,
+    prefix.length + 5,
+    "italic",
+  );
+  resume("`abc");
+  type("`");
+  expect(tr.addMark).toHaveBeenCalledWith(
+    prefix.length + 1,
+    prefix.length + 4,
+    "code",
+  );
+});
+
+test.each([
+  "[old](https://a.example) ($x+y$",
+  "[old](https://a.example) (text",
+])(
+  "a completed target before separate prose leaves the closing parenthesis native in %j",
+  async (source) => {
+    const { seed, view, type } = await editor(true);
+    Object.assign(view.state.selection.$from, {
+      depth: 2,
+      node: () => ({ type: { name: "blockquote" } }),
+    });
+    const text = "[!tip] " + source;
+    seed(text);
+    expect(type(")")).toBe(text + ")");
+    expect(view.dispatch).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  "[old](https://a.example)($x+y$",
+  "[old](https://a.example/($x+y$",
+  "[old](https://a.example/ (x $y$",
+])(
+  "a closing parenthesis stays guarded in ambiguous source %j",
+  async (source) => {
+    const { seed, view, tr, type } = await editor(true);
+    Object.assign(view.state.selection.$from, {
+      depth: 2,
+      node: () => ({ type: { name: "blockquote" } }),
+    });
+    const text = "[!tip] " + source;
+    seed(text);
+    type(")");
+    expect(tr.insertText).toHaveBeenCalledExactlyOnceWith(
+      ")",
+      text.length + 1,
+      text.length + 1,
+    );
+    expect(tr.delete).not.toHaveBeenCalled();
+  },
+);

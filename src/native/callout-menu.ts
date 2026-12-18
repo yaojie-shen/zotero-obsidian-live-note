@@ -1,5 +1,5 @@
 import {
-  canQuote,
+  removalOptions,
   change,
   enclosing,
   header,
@@ -172,20 +172,25 @@ export function bindCalloutMenu(
       panel.append(doc.createElement("hr"));
       const plain = row(msg("Plain quote"), () => remove(view, h, true));
       plain.dataset.convert = "quote";
-      if (!canQuote(h)) {
-        plain.setAttribute("aria-disabled", "true");
-        plain.onclick = null;
+      const unwrap = row(msg("Unwrap"), () => remove(view, h, false));
+      unwrap.dataset.convert = "paragraph";
+      const options = removalOptions(h, model.resolve(h.pos));
+      if (!options.quote) {
         const hint = doc.createElement("small");
         hint.className = "olv-quote-reason";
         hint.textContent = msg(
-          "A quote would turn your text into a callout. Use Unwrap to keep it literal.",
+          options.unwrap
+            ? "A quote would turn your text into a callout. Use Unwrap to keep it literal."
+            : "This would turn the outer quote into a callout. Start the title with ordinary text, then try again.",
         );
-        plain.title = hint.textContent;
-        plain.setAttribute("aria-description", hint.textContent);
-        panel.append(hint);
+        for (const b of options.unwrap ? [plain] : [plain, unwrap]) {
+          b.setAttribute("aria-disabled", "true");
+          b.onclick = null;
+          b.title = hint.textContent;
+          b.setAttribute("aria-description", hint.textContent);
+        }
+        panel.insertBefore(hint, options.unwrap ? unwrap : null);
       }
-      row(msg("Unwrap"), () => remove(view, h, false)).dataset.convert =
-        "paragraph";
     }
     doc.body.append(panel);
     position();

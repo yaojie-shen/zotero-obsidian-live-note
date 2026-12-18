@@ -185,9 +185,11 @@ export function trailingLink(source: string) {
 
 // A closing emphasis marker may only pair with an opener in the prose
 // after the last formula. Leave the pending backtick for its own shortcut.
-export function markdownTail(before: string) {
+export function markdownTail(before: string, key = "") {
   const { open, line, plain, inTarget } = sourceContext(before, true);
-  return inTarget || open.startsWith("$") ? "" : line.slice(plain);
+  return inTarget || (open && !(key === "`" && open === "`"))
+    ? ""
+    : line.slice(plain);
 }
 
 export function slashBoundary(before: string, hardBreak: boolean) {

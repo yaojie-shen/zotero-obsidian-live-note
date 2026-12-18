@@ -1,6 +1,6 @@
 import { bindCalloutInput } from "../src/native/callout-input";
 import { expect, test, vi } from "vitest";
-import { header, change, apply } from "../src/native/callout";
+import { header, change, apply, remove } from "../src/native/callout";
 import { toMarkdown } from "../src/core/markdown";
 
 function quote(text: string, marks: string[] = [], hardBreak = false) {
@@ -337,7 +337,7 @@ test.each([
   [3, 10, 7],
   [7, 17, 7],
   [20, 17, null],
-  [31, 17, null],
+  [31, 17, 7],
 ])(
   "Shift+Left at a title edge keeps the anchor (%i → %i)",
   (anchor, head, expected) => {
@@ -351,7 +351,13 @@ test.each([
       empty: false,
       $cursor: null,
       $anchor: { pos: anchor, depth: 1 },
-      $head: { ...s.$head, pos: head, before: () => 8, start: () => 10 },
+      $head: {
+        ...s.$head,
+        pos: head,
+        before: () => 8,
+        start: () => 10,
+        end: () => 22,
+      },
     });
     Object.assign(view.state, { doc: { resolve: () => ({}) } });
     const preventDefault = vi.fn();
@@ -383,4 +389,94 @@ test("Shift+Right keeps an incoming range out of a partial marker", () => {
   });
   event("keydown", { key: "ArrowRight", shiftKey: true });
   expect(create).toHaveBeenCalledExactlyOnceWith(undefined, 3, 17);
+});
+
+test.each([
+  ["[!tip]", " Title"],
+  ["[!tip]-", "　", " Title"],
+  ["[!tip]+ ", "\t", "　Title"],
+  ["[!tip]", "　"],
+])("the editable title begins after every separator run in %j", (...parts) => {
+  const source = parts.join("");
+  const q = quote(source);
+  const runs = parts.map((text, i) => ({
+    ...q.firstChild.firstChild,
+    text,
+    nodeSize: text.length,
+    marks: i ? ["strong"] : [],
+  }));
+  Object.assign(q.firstChild, {
+    firstChild: runs[0],
+    childCount: runs.length,
+    child: (i: number) => runs[i],
+  });
+  const h = header(q, 5)!;
+  expect(h.title).toBe(7 + source.replace(/Title$/, "").length);
+  expect(h.label).toBe(source.endsWith("Title") ? "Title" : "");
+});
+
+test.each(["title", "body"])(
+  "Unwrap refuses a literal %s only at the start of a parent quote",
+  (where) => {
+    const literal = "[!tip]- Literal";
+    const child = quote(
+      "[!warning]" + (where === "title" ? " " + literal : ""),
+    );
+    const h = header(child, 4)!;
+    const promoted = quote(literal).firstChild;
+    const body = { firstChild: promoted, size: promoted.nodeSize };
+    Object.assign(h.node, { content: { cut: () => body } });
+    Object.assign(h.p.content, {
+      cut: () => ({ size: where === "title" ? literal.length : 0 }),
+    });
+    Object.assign(h.p, {
+      copy: () => ({
+        content: { constructor: { from: () => ({ append: () => body }) } },
+      }),
+    });
+    for (const [name, index, allowed] of [
+      ["blockquote", 0, false],
+      ["blockquote", 1, true],
+      ["doc", 0, true],
+    ] as const) {
+      const canReplace = vi.fn(() => false);
+      const tr = {
+        doc: {
+          resolve: () => ({
+            parent: { type: { name }, canReplace },
+            index: () => index,
+          }),
+        },
+        replaceWith: vi.fn(),
+      };
+      const view = { state: { tr }, dispatch: vi.fn() };
+      remove(view, h, false);
+      expect(canReplace).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      expect(tr.replaceWith).not.toHaveBeenCalled();
+      expect(view.dispatch).not.toHaveBeenCalled();
+    }
+  },
+);
+
+test("preedit at a styled separator uses the visible DOM endpoint", () => {
+  const { view, event, doc } = input("[!tip] Title");
+  Object.assign(view.state.selection, { head: 9 });
+  const visible = { nodeType: 3 };
+  const domAtPos = vi.fn(() => ({ node: visible, offset: 0 }));
+  const collapse = vi.fn();
+  Object.assign(view, { domAtPos });
+  Object.assign(doc, {
+    getSelection: () => ({
+      focusNode: {
+        parentElement: {
+          classList: { contains: (s: string) => s === "olv-marker" },
+        },
+      },
+      collapse,
+    }),
+  });
+  event("compositionstart", {});
+  expect(domAtPos).toHaveBeenCalledWith(9, 1);
+  expect(collapse).toHaveBeenCalledWith(visible, 0);
+  expect(view.dispatch).not.toHaveBeenCalled();
 });

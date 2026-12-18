@@ -1392,3 +1392,34 @@ test.each(["image", "citation", "math_inline"])(
     expect(markdownTail(masked + ") ==tag=")).toBe(" ==tag=");
   },
 );
+
+test("the focused editor identifies slash options and the type submenu only while open", () => {
+  const { insert, key, find, view, slash } = editor();
+  const dom = view.dom;
+  insert("/");
+  insert("callout");
+  const active = () => find('[aria-selected="true"]');
+  const list = find(".olv-slash section");
+  expect(list.id).toBeTruthy();
+  expect(dom.getAttribute("aria-controls")).toBe(list.id);
+  expect(dom.getAttribute("aria-activedescendant")).toBe(active().id);
+  expect(active().getAttribute("aria-haspopup")).toBe("listbox");
+  expect(active().getAttribute("aria-keyshortcuts")).toBe("ArrowRight");
+  key("ArrowRight");
+  key("ArrowDown");
+  expect(dom.getAttribute("aria-activedescendant")).toBe(active().id);
+  expect(list.getAttribute("aria-label")).toContain("Choose type");
+  key("ArrowLeft");
+  expect(list.getAttribute("aria-label")).toBe("Note commands");
+  slash.suspend();
+  expect(dom.hasAttribute("aria-controls")).toBe(false);
+  expect(dom.hasAttribute("aria-activedescendant")).toBe(false);
+  slash.close();
+  dom.setAttribute("aria-controls", "host");
+  dom.setAttribute("aria-activedescendant", "host-option");
+  insert(" ");
+  insert("/");
+  key("Escape");
+  expect(dom.getAttribute("aria-controls")).toBe("host");
+  expect(dom.getAttribute("aria-activedescendant")).toBe("host-option");
+});

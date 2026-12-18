@@ -1,4 +1,11 @@
-import { apply, canQuote, enclosing, header, remove, select } from "./callout";
+import {
+  apply,
+  enclosing,
+  header,
+  removalOptions,
+  remove,
+  select,
+} from "./callout";
 
 declare function into(value: object, w: Window): any;
 declare function expose(fn: Function, w: Window): any;
@@ -116,15 +123,18 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
     if (atTitle && head <= h.title && e.key === "ArrowLeft") {
       if (!empty && !e.shiftKey) return move(selection.from);
       if (e.shiftKey) {
-        // Shrink an incoming range over the whole prefix. Do not extend
-        // a title selection into hidden syntax or into a math node.
-        if (selection.anchor < h.start) {
+        // Cross-block ranges skip the entire prefix in either direction.
+        // A title-only cut must leave the hidden marker intact.
+        if (selection.anchor < h.start || selection.anchor > $head.end()) {
           const prior = selection.constructor.findFrom(
             model.resolve(h.pos),
             -1,
             true,
           );
-          return move(prior?.head ?? selection.anchor, selection.anchor);
+          return move(
+            prior?.head ?? Math.min(h.start, selection.anchor),
+            selection.anchor,
+          );
         }
         return true;
       }
@@ -140,7 +150,7 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
         view,
         h,
         !!(h.label || h.node.childCount > 1 || h.end < $head.end()) &&
-          canQuote(h),
+          removalOptions(h, model.resolve(h.pos)).quote,
       );
       return true;
     }
@@ -284,12 +294,21 @@ export function bindCalloutInput(doc: Document, log: (s: string) => void) {
   function startComposition(e: CompositionEvent) {
     if (finish || e.target !== doc.activeElement || !active()) return;
     const h = titleCursor();
-    if (!h || h.title !== h.end || view.state.selection.head !== h.end) return;
+    if (!h || view.state.selection.head !== h.title) return;
+    const range = doc.getSelection();
+    if (h.title < h.end) {
+      // At a split mark Gecko can start preedit inside the transparent
+      // separator. Use the visible DOM side of the same model position.
+      if (range?.focusNode?.parentElement?.classList.contains("olv-marker")) {
+        const { node, offset } = view.domAtPos(h.title, 1);
+        range.collapse(node, offset);
+      }
+      return;
+    }
     const title = view.nodeDOM(h.pos + 1) as HTMLElement;
     const label = title?.querySelector<HTMLElement>(".olv-label");
     const marker = title?.querySelectorAll(".olv-marker");
     const last = marker?.[marker.length - 1];
-    const range = doc.getSelection();
     if (
       !label ||
       !last ||

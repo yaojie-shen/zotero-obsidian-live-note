@@ -1,4 +1,5 @@
 {
+  "This would turn the outer quote into a callout. Start the title with ordinary text, then try again.": "此操作会把外层引用变成提示块。请在标题开头加上普通文字后重试。",
   "Check the absolute vault path.": "请检查 Vault 绝对路径",
   "Unsafe vault path.": "不安全的 Vault 路径",
   "Symlink blocked · ": "请移除符号链接 ",

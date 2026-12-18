@@ -27,8 +27,17 @@ export function header(node: any, pos: number) {
   const match = calloutMarker(line);
   if (!match || !first.text.startsWith(match[0])) return;
   const [raw, id, fold] = match;
-  const length =
-    raw.length + /^\s*/.exec(first.text.slice(raw.length))![0].length;
+  // The marker must be plain, but its separator may span multiple marks.
+  // Stop at the first non-text node, even if its own content starts with space.
+  let length = raw.length;
+  for (let i = 0; i < p.childCount; i++) {
+    const run = p.child(i);
+    if (!run.isText) break;
+    const text = i ? run.text : run.text.slice(raw.length);
+    const spaces = /^\s*/.exec(text)![0].length;
+    length += spaces;
+    if (spaces < text.length) break;
+  }
   const start = pos + 2;
   return {
     node,
@@ -171,16 +180,26 @@ function unmarked(h: Header) {
   return { content, skip, keep };
 }
 
-export function canQuote(h: Header) {
-  return !wouldBeCallout(unmarked(h).content.firstChild);
+export function removalOptions(
+  h: Header,
+  at: any,
+  content = unmarked(h).content,
+) {
+  const quote = !wouldBeCallout(content.firstChild);
+  // Unwrapping the first child promotes that same paragraph to the
+  // enclosing quote's marker position, changing the meaning of its siblings.
+  const unwrap =
+    quote || at.parent.type.name !== "blockquote" || at.index() !== 0;
+  return { quote, unwrap };
 }
 
 export function remove(view: any, h: Header, quote: boolean) {
   const { tr, selection } = view.state;
   const { p, node, pos, start, title } = h;
   const { content, skip, keep } = unmarked(h);
-  if (quote && wouldBeCallout(content.firstChild)) return;
   const parent = tr.doc.resolve(pos);
+  const options = removalOptions(h, parent, content);
+  if (!(quote ? options.quote : options.unwrap)) return;
   const result = quote ? fragment(node.copy(content)) : content;
   if (!parent.parent.canReplace(parent.index(), parent.index() + 1, result))
     return;

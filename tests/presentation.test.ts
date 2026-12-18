@@ -320,7 +320,7 @@ test.each([
       );
       expect(result.spans[1]).toMatchObject({
         from: 2,
-        to: 2 + marker.length,
+        to: 2 + marker.length + (kind === "blockquote" ? 1 : 0),
         attrs: { class: "olv-marker" },
       });
       expect(draw([marker, "Text", ...styles], kind, parent).spans).toEqual([]);

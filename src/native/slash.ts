@@ -24,8 +24,8 @@ export function slashMenu(
   const panel = doc.createElement("div"),
     list = doc.createElement("section");
   panel.className = "olv-menu olv-slash";
+  list.id = "olv-slash-commands";
   list.setAttribute("role", "listbox");
-  list.setAttribute("aria-label", msg("Note commands"));
   const hints = doc.createElement("footer");
   hints.textContent = msg("↑ ↓ Move   ↵ Apply   Esc Cancel");
   panel.appendChild(list);
@@ -39,12 +39,24 @@ export function slashMenu(
   let main: Command[] | undefined;
 
   let commit: object | undefined;
+  let owner: HTMLElement | undefined;
+  function hide() {
+    if (owner?.getAttribute("aria-controls") === list.id) {
+      owner.removeAttribute("aria-controls");
+      if (
+        owner.getAttribute("aria-activedescendant")?.startsWith(list.id + "-")
+      )
+        owner.removeAttribute("aria-activedescendant");
+    }
+    owner = undefined;
+    panel.remove();
+  }
   function close() {
     commit = undefined;
     start = end = 0;
     main = undefined;
     model = undefined;
-    panel.remove();
+    hide();
   }
   function valid(p?: Point): p is Point {
     if (!p || p.math || p.from !== p.to) return false;
@@ -118,6 +130,7 @@ export function slashMenu(
     index = i;
     const row = list.children[index] as HTMLElement;
     row.setAttribute("aria-selected", "true");
+    owner?.setAttribute("aria-activedescendant", row.id);
     if (scroll) reveal();
   }
   function matches(p?: Point): p is Point {
@@ -176,12 +189,27 @@ export function slashMenu(
   }
   function render(p: Point, results: Command[], selected = 0) {
     items = results;
+    list.setAttribute(
+      "aria-label",
+      msg(main ? "Choose type" : "Note commands"),
+    );
+    // Keyboard focus stays in the native editor. Leave an existing
+    // relationship with another popup alone.
+    const editor = p.view.dom as HTMLElement;
+    if (
+      !editor.hasAttribute("aria-controls") &&
+      !editor.hasAttribute("aria-activedescendant")
+    ) {
+      owner = editor;
+      owner.setAttribute("aria-controls", list.id);
+    }
     list.replaceChildren();
     items.forEach((item, i) => {
       const [id, label, icon] = item;
       const row = doc.createElement("span"),
         symbol = doc.createElement("b");
       row.dataset.command = id;
+      row.id = list.id + (main ? "-type-" : "-command-") + i;
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", "false");
       symbol.setAttribute("aria-hidden", "true");
@@ -190,6 +218,9 @@ export function slashMenu(
         paintIcon(symbol, item[4] ?? "note");
         row.append(symbol, item[4] ? label : msg(label));
         if (!item[4]) {
+          row.setAttribute("aria-haspopup", "listbox");
+          row.setAttribute("aria-keyshortcuts", "ArrowRight");
+          row.setAttribute("aria-description", msg("Choose type") + " (→)");
           const more = doc.createElement("strong");
           more.textContent = "›";
           more.title = msg("Choose type") + " (→)";
@@ -208,7 +239,10 @@ export function slashMenu(
       row.onclick = () => choose(item);
       list.append(row);
     });
-    if (!items.length) list.textContent = msg("No matching commands");
+    if (!items.length) {
+      list.textContent = msg("No matching commands");
+      owner?.removeAttribute("aria-activedescendant");
+    }
     list.scrollTop = 0;
     if (items.length) activate(selected);
     if (!panel.isConnected) doc.body.append(panel);
@@ -278,7 +312,7 @@ export function slashMenu(
     resume,
     suspend() {
       commit = undefined;
-      panel.remove();
+      hide();
     },
     outside: (e: Event) => {
       if (!panel.contains(e.target as Node)) close();

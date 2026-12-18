@@ -248,6 +248,10 @@ export function bindInput(
     const source = completionPrefix(p.selection.$from).slice(marker.length);
     const link = trailingLink(source);
     if (!link) {
+      // Zotero can only consume a non-whitespace destination. Once a
+      // completed target is separated from the caret, let its native
+      // rules (including math on punctuation) handle the new prose.
+      if (!/\]\(\S*$/.test(p.before) && !inInlineSource(source)) return false;
       // No safe text-only label (e.g. a code mark or atom inside it).
       replace(p, p.from, p.to, ")");
       return true;
@@ -285,7 +289,7 @@ export function bindInput(
     // a possible opening mark. Match only the trailing prose.
     const prefix = markerPrefix(p, input);
     const offset = prefix?.[0].length ?? 0;
-    const tail = markdownTail(source.slice(offset));
+    const tail = markdownTail(source.slice(offset), key);
     const prose = tail + key;
     const inline =
       /(\*\*|__|~~|==|`|\*|_)([^\s*_~=`\uFFFC](?:[^\n\uFFFC]*?[^\s*_~=`\uFFFC])?)\1$/.exec(
@@ -584,11 +588,7 @@ export function bindInput(
       const before = format
         ? completionPrefix(p.selection.$from, k === "=")
         : p.before;
-      if (
-        /\[\[[^\]]*$/.test(before) ||
-        (before.split("`").length % 2 === 0 && k !== "`")
-      )
-        return;
+      if (/\[\[[^\]]*$/.test(before)) return;
       if (format && markdown(p, k, before)) return true;
     }
     if (!enabled("latex") || (p.visual && !p.math)) return;
