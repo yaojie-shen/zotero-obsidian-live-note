@@ -9,7 +9,7 @@ import {
 import { citation, metadata, obsidianURI } from "../core/locator";
 import { toMarkdown } from "../core/markdown";
 import { retained, checkSync } from "../core/persist";
-import { context, loadItem } from "../core/zotero-data";
+import { childNotes, context, loadItem } from "../core/zotero-data";
 import {
   type CatalogIO,
   type Reference,
@@ -424,6 +424,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       destinations,
       data,
       childrenCurrent,
+      reloadChildren,
       contributions,
     } = await prepareImport({
       z,
@@ -760,6 +761,9 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         )
           throw changed();
       }
+      // The item cache may have replaced a child while the prompt or
+      // staging operation was in progress. Resolve the current objects.
+      await reloadChildren();
       if ((await readState()) !== expectedState) throw changed();
       const target = safePath(root, file, catalog.symlink);
       if (
@@ -930,20 +934,20 @@ async function prepareImport({
   const candidates: { img: HTMLImageElement; child: any }[] = [];
   const recovered = new Map<HTMLAnchorElement, string>();
   const fragments = new Map<number, DocumentFragment>();
-  const snapshots: (() => boolean)[] = [];
+  const snapshots: ((candidate?: any) => boolean)[] = [];
   const input = await context(parent, z, (html, child) => {
-    const { id, key } = child;
+    const { id, key, dateModified } = child;
     const tags = JSON.stringify(child.getTags());
     snapshots.push(
-      () =>
-        !child.deleted &&
-        child.id === id &&
-        child.key === key &&
-        (child.parentID === undefined || child.parentID === parent.id) &&
-        (child.libraryID === undefined ||
-          child.libraryID === parent.libraryID) &&
-        child.getNote() === html &&
-        JSON.stringify(child.getTags()) === tags,
+      (item = child) =>
+        !item.deleted &&
+        item.id === id &&
+        item.key === key &&
+        item.dateModified === dateModified &&
+        (item.parentID === undefined || item.parentID === parent.id) &&
+        (item.libraryID === undefined || item.libraryID === parent.libraryID) &&
+        item.getNote() === html &&
+        JSON.stringify(item.getTags()) === tags,
     );
     const template = win.document.implementation
       .createHTMLDocument("")
@@ -984,9 +988,20 @@ async function prepareImport({
     return "";
   });
   const childIds = JSON.stringify(parent.getNotes());
+  let latest: any[] | undefined;
+  async function reloadChildren() {
+    const items: any[] = [];
+    await childNotes(parent, z, (_html, item) => {
+      items.push(item);
+      return "";
+    });
+    latest = items;
+  }
+  // Keep a synchronous guard on both sets through the last await.
   const childrenCurrent = () =>
     childIds === JSON.stringify(parent.getNotes()) &&
-    snapshots.every((check) => check());
+    (!latest || latest.length === snapshots.length) &&
+    snapshots.every((check, i) => check() && (!latest || check(latest[i])));
   const { data } = input;
   const all = data.notes;
   const inconsistent = () =>
@@ -1227,6 +1242,7 @@ async function prepareImport({
     copies,
     destinations,
     childrenCurrent,
+    reloadChildren,
     // Keep the rendered split as well as the combined gap. Two children
     // can trade paragraphs without changing a single byte in the file.
     contributions: contributions

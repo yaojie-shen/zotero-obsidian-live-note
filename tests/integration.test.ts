@@ -2404,3 +2404,99 @@ test.each([
     }
   },
 );
+
+test.each([
+  "tags",
+  "content",
+  "owner",
+  "deleted",
+  "filter",
+  "duplicate",
+  "identical",
+])("final validation rechecks %s with the current adapter", async (mode) => {
+  for (const group of [false, true]) {
+    const f = useWebPattern(fixture(group), group, webPattern, "^@?(.+)[.]md$");
+    const templateSource = f.disk
+      .get(layout)!
+      .replace(
+        "{{n.note}}",
+        '{% if not (n.tags | filterby("tag","equals","omit") | length) %}{{n.note}}{% endif %}',
+      );
+    f.disk.set(layout, templateSource);
+    Object.assign(f.children[2]!, { deleted: true });
+    child(f, "<p>Initial</p>");
+    const old = identityFile("---\ncitekey: paper\n---\nSource", "Initial");
+    f.disk.set(named, old);
+    expect(await f.run("check")).toContain("Verified");
+    noWrites(f);
+    child(f, "<p>Revised</p>");
+    const write = f.io.writeUTF8.getMockImplementation()!;
+    let staged = false;
+    f.io.writeUTF8.mockImplementation(async (p, s) => {
+      await write(p, s);
+      if (!p.includes(".zon-tmp-")) return;
+      staged = true;
+      const replacement = { ...(f.children[1] as object) };
+      if (mode === "tags")
+        Object.assign(replacement, { getTags: () => [{ tag: "omit" }] });
+      if (mode === "content")
+        Object.assign(replacement, { getNote: () => "<p>Later</p>" });
+      if (mode === "owner") Object.assign(replacement, { parentID: 200 });
+      if (mode === "deleted") Object.assign(replacement, { deleted: true });
+      if (mode === "duplicate")
+        Object.assign(f.children[200]!, {
+          getField: (k: string) => (k === "citationKey" ? "paper" : ""),
+        });
+      if (mode === "filter") {
+        const get = f.z.Prefs.get;
+        f.z.Prefs.get = (k) =>
+          k === "mdbc.filepattern" ? "^other[.]md$" : get(k);
+      }
+      f.children[1] = replacement;
+    });
+    if (mode === "identical") {
+      expect(await f.run("save")).toContain("Exported");
+      expect(f.io.move.mock.calls.map((row) => row[1])).toEqual([named]);
+      expect(f.disk.get(named)).toBe(old.replace("Initial", "Revised"));
+    } else {
+      await expect(f.run("save")).rejects.toThrow();
+      expect(f.io.move).not.toHaveBeenCalled();
+      expect(f.disk.get(named)).toBe(old);
+      expect(
+        [...f.disk.keys()].some(
+          (p) => p.startsWith("/profile/") && p.endsWith(".json"),
+        ),
+      ).toBe(false);
+    }
+    expect(staged).toBe(true);
+    expect([...f.disk.keys()].some((p) => p.includes(".zon-tmp-"))).toBe(false);
+    expect(
+      [...f.disk].find(
+        ([p]) => p.startsWith("/profile/") && p.endsWith(".md"),
+      )?.[1],
+    ).toBe(old);
+  }
+});
+test.each(["create", "refresh"] as const)(
+  "a replaced child at %s confirmation stops before staging",
+  async (action) => {
+    const f = fixture();
+    child(f, "<p>Initial</p>");
+    if (action === "refresh") {
+      await f.run("create");
+      f.fields.title = "New title";
+      resetWrites(f);
+    }
+    const before = new Map(f.disk);
+    f.z.Prompt.confirm.mockImplementationOnce(() => {
+      f.children[1] = {
+        ...(f.children[1] as object),
+        getTags: () => [{ tag: "omit" }],
+      };
+      return 0;
+    });
+    await expect(f.run(action)).rejects.toThrow();
+    noWrites(f);
+    expect(f.disk).toEqual(before);
+  },
+);
