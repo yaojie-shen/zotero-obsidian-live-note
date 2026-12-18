@@ -105,34 +105,48 @@ function decorations(view: any = { state: { selection: { from: 0, to: 0 } } }) {
     view,
   );
   return (
-    text: string,
+    source: string | [string, string, ...string[]],
     kind = "blockquote",
     parent = "doc",
     marks: string[] = [],
     previous?: any,
     bodySize = 0,
   ) => {
+    const [prefix, tail = "", ...styles] =
+      typeof source === "string" ? [source] : source;
+    const text = prefix + tail;
     const firstChild = {
-      text,
+      text: prefix,
       isText: true,
       marks: marks.map((name) => ({ type: { name } })),
-      nodeSize: text.length,
+      nodeSize: prefix.length,
       type: { name: "text", spec: {} },
     };
+    const runs = [firstChild];
+    if (tail)
+      runs.push({
+        ...firstChild,
+        text: tail,
+        nodeSize: tail.length,
+        marks: styles.map((name) => ({ type: { name } })),
+        type: { name: tail === "\n" ? "hardBreak" : "text", spec: {} },
+        isText: tail !== "\n",
+      });
     const p = {
       type: { name: "paragraph" },
       firstChild,
       content: { size: text.length },
       nodeSize: text.length + 2,
-      childCount: 1,
-      child: () => firstChild,
-      textBetween: () => text,
+      childCount: runs.length,
+      child: (i: number) => runs[i],
+      textBetween: (from: number, to: number) => text.slice(from, to),
     };
     const node = {
       type: { name: kind },
       firstChild: p,
       nodeSize: p.nodeSize + 2 + bodySize,
-      descendants: (f: Function) => f(firstChild, 1),
+      descendants: (f: Function) =>
+        runs.forEach((child, i) => f(child, i ? 1 + prefix.length : 1)),
     };
     const spans: any[] = [];
     const hidden = render(
@@ -290,3 +304,35 @@ test("inserting another quote at the same position cannot share live fold state"
   selection.from = selection.to = 21;
   expect(original.hidden!()).toBe(true);
 });
+
+test.each([
+  ["listItem", "bulletList", "[b]"],
+  ["blockquote", "doc", "[!tip]"],
+])(
+  "a plain %s marker can use whitespace from a formatted run",
+  (kind, parent, marker) => {
+    const draw = decorations();
+    for (const styles of [["em"], ["strong", "em"], ["code"]]) {
+      const result = draw([marker, " Text", ...styles], kind, parent);
+      expect(result.spans[0].attrs.class).toBe(
+        kind === "listItem" ? "olv-task" : "olv-callout",
+      );
+      expect(result.spans[1]).toMatchObject({
+        from: 2,
+        to: 2 + marker.length,
+        attrs: { class: "olv-marker" },
+      });
+      expect(draw([marker, "Text", ...styles], kind, parent).spans).toEqual([]);
+      expect(
+        draw([marker.slice(0, -1), "] Text", ...styles], kind, parent).spans,
+      ).toEqual([]);
+      expect(
+        draw([marker, " Text", ...styles], kind, parent, styles).spans,
+      ).toEqual([]);
+    }
+    expect(draw([marker, "\n"], kind, parent).spans.length).toBeGreaterThan(0);
+    expect(
+      draw([marker, " Text", "strong"], "listItem", "orderedList").spans,
+    ).toEqual([]);
+  },
+);

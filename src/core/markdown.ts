@@ -28,11 +28,13 @@ for (const filter of ["li", "blockquote"] as const) {
         start?.nodeType === 3 &&
         (filter !== "li" || node.parentNode?.nodeName === "UL")
       ) {
-        // A formatting boundary alone is not the whitespace required
-        // after a marker. A hard break or nested list ends the line.
+        // The next run may supply the separator, but never part of the
+        // marker. A hard break or nested list ends the line.
+        const next = start.nextSibling;
         const continuation =
-          start.nextSibling &&
-          !["BR", "UL", "OL", "P"].includes(start.nextSibling.nodeName);
+          next &&
+          !["BR", "UL", "OL", "P"].includes(next.nodeName) &&
+          !/^\s/.test(next.textContent || "");
         const marker = (filter === "li" ? taskMarker : calloutMarker)(
           (start.textContent || "") + (continuation ? "\uFFFC" : ""),
         )?.[0];

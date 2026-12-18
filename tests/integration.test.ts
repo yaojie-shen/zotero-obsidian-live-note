@@ -2989,3 +2989,55 @@ test("adjacent formatted text does not complete an invalid marker", () => {
     toMarkdown("<blockquote><p>[!info]<em>title</em></p></blockquote>"),
   ).toContain("\\[!info\\]");
 });
+
+test.each([
+  ["[b]<strong> Read</strong>", "[b] **Read**"],
+  ["[I]<strong><em> Nested</em></strong>", "[I] **_Nested_**"],
+  ["[*]<code> inline</code>", "[*] `inline`"],
+  ["[b]<em>&nbsp;Item</em>", "[b]\u00a0_Item_"],
+  ["[i]<strong>word</strong>", "\\[i\\]**word**"],
+  ["[b]<em><strong>Word</strong></em>", "\\[b\\]_**Word**_"],
+  ["[b]<code>word</code>", "\\[b\\]`word`"],
+  ["[b]<br>Next", "[b]  \n    Next"],
+  ["[<strong>b</strong>] Split", "\\[**b**\\] Split"],
+  ["<strong>[b] Styled</strong>", "**\\[b\\] Styled**"],
+  ["<code>[b] Code</code>", "`[b] Code`"],
+])(
+  "task separator and adjacent rows export exactly for %s",
+  (item, expected) => {
+    expect(
+      toMarkdown("<ul><li>Before</li><li>" + item + "</li><li>After</li></ul>"),
+    ).toBe("-   Before\n-   " + expected + "\n-   After");
+    expect(toMarkdown("<ul><li><p>" + item + "</p></li></ul>")).toBe(
+      "-   " + expected,
+    );
+  },
+);
+
+test.each([
+  ["[!tip]<em> Title</em>", "[!tip] _Title_"],
+  ["[!summary]-<em><strong> Title</strong></em>", "[!summary]- _**Title**_"],
+  ["[!tip]<em>Title</em>", "\\[!tip\\]_Title_"],
+  ["[!tip]<strong><em>Title</em></strong>", "\\[!tip\\]**_Title_**"],
+  ["[!tip]<br>Body", "[!tip]  \n> Body"],
+  ["[!tip]<code> Title</code>", "[!tip] `Title`"],
+  ["[!<em>tip</em>] Split", "\\[!_tip_\\] Split"],
+  ["<strong>[!tip] Styled</strong>", "**\\[!tip\\] Styled**"],
+  ["<code>[!tip] Code</code>", "`[!tip] Code`"],
+])("callout separator and body export exactly for %s", (first, expected) => {
+  expect(
+    toMarkdown(
+      "<blockquote><p>" +
+        first +
+        "</p><p>Same <strong>body</strong></p></blockquote>",
+    ),
+  ).toBe("> " + expected + "\n> \n> Same **body**");
+});
+
+test("formatted separator restores only the nested bullet in a numbered list", () => {
+  expect(
+    toMarkdown(
+      '<ol start="4"><li>[b]<strong> Number</strong><ul><li>[b]<em> Inside</em></li></ul></li><li>Other</li></ol>',
+    ),
+  ).toBe("4.  \\[b\\] **Number**\n    -   [b] _Inside_\n5.  Other");
+});
