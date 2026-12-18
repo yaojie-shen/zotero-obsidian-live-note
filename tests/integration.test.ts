@@ -3058,3 +3058,20 @@ test("repeated subscripts, literal code dollars and narrow marker links survive 
     "$x_i+y_j$ $a_{i}+b_{j}$ `\\$x$`\n\n-   [b] **Read** [paper](https://example.org)\n\n> [!tip] Read [paper](https://example.org)",
   );
 });
+
+test("a resumed link leaves earlier raw source literal, with breaks and marked links intact", () => {
+  const link = '<a href="https://b.example">paper</a>';
+  expect(
+    toMarkdown("<ul><li>[b] [old](https://a.example)" + link + "</li></ul>"),
+  ).toBe("-   [b] \\[old\\](https://a.example)[paper](https://b.example)");
+  expect(
+    toMarkdown("<blockquote><p>[!tip]-<br>" + link + "</p></blockquote>"),
+  ).toBe("> [!tip]-  \n> [paper](https://b.example)");
+  expect(
+    toMarkdown(
+      '<p><span style="background-color: #ffd40080">Read ' +
+        link +
+        " now</span></p>",
+    ),
+  ).toBe("==Read [paper](https://b.example) now==");
+});

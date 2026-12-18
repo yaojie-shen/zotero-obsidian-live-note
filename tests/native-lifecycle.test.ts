@@ -175,6 +175,7 @@ async function editor(missing = false, inherited = false, only?: string) {
       schema: {
         marks: {
           em: { create: () => "italic" },
+          backgroundColor: { create: () => "backgroundColor" },
           code: { isInSet: () => false, create: () => "code" },
           link: { isInSet: () => false, create: (attrs: object) => attrs },
         },
@@ -1123,4 +1124,82 @@ test("a marker cannot consume a protected link label or a Markdown image", async
   expect(tr.insertText).toHaveBeenCalledTimes(2);
   expect(tr.addMark).not.toHaveBeenCalled();
   expect(tr.delete).not.toHaveBeenCalled();
+});
+
+test.each(["[b] ", "[!tip] ", "[!summary]- "])(
+  "resuming a second link after %j consumes only the final pair",
+  async (prefix) => {
+    const { seed, view, tr, type } = await editor(true);
+    const task = prefix.startsWith("[b]");
+    Object.assign(view.state.selection.$from, {
+      depth: task ? 3 : 2,
+      node: (d: number) => ({
+        type: {
+          name: task ? (d === -1 ? "listItem" : "bulletList") : "blockquote",
+        },
+      }),
+    });
+    const lead = prefix + "[old](https://a.example)",
+      start = lead.length + 1;
+    const more = "[paper](https://b.example";
+    seed(lead + more);
+    type(")");
+    expect(tr.delete.mock.calls).toEqual([
+      [start + 6, start + more.length],
+      [start, start + 1],
+    ]);
+    expect(tr.addMark).toHaveBeenCalledWith(start, start + 5, {
+      href: "https://b.example",
+    });
+  },
+);
+test.each(["[b]", "[!tip]", "[!info]-"])(
+  "a hard break terminates the first %j marker line",
+  async (marker) => {
+    const { seed, view, tr, type } = await editor(true);
+    const task = marker === "[b]";
+    Object.assign(view.state.selection.$from, {
+      depth: task ? 3 : 2,
+      node: (d: number) => ({
+        type: {
+          name: task ? (d === -1 ? "listItem" : "bulletList") : "blockquote",
+        },
+      }),
+    });
+    const source = marker + "\uFFFC[paper](https://b.example";
+    seed(
+      source,
+      { isText: true, nodeSize: marker.length, text: marker, marks: [] },
+      { type: { name: "hardBreak" }, nodeSize: 1, marks: [] },
+    );
+    type(")");
+    expect(tr.addMark).toHaveBeenCalledWith(
+      marker.length + 2,
+      marker.length + 7,
+      { href: "https://b.example" },
+    );
+  },
+);
+test("highlight may span a native hyperlink but cannot start in its label or a raw target", async () => {
+  const { seed, view, tr, type } = await editor(true);
+  const hidden = {
+    isText: true,
+    nodeSize: 5,
+    text: "paper",
+    marks: [{ type: { name: "link" } }],
+  };
+  const left = "==Read ";
+  seed(
+    left + "paper now=",
+    { isText: true, nodeSize: left.length, text: left, marks: [] },
+    hidden,
+  );
+  type("=");
+  expect(tr.addMark).toHaveBeenCalledWith(1, 15, "backgroundColor");
+  tr.addMark.mockClear();
+  seed("==tag end=", { ...hidden, text: "==tag" });
+  type("=");
+  seed("[a](https://a.example/==tag/x=");
+  type("=");
+  expect(tr.addMark).not.toHaveBeenCalled();
 });

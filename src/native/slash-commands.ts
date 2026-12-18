@@ -65,7 +65,10 @@ export function filterCommands(query: string) {
 // Use ProseMirror offsets, including the full size of atoms with content.
 // U+0000 masks same-line native content.
 // Hard breaks and other opaque leaves still reset all source context.
-export function completionPrefix({ parent, parentOffset }: any) {
+export function completionPrefix(
+  { parent, parentOffset }: any,
+  highlight = false,
+) {
   let text = "";
   // Get children directly from the editor. Gecko hides ProseMirror
   // prototype getters on nodes passed back through a privileged callback.
@@ -77,7 +80,16 @@ export function completionPrefix({ parent, parentOffset }: any) {
           (m: any) => m.type.name === "code" || m.type.name === "link",
         )
       : node.type?.name === "math_inline";
-    if (masked) text += "\0".repeat(size);
+    // A highlight can span linked text. Preserve its width without
+    // interpreting the label as dollars, backticks or highlight syntax.
+    if (
+      highlight &&
+      node.isText &&
+      node.marks.some((m: any) => m.type.name === "link") &&
+      !node.marks.some((m: any) => m.type.name === "code")
+    )
+      text += "x".repeat(size);
+    else if (masked) text += "\0".repeat(size);
     else text += node.isText ? node.text.slice(0, size) : "\uFFFC".repeat(size);
   }
   return text;
@@ -107,11 +119,73 @@ export function inInlineSource(before: string) {
   return !!sourceContext(before).open;
 }
 
+// Track only Markdown destinations. A completed target cannot donate
+// formatting delimiters to later prose, and an open one is still source.
+function afterTargets(text: string) {
+  let depth = 0,
+    start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") {
+      i++;
+      continue;
+    }
+    if (depth) {
+      if (text[i] === "(") depth++;
+      else if (text[i] === ")" && --depth === 0) start = i + 1;
+    } else if (text[i] === "]" && text[i + 1] === "(") {
+      depth = 1;
+      i++;
+    }
+  }
+  return depth ? undefined : text.slice(start);
+}
+
+// The final ')' is pending. Only a balanced, single text destination
+// following the rightmost label is eligible. Keep offsets in PM units.
+export function trailingLink(source: string) {
+  const mid = source.lastIndexOf("](");
+  if (mid < 1) return;
+  const start = source.lastIndexOf("[", mid);
+  if (start < 0) return;
+  const label = source.slice(start + 1, mid),
+    href = source.slice(mid + 2);
+  if (
+    !label.trim() ||
+    /[\[\]\n\0\uFFFC]/.test(label) ||
+    !href ||
+    /[\s\0\uFFFC]/.test(href)
+  )
+    return;
+  const prefix = source
+    .slice(0, start)
+    .split(/[\n\uFFFC]/)
+    .at(-1)!;
+  if (
+    /[!\[\\]$/.test(prefix) ||
+    inInlineSource(prefix) ||
+    afterTargets(prefix) === undefined
+  )
+    return;
+  const closing: string[] = [];
+  for (let i = 0; i < href.length; i++) {
+    const c = href[i];
+    if (c === "\\") {
+      if (++i === href.length) return;
+    } else if (c === "(" || c === "[") closing.push(c === "(" ? ")" : "]");
+    else if ((c === ")" || c === "]") && closing.pop() !== c) return;
+  }
+  if (!closing.length) return { label, href, length: source.length - start };
+}
+
 // A closing emphasis marker may only pair with an opener in the prose
 // after the last formula. Leave the pending backtick for its own shortcut.
 export function markdownTail(before: string) {
   const { open, line, plain } = sourceContext(before);
-  return open.startsWith("$") ? "" : line.slice(plain);
+  if (open.startsWith("$")) return "";
+  const tail = afterTargets(line);
+  return tail === undefined
+    ? ""
+    : line.slice(Math.max(plain, line.length - tail.length));
 }
 
 export function slashBoundary(before: string, hardBreak: boolean) {

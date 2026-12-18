@@ -5,6 +5,7 @@ import {
   completionPrefix,
   inInlineSource,
   markdownTail,
+  trailingLink,
 } from "./slash-commands";
 import { msg } from "./locale";
 import { type Catalog, suggest } from "./catalog";
@@ -226,28 +227,36 @@ export function bindInput(
   // marker and replace everything up to the URL. Keep the earlier nodes
   // and marks intact by deleting only the trailing link's punctuation.
   function markerLink(p: Point) {
-    if (!p.before.startsWith("[") || !/\]\(\S+$/.test(p.before)) return false;
-    const marker = markerPrefix(p, p.before)?.[0];
-    if (!marker || !enabled(bulletStart(p) ? "checkboxes" : "callouts"))
-      return false;
-    const first = p.selection.$from.parent.child(0);
-    if (!first.isText || first.marks.length || !first.text.startsWith(marker))
+    if (!p.before.startsWith("[") || !p.before.includes("](")) return false;
+    const { parent } = p.selection.$from;
+    const first = parent.child(0);
+    if (!first.isText || first.marks.length) return false;
+    // textBetween represents a hard break like any other leaf. A break
+    // immediately following the bare prefix also ends the marker line.
+    const line =
+      parent.childCount > 1 && parent.child(1).type?.name === "hardBreak"
+        ? first.text
+        : p.before;
+    const marker = markerPrefix(p, line)?.[0];
+    if (
+      !marker ||
+      !first.text.startsWith(marker) ||
+      !enabled(bulletStart(p) ? "checkboxes" : "callouts")
+    )
       return false;
     const source = completionPrefix(p.selection.$from).slice(marker.length);
-    const link = /(?<![!\[])\[([^\[\]\n\0\uFFFC]+)\]\(([^\s\0\uFFFC]+)$/.exec(
-      source,
-    );
+    const link = trailingLink(source);
     if (!link) {
       // No safe text-only label (e.g. a code mark or atom inside it).
       replace(p, p.from, p.to, ")");
       return true;
     }
-    const a = p.from - link[0].length;
-    const mark = p.schema.marks.link.create(into({ href: link[2] }, w));
+    const a = p.from - link.length;
+    const mark = p.schema.marks.link.create(into({ href: link.href }, w));
     const tr = p.view.state.tr
-      .delete(a + 1 + link[1].length, p.to)
+      .delete(a + 1 + link.label.length, p.to)
       .delete(a, a + 1)
-      .addMark(a, a + link[1].length, mark)
+      .addMark(a, a + link.label.length, mark)
       .removeStoredMark(mark)
       .setMeta("closeHistory$", true);
     p.view.dispatch(tr.scrollIntoView());
@@ -277,7 +286,9 @@ export function bindInput(
     const prefix = markerPrefix(p, input);
     const prose =
       markdownTail(
-        completionPrefix(p.selection.$from).slice(prefix?.[0].length ?? 0),
+        completionPrefix(p.selection.$from, key === "=").slice(
+          prefix?.[0].length ?? 0,
+        ),
       ) + key;
     const inline =
       /(\*\*|__|~~|==|`|\*|_)([^\s*_~=`\uFFFC](?:[^\n\uFFFC]*?[^\s*_~=`\uFFFC])?)\1$/.exec(

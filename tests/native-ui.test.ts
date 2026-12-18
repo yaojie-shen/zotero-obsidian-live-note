@@ -1238,3 +1238,35 @@ test.each(["Plain ", "[b]word ", "[z] Text ", "[b] "])(
     e.unbind();
   },
 );
+
+test("protect ambiguous link tails, retain balanced target delimiters and select the rightmost label", async () => {
+  const { trailingLink } = await import("../src/native/slash-commands");
+  for (const url of [
+    "https://a.example/x_(one)",
+    "https://a.example/x_(a(b)c)",
+    "https://b.example/?v=[a]",
+  ]) {
+    const suffix = "[paper](" + url;
+    expect(trailingLink("[old](a)" + suffix)).toEqual({
+      label: "paper",
+      href: url,
+      length: suffix.length,
+    });
+  }
+  for (const source of [
+    "[a](x(b",
+    "[a](x)tail",
+    "[a](x[",
+    "[a](x[inner](y",
+    "\\[a](url",
+    "![a](img",
+    "[a](url)[b](",
+    "[a](url\nnext",
+    "[a\0](url",
+    "[a](url\uFFFCtail",
+    "[[a](url",
+    "[a](url\\",
+  ]) {
+    expect(trailingLink(source)).toBeUndefined();
+  }
+});
