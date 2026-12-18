@@ -385,3 +385,115 @@ test("CommonMark preserves legitimate resumed links after nested examples", () =
     expect(() => choose([real], "groups/42/ABCD1234", "other")).toThrow();
   }
 });
+
+function markEntry(text: string, pattern: string) {
+  const c = settings((k) =>
+    k === "mdbc.sourcedir"
+      ? "/v"
+      : k === "mdbc.matchstrategy"
+        ? "zotitemkey"
+        : k === "mdbc.zotkeyregexp"
+          ? pattern
+          : undefined,
+  );
+  return record(c, "/v/record.md", text);
+}
+const itemPattern = "(?:## Item ID:|[*][*]identifier:[*][*]) ([A-Z0-9]+)";
+test("item expressions use original syntax and exclude literal code, tags and protected text", () => {
+  for (const text of [
+    "## Item ID: ABCD1234",
+    "**identifier:** ABCD1234",
+    "> ## Item ID: ABCD1234",
+    "**identifier:** ABCD1234 and \x60**identifier:** BAD00000\x60",
+  ]) {
+    const e = markEntry(text, itemPattern);
+    expect(e.legacy).toEqual(["ABCD1234"]);
+    expect(choose([e], identity, "paper").path).toBe(e.path);
+  }
+  for (const text of [
+    "---\ntitle: '## Item ID: ABCD1234'\n---",
+    "~~~\n## Item ID: ABCD1234\n~~~",
+    "    ## Item ID: ABCD1234",
+    "\x60**identifier:** ABCD1234\x60",
+    "<code>**identifier:** ABCD1234</code>",
+    '<a title="## Item ID: ABCD1234">link</a>',
+    "<!-- ## Item ID: ABCD1234 -->",
+    "%% begin custom %%\n## Item ID: ABCD1234\n%% end custom %%",
+  ])
+    expect(markEntry(text, itemPattern).legacy).toEqual([]);
+});
+test("reference resolution and URL normalization cannot manufacture item evidence", () => {
+  for (const text of [
+    "[Article][ref]\n\n[ref]: https://example.org/items/ABCD1234",
+    "[Article](https://example.org/items/ABCD1234 'source')",
+    "[Article](https://example.org/items/ABCD123&#52;)",
+    "[Article](https://example.org/a&#32;b/items/ABCD1234)",
+  ]) {
+    const e = markEntry(text, "example.org/(?:a%20b/)?items/([A-Z0-9]+)[)]");
+    expect(e.legacy).toEqual([]);
+    expect(() => choose([e], identity, "paper")).toThrow();
+  }
+  for (const text of [
+    "[Open in Zotero][ref]\n\n[ref]: zotero://select/library/items/ABCD1234",
+    ref().replace("ABCD1234", "ABCD123&#52;"),
+    ref().replace("library", "librar&#121;"),
+  ]) {
+    const e = entry("@paper", text);
+    expect(e.links).toEqual([]);
+    expect(() => choose([e], identity, "paper")).toThrow();
+  }
+});
+test("HTML conflicts are detected without interpreting examples as destination links", () => {
+  const uri = "zotero://select/groups/42/items/ABCD1234";
+  for (const value of [
+    '<a href="' + uri + '">Link</a>',
+    "<A HREF='" + uri + "'>Link</A>",
+    "<a href=" + uri + ">Link</a>",
+    '<a title=">" href = "' + uri.replace(":", "&#58;") + '">Link</a>',
+    "<div>\n<a\nhref='" + uri + "'>Source</a>\n</div>",
+  ]) {
+    const e = entry("@paper", value);
+    expect(e.references).toContain("groups/42/ABCD1234");
+    expect(e.links).toEqual([]);
+    expect(() => choose([e], identity, "paper")).toThrow();
+    expect(() =>
+      choose([entry("@paper", ref() + "\n\n" + value)], identity, "paper"),
+    ).toThrow();
+    for (const example of [
+      "~~~html\n" + value + "\n~~~",
+      "<pre>" + value + "</pre>",
+      "<!-- " + value + " -->",
+    ]) {
+      expect(
+        choose([entry("@paper", example)], identity, "paper").fallback,
+      ).toBe(true);
+    }
+  }
+});
+test("a direct link cannot override conflicting explicit YAML or a configured item key", () => {
+  const yaml = "---\ncitekey: other\n---\n";
+  expect(() =>
+    choose([entry("document", yaml + ref())], identity, "paper"),
+  ).toThrow();
+  const e = markEntry("## Item ID: ZX987654\n\n" + ref(), itemPattern);
+  expect(() => choose([e], identity, "paper")).toThrow();
+});
+
+test("a configured item key cannot cancel a conflicting destination", () => {
+  for (const target of [
+    "[Source](zotero://select/library/items/ZX987654)",
+    "[Source][ref]\n\n[ref]: zotero://select/library/items/ZX987654",
+    "[Source](zotero://select/library/items/ZX98765&#52;)",
+  ]) {
+    const e = markEntry("## Item ID: ABCD1234\n\n" + target, itemPattern);
+    expect(() => choose([e], identity, "paper")).toThrow();
+  }
+});
+test("encoded HTML destinations block a duplicate without supplying identity", () => {
+  const e = entry(
+    "other",
+    '<a href="zotero://select/library/items/%41BCD1234">Reference</a>',
+  );
+  expect(e.links).toEqual([]);
+  expect(() => choose([entry("@paper"), e], identity, "paper")).toThrow();
+});

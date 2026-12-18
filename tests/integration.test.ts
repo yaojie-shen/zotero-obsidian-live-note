@@ -1898,3 +1898,175 @@ test("excluded blanks never join the prior comparison", async () => {
   expect(baseline(f).children).toEqual(["SECOND"]);
   noWrites(f);
 });
+
+function useItemExpression(f: Setup) {
+  const get = f.z.Prefs.get;
+  f.z.Prefs.get = (k) =>
+    k === "mdbc.matchstrategy"
+      ? "zotitemkey"
+      : k === "mdbc.zotkeyregexp"
+        ? "(?:## Item ID:|[*][*]identifier:[*][*]) ([A-Z0-9]+)"
+        : get(k);
+  return f;
+}
+function htmlAnchor(s: string) {
+  return '<a href="' + s.slice(s.indexOf("(") + 1, -1) + '">Open in Zotero</a>';
+}
+function identityFile(header: string, text: string) {
+  return (
+    header +
+    "\n\n%% begin alpha %%%% end alpha %%" +
+    (text ? text + "\n\n" : "") +
+    "%% begin omega %%%% end omega %%"
+  );
+}
+test.each(["anchor", "block", "mixed", "heading", "bold", "yaml"])(
+  "conflicting %s never authorizes first or cold writes",
+  async (mode) => {
+    const configure = (f: Setup) =>
+      mode === "heading" || mode === "bold" ? useItemExpression(f) : f;
+    for (const group of [false, true])
+      for (const initial of ["", "Shared"]) {
+        const f = configure(withLibraries(fixture(group), group));
+        child(f, initial ? "<p>Shared</p>" : "<p><br></p>");
+        Object.assign(f.children[2]!, { deleted: true });
+        const own = group
+          ? openLink.replace("library", "groups/222")
+          : openLink;
+        const foreign = group
+          ? openLink.replace("AB123456", "ZX987654")
+          : otherLink;
+        const anchor = htmlAnchor(foreign);
+        const prefix = "---\ncitekey: paper\n---\n";
+        const conflict = (
+          {
+            anchor: quotedHeader(anchor),
+            block: "<div>" + anchor + "</div>",
+            mixed: quotedHeader(own) + anchor,
+            heading: prefix + "## Item ID: ZX987654",
+            bold: prefix + "**identifier:** ZX987654",
+            yaml: "---\ncitekey: other\n---\n" + quotedHeader(own),
+          } as Record<string, string>
+        )[mode];
+        const original = identityFile(conflict, initial);
+        f.disk.set(named, original);
+        const before = new Map(f.disk);
+        for (const a of ["open", "check", "save", "refresh", "create"] as const)
+          await expect(f.run(a)).rejects.toThrow();
+        expect(f.z.launchURL).not.toHaveBeenCalled();
+        noWrites(f);
+        child(f, "<p>First</p>");
+        await expect(f.run("save")).rejects.toThrow();
+        const g = configure(withLibraries(coldCopy(f, group), group));
+        child(g, "<p>Second</p>");
+        await expect(g.run("save")).rejects.toThrow();
+        noWrites(f);
+        noWrites(g);
+        expect(f.disk).toEqual(before);
+        expect(g.disk).toEqual(before);
+        if (mode === "mixed" || mode === "yaml") continue;
+        // A different file has an unambiguous qualified link for this parent.
+        const h = configure(withLibraries(coldCopy(f, group), group));
+        child(h, initial ? "<p>Shared</p>" : "<p><br></p>");
+        const header = quotedHeader(own);
+        h.disk.set(qualified, identityFile(header, initial));
+        await h.run("open");
+        expect(h.z.launchURL).toHaveBeenCalledWith(
+          "obsidian://open?path=" + encodeURIComponent(qualified),
+        );
+        await h.run("check");
+        noWrites(h);
+        for (const text of ["First", "Second"]) {
+          const t =
+            text === "First"
+              ? h
+              : configure(withLibraries(coldCopy(h, group), group));
+          child(t, "<p>" + text + "</p>");
+          await t.run("save");
+          expect(t.io.move.mock.calls.map((row) => row[1])).toEqual([
+            qualified,
+          ]);
+          expect(t.disk.get(qualified)).toBe(identityFile(header, text));
+          expect(t.disk.get(named)).toBe(original);
+        }
+      }
+  },
+);
+test.each(["## Item ID:", "**identifier:**"])(
+  "configured %s keeps its actual Markdown source",
+  async (prefix) => {
+    const f = useItemExpression(fixture());
+    Object.assign(f.children[2]!, { deleted: true });
+    child(f, "<p>Shared</p>");
+    const header = prefix + " AB123456";
+    f.disk.set(qualified, identityFile(header, "Shared"));
+    const example = identityFile("~~~md\n" + header + "\n~~~", "Shared");
+    f.disk.set("/v/example.md", example);
+    expect(await f.run("check")).toContain("actual.md");
+    noWrites(f);
+    for (const text of ["First", "Second"]) {
+      const g = text === "First" ? f : useItemExpression(coldCopy(f));
+      child(g, "<p>" + text + "</p>");
+      await g.run("save");
+      expect(g.io.move.mock.calls.map((row) => row[1])).toEqual([qualified]);
+      expect(g.disk.get(qualified)).toBe(identityFile(header, text));
+      expect(g.disk.get("/v/example.md")).toBe(example);
+    }
+  },
+);
+test.each(["create", "refresh"] as const)(
+  "a new HTML destination blocks %s after confirmation",
+  async (action) => {
+    for (const group of [false, true]) {
+      const f = withLibraries(fixture(group), group);
+      if (action === "refresh") {
+        await f.run("create");
+        resetWrites(f);
+        f.fields.title = "Changed";
+      }
+      const link = group ? openLink.replace("library", "groups/222") : openLink;
+      const duplicate = quotedHeader(htmlAnchor(link));
+      const before = new Map(f.disk);
+      f.z.Prompt.confirm.mockImplementationOnce(() => {
+        f.disk.set(qualified, duplicate);
+        return 0;
+      });
+      await expect(f.run(action)).rejects.toThrow();
+      noWrites(f);
+      before.set(qualified, duplicate);
+      expect(f.disk).toEqual(before);
+    }
+  },
+);
+
+test("a disabled filename match never turns a conflicting named anchor into permission to create", async () => {
+  const f = useItemExpression(fixture());
+  f.disk.set(named, identityFile(quotedHeader(htmlAnchor(otherLink)), ""));
+  const before = new Map(f.disk);
+  for (const a of ["open", "check", "save", "refresh", "create"] as const)
+    await expect(f.run(a)).rejects.toThrow();
+  noWrites(f);
+  expect(f.disk).toEqual(before);
+});
+
+test.each(["create", "refresh"] as const)(
+  "formatted item evidence appearing during %s cannot create a second target",
+  async (action) => {
+    const f = useItemExpression(fixture());
+    if (action === "refresh") {
+      await f.run("create");
+      resetWrites(f);
+      f.fields.title = "Revised";
+    }
+    const before = new Map(f.disk),
+      duplicate = "## Item ID: AB123456";
+    f.z.Prompt.confirm.mockImplementationOnce(() => {
+      f.disk.set(qualified, duplicate);
+      return 0;
+    });
+    await expect(f.run(action)).rejects.toThrow();
+    noWrites(f);
+    before.set(qualified, duplicate);
+    expect(f.disk).toEqual(before);
+  },
+);

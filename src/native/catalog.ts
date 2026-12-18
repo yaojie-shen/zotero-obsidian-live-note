@@ -1,4 +1,5 @@
 import MarkdownIt from "markdown-it";
+import { parseFragment } from "parse5";
 import { msg } from "./locale";
 import { metadata, settings } from "../core/locator";
 type Config = ReturnType<typeof settings>;
@@ -45,9 +46,55 @@ const maxNesting = 100;
 const markdown = new MarkdownIt("commonmark", { maxNesting });
 const qualified =
   /^zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})$/;
+// In the pinned parser, link_open is emitted while the label is being
+// parsed. Keep its original bounds. A resolved reference or a normalized
+// destination must never supply an item ID absent from the source.
+markdown.inline.State = class extends markdown.inline.State {
+  override push(type: string, tag: string, nesting: -1 | 0 | 1) {
+    const token = super.push(type, tag, nesting);
+    if (type === "link_open")
+      token.meta = { start: this.pos, end: this.posMax };
+    return token;
+  }
+};
+
+// Decoding is only for detecting potential duplicates, never selection.
+function conflictURI(uri: string) {
+  try {
+    return decodeURIComponent(uri);
+  } catch {
+    return uri;
+  }
+}
+
+// HTML can signal a conflict or duplicate, but can never select a file.
+// Parse as data only. No DOM, script execution or resource loading.
+function anchorTargets(source: string) {
+  const targets: string[] = [];
+  if (!/<a[\s/>]/i.test(source)) return targets;
+  const stack = [parseFragment(source)];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (["pre", "code", "script", "style", "template"].includes(node.nodeName))
+      continue;
+    if (node.nodeName === "a") {
+      const href = node.attrs
+        ?.find((a) => a.name === "href")
+        ?.value.trim()
+        .replace(/[\t\r\n]/g, "");
+      if (href && /^zotero:\/\/select\//i.test(href))
+        targets.push(conflictURI(href));
+    }
+    for (const child of node.childNodes || []) stack.push(child);
+  }
+  return targets;
+}
+
 function inspect(body: string, includeQuotes: boolean) {
   const parts: string[] = [],
-    links: string[] = [];
+    links: string[] = [],
+    anchors: string[] = [],
+    readable: string[] = [];
   let quotes = 0,
     header = true;
   for (const block of markdown.parse(body, {})) {
@@ -57,6 +104,8 @@ function inspect(body: string, includeQuotes: boolean) {
       throw Error(msg("Check Open in Zotero, library and citation key."));
     if (block.type === "blockquote_open") quotes++;
     if (block.type === "blockquote_close") quotes--;
+    if (header && block.type === "html_block")
+      anchors.push(...anchorTargets(block.content));
     if (block.type !== "inline" || (!includeQuotes && quotes)) continue;
     const tokens = block.children || [];
     let href = "",
@@ -67,24 +116,40 @@ function inspect(body: string, includeQuotes: boolean) {
       if (t.type === "html_inline") {
         if (/^<(?:pre|code)\b/i.test(t.content)) code++;
         else if (/^<\/(?:pre|code)\b/i.test(t.content) && code) code--;
+        else if (header && !code) anchors.push(...anchorTargets(t.content));
         parts.push("\0");
       } else if (code) continue;
       else if (t.type === "text") {
-        if (/%% begin .+? %%/i.test(t.content)) header = false;
+        if (header) {
+          const marker = t.content.search(/%% begin .+? %%/i);
+          readable.push(marker < 0 ? t.content : t.content.slice(0, marker));
+          if (marker >= 0) header = false;
+        }
         parts.push(t.content);
       } else if (t.type === "link_open") {
         href = String(t.attrGet("href") || "");
-        const id = qualified.exec(href);
+        const start = t.meta?.start,
+          end = t.meta?.end;
+        const direct =
+          typeof start === "number" &&
+          typeof end === "number" &&
+          block.content[start - 1] === "[" &&
+          block.content.startsWith("](" + href + ")", end);
+        if (header && direct) readable.push(href);
+        else if (header && /^zotero:\/\/select\//i.test(href))
+          anchors.push(conflictURI(href));
+        const id = direct && qualified.exec(href);
         const label = tokens[i + 1];
         if (
           header &&
           id &&
           label?.type === "text" &&
           /^open in zotero$/i.test(label.content) &&
+          block.content.slice(start, end) === label.content &&
           tokens[i + 2]?.type === "link_close"
         )
           links.push(id[1] + "/" + id[2]);
-        // Preserve other destinations for ambiguity and MarkDB checks.
+        // This projection detects conflicts. Never run item patterns on it.
         parts.push("[");
       } else if (t.type === "link_close") {
         parts.push("](" + href + ")");
@@ -94,10 +159,49 @@ function inspect(body: string, includeQuotes: boolean) {
     }
     parts.push("\n");
   }
-  return { visible: parts.join(""), links };
+  return {
+    visible: parts.join(""),
+    links,
+    anchors,
+    readable: readable.join("\0"),
+  };
 }
 export function prose(body: string, includeQuotes = true) {
   return inspect(body, includeQuotes).visible;
+}
+// Run the configured expression on the original Markdown, including
+// heading and emphasis syntax. Trace only the captured key through a
+// second parse to prove it was in readable header text or a literal URL.
+// Replacing the trace labels must reproduce the first parse exactly.
+function itemKeys(body: string, pattern: RegExp, readable: string) {
+  let prefix = "ZoteroKey";
+  while (body.includes(prefix) || readable.includes(prefix)) prefix += prefix;
+  const captures: string[] = [];
+  let end = 0,
+    source = "";
+  for (const hit of body.matchAll(
+    new RegExp(pattern.source, pattern.flags + "d"),
+  )) {
+    const range = hit.indices?.[1];
+    if (!range || !hit[1] || range[0] < end)
+      throw Error(msg("Check Open in Zotero, library and citation key."));
+    source += body.slice(end, range[0]) + prefix + captures.length + "Z";
+    captures.push(hit[1]);
+    end = range[1];
+  }
+  if (!captures.length) return [];
+  const traced = inspect(source + body.slice(end), true).readable;
+  const keys: string[] = [];
+  const restored = traced.replace(
+    new RegExp(prefix + "(\\d+)Z", "g"),
+    (_, index) => {
+      keys.push(captures[Number(index)]);
+      return captures[Number(index)];
+    },
+  );
+  if (restored !== readable)
+    throw Error(msg("Check Open in Zotero, library and citation key."));
+  return keys;
 }
 export function record(c: Config, path: string, text: string) {
   const rel = path.slice(c.root.length + 1, -3),
@@ -113,32 +217,33 @@ export function record(c: Config, path: string, text: string) {
     values.length > 1 ||
     fields.some((v) => typeof v !== "string" || !v || v !== v.trim());
   const explicit = ambiguousKey ? "" : values[0] || "";
-  const inferred =
-    match && c.strategy === "citekeyregexp"
-      ? match[1] || name.replace(/^@/, "")
-      : "";
+  const filename = match ? match[1] || name.replace(/^@/, "") : "";
+  const inferred = c.strategy === "citekeyregexp" ? filename : "";
   const keys = [...new Set([...values, inferred].filter(Boolean))];
-  const { visible, links } = inspect(body, true);
+  const { visible, links, anchors, readable } = inspect(body, true);
   const labels = visible.match(/\[open\s+in\s+zotero\]/gi) || [];
   const header = visible.split(/%% begin .+? %%/i, 1)[0];
   const legacy =
-    c.strategy === "zotitemkey" && !labels.length
-      ? Array.from(header.matchAll(c.zot), (m) => m[1])
-      : [];
+    c.strategy === "zotitemkey" ? itemKeys(body, c.zot, readable) : [];
   const references = Array.from(
-    header.matchAll(
-      /zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})/gi,
-    ),
+    [header, ...anchors]
+      .join("\n")
+      .matchAll(
+        /zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})/gi,
+      ),
     (m) => m[1].toLowerCase() + "/" + m[2].toUpperCase(),
   );
   const uriCount = header.match(/zotero:\/\/select\//gi)?.length || 0;
-  const ambiguousURI = labels.length
-    ? uriCount !== links.length ||
-      references.some((ref) => !links.includes(ref))
-    : !!uriCount &&
-      (uriCount !== 1 ||
-        !legacy.length ||
-        /zotero:\/\/select\/groups\//i.test(header));
+  const ambiguousURI =
+    !!anchors.length ||
+    (labels.length
+      ? uriCount !== links.length ||
+        references.some((ref) => !links.includes(ref))
+      : !!uriCount &&
+        (uriCount !== 1 ||
+          legacy.length !== 1 ||
+          references.length !== 1 ||
+          references[0] !== "library/" + legacy[0]));
   const title = list(props.title)[0] || "";
   const aliases = list(props.aliases ?? props.alias);
   const paper =
@@ -153,6 +258,7 @@ export function record(c: Config, path: string, text: string) {
       (!c.customFilter &&
         !!(references.length || values.length || legacy.length)),
     explicit,
+    filename,
     ambiguousKey,
     ambiguousURI,
     references,
@@ -185,11 +291,30 @@ export function choose(entries: Entry[], identity: string, cite: string) {
   if (entries.some((e) => e.references.includes(identity) && e.ambiguousURI))
     throw Error(msg("Check Open in Zotero, library and citation key."));
   const exact = entries.filter((e) => e.links.includes(identity));
+  // Even when filename matching is disabled, a conflicting named note
+  // is not a missing note. Never turn this hint into positive evidence.
+  if (
+    !exact.length &&
+    cite &&
+    entries.some(
+      (e) =>
+        (e.ambiguousURI || e.ambiguousKey) &&
+        e.filename.toLowerCase() === cite.toLowerCase(),
+    )
+  )
+    throw Error(msg("Check Open in Zotero, library and citation key."));
+  const itemKey = identity.split("/").pop()!;
+  // A second source match can appear during confirmation. It cannot
+  // displace a qualified link or silently become another export target.
   const candidates = exact.length
-    ? exact
+    ? entries.filter(
+        (e) =>
+          e.links.includes(identity) ||
+          (!e.links.length && e.legacy.includes(itemKey)),
+      )
     : entries.filter(
         (e) =>
-          e.legacy.includes(identity.split("/").pop()!) ||
+          e.legacy.includes(itemKey) ||
           (cite && e.keys.some((k) => k.toLowerCase() === cite.toLowerCase())),
       );
   if (!candidates.length)
@@ -199,6 +324,8 @@ export function choose(entries: Entry[], identity: string, cite: string) {
   const e = candidates[0];
   if (
     e.ambiguousKey ||
+    (e.explicit && cite && e.explicit.toLowerCase() !== cite.toLowerCase()) ||
+    (exact.length && e.legacy.some((key) => key !== itemKey)) ||
     e.ambiguousURI ||
     e.labels !== e.links.length ||
     e.labels > 1 ||
