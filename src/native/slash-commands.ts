@@ -95,57 +95,56 @@ export function completionPrefix(
   return text;
 }
 
-// Only unmatched source delimiters suppress completion. Native content,
-// completed wikilinks and escaped characters do not supply delimiters.
+// The cursor starts just after "](". Destinations can contain literal
+// dollars, escaped parentheses and opaque runs that span several offsets.
+function destinationEnd(line: string, start: number) {
+  let depth = 1;
+  for (let i = start; i < line.length; i++) {
+    if (line[i] === "\\") i++;
+    else if (line[i] === "(") depth++;
+    else if (line[i] === ")" && --depth === 0) return i + 1;
+  }
+}
+
+// Track source and destination boundaries together. Skipping a destination
+// keeps any earlier open delimiter intact and cannot introduce another one.
 function sourceContext(before: string, acrossMarks = false) {
-  const line = before
-    .split(acrossMarks ? /[\n\uFFFC]/ : /[\n\0\uFFFC]/)
-    .at(-1)!;
+  const line = before.split(/[\n\uFFFC]/).at(-1)!;
+  const tokens = /\\[^\0]|\[\[[^\[\]\0]*\]\]\(?|`+|\$\$?|\]\(|\0+/g;
   let open = "",
     plain = 0;
-  for (const { 0: token, index } of line.matchAll(
-    /\\.|\[\[[^\[\]]*\]\]|`+|\$\$?/g,
-  )) {
-    if (open) {
+  for (let match; (match = tokens.exec(line));) {
+    const token = match[0];
+    if (token.endsWith("](")) {
+      const end = destinationEnd(line, tokens.lastIndex);
+      if (end === undefined) return { open, line, plain, inTarget: true };
+      tokens.lastIndex = end;
+      plain = end;
+    } else if (token[0] === "\0") {
+      // A native run bounds completion queries and formatting ranges.
+      // Formatting must still respect a formula opened before the run.
+      if (!acrossMarks) open = "";
+      plain = tokens.lastIndex;
+    } else if (open) {
       // Inside a single-dollar span, $$ closes it and opens the next.
       if (token === open) {
         open = "";
-        plain = index + token.length;
+        plain = tokens.lastIndex;
       }
     } else if (token.startsWith("`") || token.startsWith("$")) open = token;
   }
-  return { open, line, plain };
+  return { open, line, plain, inTarget: false };
 }
 
 export function inInlineSource(before: string) {
-  return !!sourceContext(before).open;
+  const { open, inTarget } = sourceContext(before);
+  return !!open || inTarget;
 }
 
 export function escaped(source: string, at: number) {
   let i = at;
   while (source[i - 1] === "\\") i--;
   return (at - i) % 2 === 1;
-}
-
-// Track only Markdown destinations. A completed target cannot donate
-// formatting delimiters to later prose, and an open one is still source.
-function afterTargets(text: string) {
-  let depth = 0,
-    start = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === "\\") {
-      i++;
-      continue;
-    }
-    if (depth) {
-      if (text[i] === "(") depth++;
-      else if (text[i] === ")" && --depth === 0) start = i + 1;
-    } else if (text[i] === "]" && text[i + 1] === "(") {
-      depth = 1;
-      i++;
-    }
-  }
-  return depth ? undefined : text.slice(start);
 }
 
 // The final ')' is pending. Only a balanced, single text destination
@@ -168,13 +167,9 @@ export function trailingLink(source: string) {
     .slice(0, start)
     .split(/[\n\uFFFC]/)
     .at(-1)!;
-  if (
-    /[!\[]$/.test(prefix) ||
-    escaped(source, start) ||
-    sourceContext(prefix, true).open ||
-    afterTargets(prefix) === undefined
-  )
-    return;
+  if (/[!\[]$/.test(prefix) || escaped(source, start)) return;
+  const { open, inTarget } = sourceContext(prefix, true);
+  if (open || inTarget) return;
   const closing: string[] = [];
   for (let i = 0; i < href.length; i++) {
     const c = href[i];
@@ -189,23 +184,15 @@ export function trailingLink(source: string) {
 // A closing emphasis marker may only pair with an opener in the prose
 // after the last formula. Leave the pending backtick for its own shortcut.
 export function markdownTail(before: string) {
-  // Opaque runs cannot supply formatting delimiters, but do not end
-  // a formula or a link destination. Scan before clipping to prose.
-  const { open, line, plain } = sourceContext(before, true);
-  if (open.startsWith("$")) return "";
-  const tail = afterTargets(line);
-  return tail === undefined
-    ? ""
-    : line.slice(
-        Math.max(plain, line.lastIndexOf("\0") + 1, line.length - tail.length),
-      );
+  const { open, line, plain, inTarget } = sourceContext(before, true);
+  return inTarget || open.startsWith("$") ? "" : line.slice(plain);
 }
 
 export function slashBoundary(before: string, hardBreak: boolean) {
   if (hardBreak) return true;
   return (
     (!before || /\s$/.test(before)) &&
-    !/\[\[[^\]\n\0\uFFFC]*$|\]\([^)\n\0\uFFFC]*$/.test(before) &&
+    !/\[\[[^\]\n\0\uFFFC]*$/.test(before) &&
     !inInlineSource(before)
   );
 }

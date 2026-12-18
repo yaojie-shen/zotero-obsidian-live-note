@@ -1298,6 +1298,49 @@ test("opaque runs bound formatting but retain destination depth until a close or
   expect(markdownTail("==Read \0 now=")).toBe(" now=");
 });
 
+test.each([
+  "[old](https://a.example/$filter) \0 ",
+  "[old](https://a.example/($filter(a(b)c))) ",
+  "[old](https://a.example/$filter/\0/x) ",
+  "[old](https://a.example/\\)/$filter) ",
+  "[old](https://a.example/\\$filter) ",
+  "[old](https://a.example/$filter$) ",
+  "[[old]](https://a.example/$filter) ",
+])(
+  "a completed destination cannot open or close later math in %j",
+  async (prefix) => {
+    const { markdownTail, trailingLink } =
+      await import("../src/native/slash-commands");
+    expect.soft(trailingLink(prefix + "$[A](t")).toBeUndefined();
+    expect(markdownTail(prefix + "$a_i+b")).toBe("");
+    expect(trailingLink("$x " + prefix + "[A](t")).toBeUndefined();
+    expect(markdownTail("$x " + prefix + "a_i+b")).toBe("");
+    for (const prose of ["", "\\$", "$done$ "]) {
+      expect(trailingLink(prefix + prose + "[A](t")).toEqual({
+        label: "A",
+        href: "t",
+        length: 5,
+      });
+      expect(markdownTail(prefix + prose + "_ok")).toMatch(/_ok$/);
+    }
+    expectCompletions(prefix, true);
+    expectCompletions(prefix + "$x ", false);
+  },
+);
+
+test("an unfinished destination spans opaque runs and nested parentheses", async () => {
+  const { markdownTail, trailingLink } =
+    await import("../src/native/slash-commands");
+  const open = "[old](https://a.example/($filter/\0/x) ";
+  expect(trailingLink(open + "[A](t")).toBeUndefined();
+  expect(markdownTail(open + "a_i+b")).toBe("");
+  expectCompletions(open, false);
+  for (const boundary of [") ", "\uFFFC "]) {
+    expectCompletions(open + boundary, true);
+    expect(markdownTail(open + boundary + "_ok")).toBe(" _ok");
+  }
+});
+
 test.each(["image", "citation", "math_inline"])(
   "an inline %s keeps a raw destination on the same line",
   async (name) => {

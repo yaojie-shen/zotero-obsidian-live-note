@@ -1286,3 +1286,38 @@ test("preference refresh keeps the composing editor live until the next idle pol
   poll();
   expect(bindReading).toHaveBeenCalledTimes(2);
 });
+
+test.each(["code", "link"])(
+  "a URL dollar before a %s mark cannot enable link or emphasis edits inside a title formula",
+  async (name) => {
+    const { seed, view, tr, type } = await editor(true);
+    Object.assign(view.state.selection.$from, {
+      depth: 2,
+      node: () => ({ type: { name: "blockquote" } }),
+    });
+    const prefix = "[!tip] [old](https://a.example/$filter) ";
+    const start = prefix.length + 3;
+    const resume = (tail: string) =>
+      seed(
+        prefix + "v " + tail,
+        { isText: true, text: prefix, nodeSize: prefix.length, marks: [] },
+        { isText: true, text: "v", nodeSize: 1, marks: [{ type: { name } }] },
+      );
+    resume("$[A](t");
+    type(")");
+    expect
+      .soft(tr.insertText)
+      .toHaveBeenCalledExactlyOnceWith(")", start + 6, start + 6);
+    resume("$a_i+b");
+    expect(type("_")).toBe(prefix + "v $a_i+b_");
+    expect(tr.delete).not.toHaveBeenCalled();
+    expect(tr.addMark).not.toHaveBeenCalled();
+
+    resume("[A](t");
+    type(")");
+    expect(tr.addMark).toHaveBeenCalledWith(start, start + 1, { href: "t" });
+    resume("_ok");
+    type("_");
+    expect(tr.addMark).toHaveBeenCalledWith(start, start + 2, "italic");
+  },
+);
