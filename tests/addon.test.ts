@@ -5,12 +5,15 @@ import { expect, test, vi } from "vitest";
 test("manifest meets Zotero 10 requirements and all plugin icons resolve", () => {
   const manifest = JSON.parse(readFileSync("addon/manifest.json", "utf8"));
   const zotero = manifest.applications.zotero;
+  expect(manifest.homepage_url).toBe(
+    "https://github.com/yaojie-shen/zotero-obsidian-live-note",
+  );
   expect(zotero.id).toBe("obsidian-live-note@yaojie.local");
   expect(zotero.strict_min_version).toBe("7.0");
   expect(zotero.strict_max_version).toBe("10.*");
   expect(new URL(zotero.update_url).protocol).toBe("https:");
   expect(zotero.update_url).toBe(
-    "https://github.com/Yaojie-Shen/zotero-obsidian-live/releases/latest/download/update.json",
+    "https://github.com/yaojie-shen/zotero-obsidian-live-note/releases/latest/download/update.json",
   );
   for (const size of [16, 20, 48, 96])
     expect(manifest.icons[size]).toBe(

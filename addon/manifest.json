@@ -2,13 +2,13 @@
   "manifest_version": 2,
   "name": "Obsidian Live Note",
   "version": "1.1.2",
-  "description": "Enhance native Zotero notes and export saved changes to matched Obsidian notes.",
+  "description": "Use Obsidian-style editing in native Zotero Notes and export child notes with a compatible Zotero Integration template.",
   "author": "Yaojie Shen",
-  "homepage_url": "https://github.com/Yaojie-Shen/zotero-obsidian-live",
+  "homepage_url": "https://github.com/yaojie-shen/zotero-obsidian-live-note",
   "applications": {
     "zotero": {
       "id": "obsidian-live-note@yaojie.local",
-      "update_url": "https://github.com/Yaojie-Shen/zotero-obsidian-live/releases/latest/download/update.json",
+      "update_url": "https://github.com/yaojie-shen/zotero-obsidian-live-note/releases/latest/download/update.json",
       "strict_min_version": "7.0",
       "strict_max_version": "10.*"
     }

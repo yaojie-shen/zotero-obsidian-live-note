@@ -9,6 +9,7 @@ const root = "dist/package/",
   content = root + "chrome/content/";
 fs.rmSync(root, { recursive: true, force: true });
 fs.cpSync("addon", root, { recursive: true });
+fs.copyFileSync("LICENSE", root + "LICENSE");
 const vendors = new Set();
 for (const name of ["host", "template"]) {
   const bundle = await build({
@@ -28,6 +29,9 @@ for (const name of ["host", "template"]) {
     if (vendor) vendors.add(vendor);
   }
 }
+// The prebuilt Nunjucks browser bundle hides these modules from esbuild.
+vendors.add("a-sync-waterfall");
+vendors.add("asap");
 const notices = [];
 for (const vendor of [...vendors].sort()) {
   const dir = path.join("node_modules", vendor);
@@ -48,6 +52,26 @@ for (const vendor of [...vendors].sort()) {
       fs.readFileSync(path.join(dir, name), "utf8"),
   );
 }
+// Minification drops these upstream comments, including the MIT terms.
+function embeddedNotice(label, file, pattern) {
+  const text = fs.readFileSync(path.join("node_modules", file), "utf8");
+  const notice = text.match(pattern)?.[0];
+  assert(
+    notice?.includes("Permission is hereby granted"),
+    "Review license for " + label,
+  );
+  notices.push(label + "\n" + notice);
+}
+embeddedNotice(
+  "events in Nunjucks (MIT)",
+  "nunjucks/browser/nunjucks.js",
+  /\/\/ Copyright Joyent,[\s\S]*?USE OR OTHER DEALINGS IN THE SOFTWARE\./,
+);
+embeddedNotice(
+  "collapse-whitespace in Turndown (MIT)",
+  "turndown/lib/turndown.browser.es.js",
+  /\/\*\*\s+\* The collapseWhitespace function is adapted[\s\S]*?\*\//,
+);
 fs.writeFileSync(root + "THIRD-PARTY-NOTICES.txt", notices.join("\n\n"));
 const files = {};
 for (const path of fs.readdirSync(root, { recursive: true }).sort())
@@ -56,7 +80,7 @@ for (const path of fs.readdirSync(root, { recursive: true }).sort())
     !path.split("/").some((p) => p.startsWith("."))
   )
     files[path] = fs.readFileSync(root + path);
-const dest = "dist/zotero-obsidian-live.xpi";
+const dest = "dist/zotero-obsidian-live-note.xpi";
 const xpi = zipSync(files, { mtime: new Date(2000, 0, 1) });
 const data = unzipSync(xpi);
 const manifest = JSON.parse(Buffer.from(data["manifest.json"]).toString());
@@ -86,6 +110,7 @@ for (const path of Object.values(manifest.icons))
 for (const path of [
   "bootstrap.js",
   "prefs.js",
+  "LICENSE",
   "THIRD-PARTY-NOTICES.txt",
   ...["en-US", "zh-CN"].map((l) => "chrome/locale/" + l + "/native.json"),
   ...[
@@ -111,6 +136,14 @@ assert.equal(
 );
 const pkg = JSON.parse(fs.readFileSync("package.json"));
 const lock = JSON.parse(fs.readFileSync("package-lock.json"));
+assert.equal(path.basename(dest), pkg.name + ".xpi");
+assert.equal(pkg.name, lock.name);
+assert.equal(pkg.name, lock.packages[""].name);
+assert.equal(pkg.homepage, manifest.homepage_url);
+assert.equal(
+  zotero.update_url,
+  pkg.homepage + "/releases/latest/download/update.json",
+);
 for (const v of [pkg.version, lock.version, lock.packages[""].version])
   assert.equal(v, manifest.version);
 for (const file of Object.keys(data))

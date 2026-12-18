@@ -1,15 +1,15 @@
 # Obsidian Live Note
 
-Write in Zotero’s yellow **Notes** editor. On native save, the plugin can update the child-note section of a matching Obsidian note. Zotero remains the source of the child notes. No Markdown or vault metadata is written back into Zotero.
+Use Obsidian-style editing in native Zotero **Notes**. Type Markdown shortcuts, expand LaTeX snippets and follow wikilinks in the library or PDF reader. Zotero keeps your child notes as rich text and handles saving, undo and sync.
 
-The library and PDF reader use only the native Notes editor. In 1.1.2, recognized links show their Obsidian title and alias as soon as the popup appears. For manual commands, right-click one library item and choose **Obsidian Live Note**. Edit the Markdown file itself in Obsidian.
+**One-way export** can update the child-note section of an existing Obsidian note on save. Obsidian Live Note reads the first Zotero Integration export format and renders a compatible Nunjucks template locally in Zotero. It does not run Obsidian or call Zotero Integration’s import command to export. Edit the Markdown file in Obsidian. Changes there never sync back into Zotero.
 
 ## Install or upgrade
 
 If upgrading from 1.1.0 or earlier, save pending edits in the old sidebar or tabs first. Resolve external-change warnings and keep a separate copy of conflicting text. The old version handles shutdown. Once it closes, the new version cannot recover a discarded buffer.
 
-1. Download the XPI from [Releases](https://github.com/Yaojie-Shen/zotero-obsidian-live/releases), or [build it locally](DEVELOPING.md).
-2. In **Tools → Plugins**, use the gear menu and choose **Install Plugin From File**. Select `zotero-obsidian-live.xpi`. Install over the previous version to keep preferences. The plugin ID and update URL are unchanged.
+1. Download the XPI when available from [Releases](https://github.com/yaojie-shen/zotero-obsidian-live-note/releases), or [build it locally](DEVELOPING.md).
+2. In **Tools → Plugins**, use the gear menu and choose **Install Plugin From File**. Select `zotero-obsidian-live-note.xpi`. Install over the previous version to keep preferences. The plugin ID is unchanged. If your version uses the previous update feed, install this build manually to switch to the new feed.
 3. In **Settings → Obsidian Live Note**, choose the vault root containing `.obsidian`, or use **Use MarkDB** to inherit its directory. Select the root even if the papers live in a subfolder. If you only want native editing, turn off **One-way export**. Features are initially enabled and can be switched independently.
 4. In the library, select a child note in the Notes section, or open a PDF and select a child note in the yellow Notes panel. For automatic export, wait for **Verified** before editing for the first time.
 
@@ -63,7 +63,7 @@ Use vault-relative paths without traversal, hidden directories or symbolic links
 Place the generated child notes between two distinct, named persist blocks in your template. Keep the same two block names in the same order in the existing Markdown file. Put personal writing inside the blocks. Only the text between the end of the first block and the beginning of the second can change automatically. Frontmatter, metadata, both personal blocks, import dates and trailing text are untouched. Automatic export never creates a Markdown file. Opening, browsing or selecting an item does not write to the vault. A native child-note save schedules a check after 850 ms. Changes for the same parent coalesce. Pending work is cancelled on shutdown. Wait for **Exported** before quitting.
 
 - Matching prefers the parent’s library and item key in an **Open in Zotero** link before the first protected block. A unique citation key or a configured MarkDB item-key pattern can also identify a file. Missing or ambiguous matches pause export.
-- A first read compares the import area with the current rendered child notes. It tolerates differences in newline style and blank lines at the boundaries. On a match, it remembers the verified hash in memory. Successful writes also persist the hash and child keys in the Zotero profile. Timestamps alone never authorize replacement.
+- A first read compares the import area with the current rendered child notes. It tolerates differences in newline style and blank lines at the boundaries. On a match, it remembers the verified hash in memory. When an automatic export replaces the file, it stores the hash and child keys in the Zotero profile. Timestamps alone never authorize replacement.
 - The template receives saved child notes and their tags. Use the template to decide which notes to display. For each referenced annotation image, emit a wiki embed using its `imageRelativePath`. Missing images are copied from Zotero without overwriting existing files.
 - **Paused** means review is needed. Back up personal edits, compare the existing import area with **Copy proposed text** when available, and reconcile only that area in the Markdown file. Keep personal text in a persist block. Use **Recheck** to compare again. Recheck does not force a write. For a missing target, import it explicitly in Obsidian or use **Create Obsidian Note…** in the library item menu. For deleted or empty children, restore them or intentionally reconcile the Markdown yourself.
 - Before replacement the plugin verifies a full-file backup under `obsidian-live` in the Zotero profile. Backup names start with the library ID and parent item key. To recover, disable automatic export and compare the appropriate backed-up Markdown with the current file before restoring. These local snapshots contain private notes and are not pruned automatically.
@@ -82,7 +82,7 @@ Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an
 
 ## Library item menu
 
-Right-click one regular item, child note or child attachment and choose **Obsidian Live Note**. All three commands use the parent item. They work independently of automatic export. Wait for Zotero to finish saving before a manual import.
+Right-click one regular item, child note or child attachment and choose **Obsidian Live Note**. All three commands use the parent item. They work independently of automatic export. Wait for Zotero to finish saving before a manual export.
 
 | Command | Effect |
 | --- | --- |
@@ -92,10 +92,18 @@ Right-click one regular item, child note or child attachment and choose **Obsidi
 
 Creation and refresh default to Cancel. Manual full refresh can replace an unverified import, so compare edits first. A previous verified baseline still protects a changed import area or removed child. Refresh requires matching protected content. Incomplete, nested, duplicate or reordered markers stop the operation. A timestamp change alone does not trigger a write. Use the profile backup for recovery.
 
-Manual export reads the first format in the selected vault. It stops if a required field is missing.
+Create and Refresh require a valid citation key. Use the format settings above. A new file needs a unique identifier, such as an **Open in Zotero** link in the generated header, for later matching.
+
+## Template compatibility
+
+The local renderer supports a subset of Zotero Integration templates. It supplies selected item fields, creators, tags, relations, attachment metadata, converted child notes and referenced image annotations. Use `filterby`, `format` and `{% persist "name" %}` blocks. Check a sample export before refreshing an entire note. Templates can include private fields and local attachment paths in the output.
 
 Nunjucks, Moment, Turndown and YAML are bundled offline. Zotero provides the native rich-text and math renderers. Templates execute in a separate unprivileged Gecko sandbox with serialized data. Only single-file templates are supported. External template loaders, PDF extraction and OCR are unavailable.
 
 ## Further reading
 
-See [Changes](CHANGELOG.md) and [Development and packaging](DEVELOPING.md).
+See the [source repository](https://github.com/yaojie-shen/zotero-obsidian-live-note), [changelog](CHANGELOG.md) and [development and packaging guide](DEVELOPING.md).
+
+## License
+
+[MIT](LICENSE) © 2026 Yaojie Shen. Bundled dependencies retain their own licenses in `THIRD-PARTY-NOTICES.txt` inside the XPI.

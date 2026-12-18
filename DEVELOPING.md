@@ -1,6 +1,6 @@
 # Development and packaging
 
-Use Node.js 24 or newer. From a clean checkout run the following commands.
+Use Node.js 24 or newer with the [Obsidian Live Note source](https://github.com/yaojie-shen/zotero-obsidian-live-note). From a clean checkout run the following commands.
 
 ```sh
 npm ci
@@ -23,7 +23,7 @@ The [Zotero plugin template](https://github.com/windingwind/zotero-plugin-templa
 
 ## Release checks
 
-Build twice and compare SHA-256 hashes. Inspect the archive and confirm that the package versions, plugin ID, compatibility range, download link and hash in `dist/update.json` agree with `dist/zotero-obsidian-live.xpi`. Only those two files are release artifacts. The build installs nothing and publishes nothing.
+Build twice and compare SHA-256 hashes. Inspect the archive and confirm that the package versions, plugin ID, compatibility range, download link and hash in `dist/update.json` agree with `dist/zotero-obsidian-live-note.xpi`. The [update feed](https://github.com/yaojie-shen/zotero-obsidian-live-note/releases/latest/download/update.json) and XPI must be assets of the same latest release. The XPI filename must match the final segment of `update_link`. Only those two files are release artifacts. The build installs nothing and publishes nothing.
 
 Run the unmodified XPI in a disposable, offline Zotero profile with a separate home, data directory and vault. Test upgrading over the previous XPI, native library and reader edits, undo, composition, keyboard and pointer completion, save and reopen, export conflict and recovery, settings, narrow and dark layouts, and disable cleanup. Start the upgrade from 1.1.1 with a recognized native popup open. The popup inherited at startup must stay native. Move the selection away and back, then verify one localized card and one status line. Both navigation rails should match the disabled state, with no legacy sidebar or tab after restart. Check the menu labels before restart, creation and refresh cancellation, file collisions, no-op refresh and retention of persist blocks. Intercept outbound launches and verify local wikilinks, ordinary URLs, aliases, unlink, undo and round-trip export. Check backup hashes and compare the byte ranges outside the import area. Keep any privileged test driver separate from both the source package and release archive.
 
@@ -37,4 +37,4 @@ In a scrolled narrow pane, switch directly from a tall alias card to HTTPS, Zote
 
 Exercise a second alias with the same destination, a missing or duplicate name and a slow directory walk. Switch to a web link, press Escape, change selection or disable the add-on during a pending lookup. A late result must never replace the next popup or change a native fallback. The display cache can only come from a complete filename scan. Search tolerates partial results and cannot verify uniqueness. Always recheck local destinations before opening and exporting.
 
-The build collects upstream license texts in `THIRD-PARTY-NOTICES.txt` from the bundled dependency graph. Those notices cover dependencies only. Confirm the project’s distribution terms with the maintainer before publication.
+The build includes the project’s [MIT license](LICENSE) in the XPI and collects upstream license texts in `THIRD-PARTY-NOTICES.txt` from the bundled dependency graph. Keep both files in the package. When upgrading Nunjucks or Turndown, recheck the embedded browser code and license comments that esbuild cannot discover as separate packages.

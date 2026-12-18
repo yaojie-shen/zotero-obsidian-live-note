@@ -1,7 +1,14 @@
 {
-  "name": "zotero-obsidian-live",
+  "name": "zotero-obsidian-live-note",
   "version": "1.1.2",
   "private": true,
+  "description": "Use Obsidian-style editing in native Zotero Notes and export child notes with a compatible Zotero Integration template.",
+  "license": "MIT",
+  "homepage": "https://github.com/yaojie-shen/zotero-obsidian-live-note",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yaojie-shen/zotero-obsidian-live-note"
+  },
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
