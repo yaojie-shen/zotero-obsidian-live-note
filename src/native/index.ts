@@ -12,6 +12,8 @@ const enabled = (key: string) =>
   Zotero.Prefs.get("obsidianlive." + key) !== false;
 const features = [
   "style",
+  "checkboxes",
+  "callouts",
   "slash",
   "markdown",
   "latex",
@@ -253,10 +255,11 @@ export function mount(
       if (info) info.system = !!e.data.message.system;
     };
     d.defaultView!.addEventListener("message", track, true);
-    const unbindReading =
-      enabled("links") || enabled("papers")
-        ? bindReading(d, files, enabled, log)
-        : () => {};
+    const unbindReading = ["links", "papers", "checkboxes", "callouts"].some(
+      enabled,
+    )
+      ? bindReading(d, files, enabled, log)
+      : () => {};
     const unbind = ["slash", "markdown", "latex", "links", "papers"].some(
       enabled,
     )
@@ -295,6 +298,8 @@ export function mount(
       if (
         ![
           "style",
+          "checkboxes",
+          "callouts",
           "slash",
           "markdown",
           "latex",

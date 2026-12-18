@@ -334,3 +334,130 @@ html.olv-style #editor-container .editor .editor-core {
 .olv-status-panel button:hover {
   background: var(--fill-quarternary);
 }
+
+/* View-only decorations. Marker text remains in the editor's model. */
+.primary-editor [data-olv-color="teal"] {
+  --olv-color: light-dark(#087980, #57bdc7);
+}
+.primary-editor [data-olv-color="gray"] {
+  --olv-color: light-dark(#68727e, #adb7c3);
+}
+.primary-editor [data-olv-color="blue"] {
+  --olv-color: light-dark(#3365bd, #7eaaff);
+}
+.primary-editor [data-olv-color="violet"] {
+  --olv-color: light-dark(#754fbb, #bf9bf5);
+}
+.primary-editor [data-olv-color="green"] {
+  --olv-color: light-dark(#15805b, #6dcc9b);
+}
+.primary-editor [data-olv-color="red"] {
+  --olv-color: light-dark(#bd444b, #ff8088);
+}
+.primary-editor [data-olv-color="amber"] {
+  --olv-color: light-dark(#b57121, #dba269);
+}
+.primary-editor .olv-task {
+  list-style: none !important;
+}
+.primary-editor .olv-task > p:first-child,
+.primary-editor .olv-title {
+  position: relative;
+}
+.primary-editor .olv-marker {
+  font-size: 0;
+  letter-spacing: 0;
+}
+.primary-editor .olv-task > p:first-child > .olv-marker,
+.primary-editor .olv-title::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -1.48em;
+  top: 0.32em;
+  font-size: max(14px, var(--font-size));
+  width: 1.08em;
+  height: 1.08em;
+  background: var(--olv-color);
+  mask: var(--olv-icon) center/contain no-repeat;
+}
+.primary-editor .olv-task > p:first-child > .olv-marker {
+  display: inline-block;
+  color: transparent;
+  overflow: hidden;
+  cursor: pointer;
+  z-index: 1;
+}
+.primary-editor blockquote.olv-callout {
+  margin: 1em 0;
+  padding: 0.7em 1em;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--olv-color) 10%, transparent);
+  color: inherit;
+}
+.primary-editor .olv-callout > p.olv-title {
+  color: var(--olv-color);
+  font-weight: 650;
+  margin: 0;
+}
+.primary-editor p.olv-title::before {
+  position: static;
+  display: inline-block;
+  vertical-align: -0.2em;
+  margin-inline-end: 0.42em;
+}
+.primary-editor .olv-title .olv-marker[data-label]:not([data-label=""])::after {
+  content: attr(data-label);
+  font-size: max(14px, var(--font-size));
+}
+.primary-editor .olv-callout > :last-child {
+  margin-bottom: 0;
+}
+.primary-editor .olv-symbol {
+  font-family: "KaTeX_Math", serif;
+  font-style: italic;
+}
+.primary-editor .olv-subscript {
+  vertical-align: sub;
+  font-size: 0.72em;
+  line-height: 0;
+}
+.primary-editor .olv-fold {
+  float: inline-end;
+  color: inherit;
+  background: none;
+  border: 0;
+  font-size: inherit;
+  width: 1.7em;
+  height: 1.7em;
+  padding: 0;
+  cursor: pointer;
+}
+.primary-editor .olv-fold::before {
+  content: "";
+  display: inline-block;
+  width: 0.45em;
+  height: 0.45em;
+  border-right: 2px solid;
+  border-bottom: 2px solid;
+  transform: rotate(-45deg);
+}
+.primary-editor .olv-fold[aria-expanded="true"]::before {
+  transform: rotate(45deg) translate(-20%, -20%);
+}
+.primary-editor
+  .olv-callout:has(> .olv-title > .olv-fold[aria-expanded="false"])
+  > :not(:first-child),
+.primary-editor
+  .olv-title:has(> .olv-fold[aria-expanded="false"])
+  .olv-callout-body {
+  display: none;
+}
+.primary-editor .olv-title .olv-callout-body {
+  font-weight: normal;
+  color: CanvasText;
+}
+.primary-editor .olv-fold:focus-visible {
+  outline: 2px solid currentColor;
+  border-radius: 4px;
+}

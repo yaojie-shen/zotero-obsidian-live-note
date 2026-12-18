@@ -1,3 +1,4 @@
+import { calloutMarker, taskMarker } from "./markers";
 import Turndown from "turndown";
 const converter = new Turndown({
   headingStyle: "atx",
@@ -12,6 +13,28 @@ converter.escape = (text) =>
     )
     .map((part, i) => (i % 2 ? part : escape(part)))
     .join("");
+// Restore only the leading marker in its own container. Delegate numbering,
+// indentation and nested quotes to Turndown's original block rules.
+for (const filter of ["li", "blockquote"] as const) {
+  const render = converter.rules.array.find(
+    (rule) => rule.filter === filter,
+  )!.replacement!;
+  converter.addRule(filter + "Marker", {
+    filter,
+    replacement(content, node, options) {
+      const first = node.firstChild;
+      const start = first?.nodeName === "P" ? first.firstChild : first;
+      if (start?.nodeType === 3) {
+        const marker = (filter === "li" ? taskMarker : calloutMarker)(
+          start.textContent || "",
+        )?.[0];
+        if (marker && content.trimStart().startsWith(escape(marker)))
+          content = content.replace(escape(marker), marker);
+      }
+      return render(content, node, options);
+    },
+  });
+}
 converter.remove(["script", "style", "iframe"]);
 converter.addRule("highlight", {
   filter: (node) =>

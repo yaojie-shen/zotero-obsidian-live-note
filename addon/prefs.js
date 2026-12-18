@@ -9,3 +9,5 @@ pref("extensions.zotero.obsidianlive.preview", true);
 pref("extensions.zotero.obsidianlive.links", true);
 pref("extensions.zotero.obsidianlive.papers", true);
 pref("extensions.zotero.obsidianlive.export", true);
+pref("extensions.zotero.obsidianlive.checkboxes", true);
+pref("extensions.zotero.obsidianlive.callouts", true);

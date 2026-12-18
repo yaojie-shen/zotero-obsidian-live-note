@@ -1,3 +1,4 @@
+import { presentation } from "./presentation";
 import { msg } from "./locale";
 import {
   literals,
@@ -22,6 +23,7 @@ function decorate(view: any, w: any, enabled: Enabled) {
   const SetType = view.state.search$?.decorations?.constructor;
   if (!Decoration?.inline || !SetType?.create || view.props.decorations)
     return () => {};
+  const present = presentation(enabled, w, Decoration);
   let last: any, decorations: any;
   const compute = expose(() => {
     try {
@@ -31,8 +33,17 @@ function decorate(view: any, w: any, enabled: Enabled) {
       function span(a: number, b: number, attrs: object) {
         spans.push(Decoration.inline(a, b, into(attrs, w)));
       }
-      model.descendants((node: any, pos: number) => {
+      model.descendants((node: any, pos: number, parent: any) => {
         node = node.wrappedJSObject || node;
+        if (node.type.name === "listItem" || node.type.name === "blockquote")
+          present(
+            node,
+            pos,
+            parent.wrappedJSObject || parent,
+            spans,
+            span,
+            last,
+          );
         if (node.type.spec.code || node.type.name.startsWith("math"))
           return false;
         if (
@@ -75,7 +86,35 @@ function decorate(view: any, w: any, enabled: Enabled) {
   props.wrappedJSObject.decorations = compute;
   view.setProps(props.wrappedJSObject);
   const installed = view.props.decorations;
+  function editMarker(e: MouseEvent) {
+    if (e.button !== 0 || !view.editable) return;
+    // Gecko can route a click in the gutter to the list item itself.
+    const mark = (e.target as Element)
+      .closest(".olv-task")
+      ?.querySelector(":scope > p:first-child > .olv-marker");
+    if (!mark) return;
+    const rect = mark.getBoundingClientRect();
+    if (
+      e.clientX < rect.left ||
+      e.clientX > rect.right ||
+      e.clientY < rect.top ||
+      e.clientY > rect.bottom
+    )
+      return;
+    const at = view.posAtDOM(mark, 0) + 1;
+    const { selection, tr } = view.state;
+    const range = Object.getPrototypeOf(selection.constructor).fromJSON(
+      tr.doc,
+      into({ type: "text", anchor: at, head: at + 1 }, w),
+    );
+    e.preventDefault();
+    e.stopPropagation();
+    view.dispatch(tr.setSelection(range));
+    view.focus();
+  }
+  view.dom.addEventListener("mousedown", editMarker, true);
   return () => {
+    view.dom.removeEventListener("mousedown", editMarker, true);
     if (!view.isDestroyed && view.props.decorations === installed)
       view.setProps(into({ decorations: undefined }, w).wrappedJSObject);
   };
@@ -95,6 +134,7 @@ export function bindReading(
   } catch (e) {
     log("decorations: " + e);
   }
+  if (!enabled("links") && !enabled("papers")) return clean;
   const popup = doc.createElement("div");
   popup.className = "olv-card";
   popup.setAttribute("role", "group");

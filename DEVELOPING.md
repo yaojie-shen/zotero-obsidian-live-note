@@ -17,6 +17,7 @@ The automated export suite uses synthetic data and an in-memory filesystem, so n
 - `src/host.ts` registers a single library item menu and serializes disk operations across windows. Navigation, layout, tab restoration, and editor ownership stay with Zotero.
 - `src/native/index.ts` scopes native views and save notifications. `input.ts` dispatches transactions to the active ProseMirror text or math view. `latex.ts` parses snippet data without evaluating snippet code.
 - `slash.ts` tracks a typed query and positions its menu. `slash-commands.ts` checks Zotero’s schema and dispatches a single native transaction. `status.ts` attaches the export indicator to the native toolbar. It receives read-only status, copy and recheck callbacks.
+- `presentation.ts` adds view-only callout and task decorations. `core/markers.ts` shares leading marker recognition with Markdown export.
 - `reading.ts` applies view-only ProseMirror decorations for literal links and labels Zotero's own hyperlink popup. `links.ts` resolves unique local targets for display, opening, and conversion. Never patch the stored document to change how it looks.
 - `catalog.ts` separates cached search from fresh export matching. Search metadata and the link-card filename list cache for 20 seconds and refresh asynchronously. When the filename list is unavailable, only a likely local link waits up to 120 ms for a lookup, while web and Zotero links skip it.
 - `export.ts` handles one-way export. Native child-note saves schedule a check after 850 ms, coalesce repeated saves for the same parent, and cancel pending work on shutdown. Shared template and conversion code lives under `src/core`.
@@ -55,6 +56,10 @@ Run the same sequences without the add-on and with Markdown shortcuts on and off
 Try both `/` and `[[` after `$2 + x `, `$2 + x$ `, `Cost $25 ` and `Cost \$25 `. Only the second and fourth allow completion. Check a hard break after an unmatched backtick, native code and links, aliases, two consecutive wiki completions, ordinary Enter, headings, emphasis, math snippets and fractions.
 
 Capture the first visible frame after typing `/`, check that IME composition hides the menu, then start a new query and apply a heading with `/h2` in the middle of formatted text. Check the model, cursor, undo, redo, save, reopen and exported bytes. Exercise both math modes, lists, code and link completion. Repeat after cancelling, pasting, scrolling away and toggling the slash setting. Check that disabling other modules leaves the menu usable without their actions.
+
+### Native presentation
+
+At 320 and 490 px, compare light and dark native bullet lists and blockquotes with both display preferences on and off. Test all [Minimal states](https://minimal.guide/checklists), including upper and lower case, wrapped lines and nested ordinary items. Click an icon and replace one character. Verify undo, redo, save and restart. Check typed and existing [callouts](https://help.obsidian.md/callouts), title-only and nested quotes, a hard break, inline math, code, links and numbered body lists. Activate the chevron with the mouse, Space and Enter. Confirm focus changes and folding alone do not edit or export the note. Edit a folded callout’s title after expanding it and check undo preserves the open view. Inspect the stored HTML, database and Markdown for marker case, nested indentation, protected blocks and absence of decoration classes and controls.
 
 ### First-paint regression
 

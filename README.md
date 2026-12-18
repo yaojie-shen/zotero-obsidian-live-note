@@ -63,6 +63,16 @@ Escape each literal dollar with one backslash, as in `Cost \$25 then $a+b$`. The
 
 Slash and wiki completion pause inside unfinished dollar spans and backtick code. For example, `$25` opens source just like `$x`, while `\$25` leaves completion available. Delimiters in completed wikilinks, native links, code or math nodes do not affect later plain text.
 
+### Callouts and task markers
+
+Type `> ` to start a native quote. Begin its first paragraph with `[!tldr] Title` to show a teal abstract callout. Replace `Title` with your own text or leave it out to show the type name. Existing and nested quotes use the same [Obsidian callout types and aliases](https://help.obsidian.md/callouts). Unrecognized types use the note style. Use `[!tip]+` for an initially expanded callout or `[!tip]-` for a collapsed one. Click the chevron or focus it and press Space or Enter. Folding is local to the open editor. Reopening uses the sign in the note.
+
+Type `- ` to start a native bullet list, then type a marker and a space before the text. For example, `[b] Read later` shows an amber bookmark. All 22 [Minimal checklist markers](https://minimal.guide/checklists) are supported. Case matters, so `[i]` means information and `[I]` means idea. Click an icon to select the character between the brackets, then type its replacement. Use Space for an empty checkbox. Nothing toggles automatically. Numbered lists keep their numbers.
+
+Use a plain marker at the start, outside links and code. To edit the source directly, turn off **Obsidian callouts** or **Minimal task markers** in **Settings → Obsidian Live Note → Native child notes**. These independent switches affect display only. The markers stay in Zotero and are preserved on Markdown export. If the old export contains escaped brackets, follow the export recovery instructions below before changing it.
+
+With **Preview math while typing** on, callout prose can also display simple inline source such as `$f$` and `$h_{seg}$` in math italics with a subscript. This is a visual aid for a single letter with an optional braced alphanumeric subscript within one text run. Use native math for more complex TeX. Opening a note leaves the source unchanged.
+
 ### LaTeX Suite snippets
 
 The add-on reads literal snippets and variables from `.obsidian/plugins/obsidian-latex-suite/data.json`, supporting string triggers, bounded regular-expression captures, mode and priority flags, numbered tab stops, defaults, and visual selections. Typing, Markdown shortcuts, and links work while settings load, and suite shortcuts apply to new input once ready. Missing or unreadable files fall back to a small built-in set. JavaScript in the snippet list never runs. The add-on uses a built-in implementation when it recognizes the suite's `iden1`–`iden9` rule. External snippet files, arbitrary callbacks, complex regular expressions, linked editing of repeated placeholders, concealment, and full bracket colorization are unsupported. Reload the add-on after editing that file.
