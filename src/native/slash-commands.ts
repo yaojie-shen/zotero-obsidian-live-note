@@ -16,24 +16,9 @@ const commands = [
   ["blockquote", "Quote", "❝", "blockquote"],
   ["callout", "Callout", "", "callouts"],
   ["codeBlock", "Code block", "<>", "codeblock pre"],
-  [
-    "math_inline",
-    "Inline math",
-    "𝑥",
-    "inlinemath equation mk",
-  ],
-  [
-    "math_display",
-    "Display math",
-    "∑",
-    "displaymath equation dm",
-  ],
-  [
-    "links",
-    "Vault link",
-    "[[",
-    "vaultlink wiki wikilink note",
-  ],
+  ["math_inline", "Inline math", "𝑥", "inlinemath equation mk"],
+  ["math_display", "Display math", "∑", "displaymath equation dm"],
+  ["links", "Vault link", "[[", "vaultlink wiki wikilink note"],
   ["papers", "Paper link", "@", "paperlink cite citation"],
 ] as const;
 
@@ -216,7 +201,7 @@ export function available(
   if (start < $from.start() || from <= start || from - start > 33) return;
   const query = state.doc.textBetween(start, from, "\n", "\uFFFC");
   if (
-    !/^\/[A-Za-z0-9]{0,32}$/.test(query) ||
+    !/^\/[a-zA-Z0-9]{0,32}$/.test(query) ||
     query.length !== from - start ||
     state.doc.rangeHasMark(start, from, state.schema.marks.code) ||
     state.doc.rangeHasMark(start, from, state.schema.marks.link)

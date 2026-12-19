@@ -7,6 +7,7 @@ import {
   slashBoundary,
 } from "../src/native/slash-commands";
 import { bindInput, wikiQuery } from "../src/native/input";
+import * as locale from "../src/native/locale";
 import { slashMenu } from "../src/native/slash";
 import { bindStatus, type Status } from "../src/native/status";
 
@@ -88,12 +89,15 @@ test.each([
   expect(slashBoundary(text, false)).toBe(false);
 });
 
-test("a hard break starts a line, and English command prefixes ignore case", () => {
+test("a hard break starts a line", () => {
   expect(slashBoundary("before\uFFFC", true)).toBe(true);
   expect(slashBoundary("before\uFFFC", false)).toBe(false);
+});
+
+test("English command prefixes and aliases ignore case", () => {
   const ids = (q: string) => filterCommands(q).map(([id]) => id);
   expect(ids("H2")).toEqual(["heading2"]);
-  expect(ids("heading")).toEqual(["heading1", "heading2", "heading3"]);
+  expect(ids("head")).toEqual(["heading1", "heading2", "heading3"]);
   expect(ids("math")).toEqual(["math_inline", "math_display"]);
   expect(ids("list")).toEqual(["bulletList", "orderedList"]);
   expect(ids("paper")).toEqual(["papers"]);
@@ -260,6 +264,18 @@ test("a stale selection, escape or unmatched Enter cannot consume text or reopen
   slash.update();
   expect(find(".olv-slash")).toBeNull();
 });
+
+test.each(["公式", "论文", "标题", "列表", "提示块", "警告", "wiki笔记"])(
+  "typing %s after a slash leaves the text and Enter to the editor",
+  (text) => {
+    const { insert, key, find, view } = editor();
+    insert("/");
+    for (const ch of text) insert(ch);
+    expect(find(".olv-slash")?.textContent).toBeUndefined();
+    expect(key("Enter")).toBeUndefined();
+    expect(view.dispatch).not.toHaveBeenCalled();
+  },
+);
 
 test("a composition can filter a live session but cannot trigger on its own", () => {
   const { insert, find, slash, view } = editor();
@@ -1065,9 +1081,17 @@ function liveInput() {
   };
 }
 
-test.each(["frame", "input", "focusout", "movement", "unbind"])(
-  "a delayed composition commit respects %s",
-  async (outcome) => {
+test.each([
+  ["frame", "wiki"],
+  ["input", "wiki"],
+  ["focusout", "wiki"],
+  ["movement", "wiki"],
+  ["unbind", "wiki"],
+  ["frame", "笔记"],
+  ["input", "笔记"],
+])(
+  "a delayed composition commit respects %s with %s",
+  async (outcome, query) => {
     const e = liveInput();
     e.emit("beforeinput", { inputType: "insertText", data: "/" });
     e.setText("/");
@@ -1076,7 +1100,7 @@ test.each(["frame", "input", "focusout", "movement", "unbind"])(
     e.view.composing = true;
     e.emit("compositionstart");
     expect(e.emit("keydown", { key: "Enter", isComposing: true })).toBe(false);
-    e.setText("/wiki");
+    e.setText("/" + query);
     e.emit("compositionend");
     await Promise.resolve();
     expect(e.menu()).toBeNull();
@@ -1086,9 +1110,12 @@ test.each(["frame", "input", "focusout", "movement", "unbind"])(
     e.view.composing = false;
     if (outcome === "input") e.emit("input");
     e.frame();
-    if (outcome === "frame" || outcome === "input")
+    if (query === "wiki" && (outcome === "frame" || outcome === "input"))
       expect(e.menu()?.textContent).toContain("Vault link");
-    else expect(e.menu()).toBeNull();
+    else {
+      expect(e.menu()?.textContent).toBeUndefined();
+      expect(e.emit("keydown", { key: "Enter" })).toBe(false);
+    }
     expect(e.view.dispatch).not.toHaveBeenCalled();
     e.unbind();
   },
@@ -1259,7 +1286,19 @@ test("English callout names and aliases route to the requested marker", () => {
     "callout",
   ]);
   expect(filterCommands("callout").map((row) => row[0])).toEqual(["callout"]);
-  expect(filterCommands("warn")[0][4]).toBe("warning");
+});
+
+test("localized menu labels do not become command aliases", () => {
+  const msg = vi
+    .spyOn(locale, "msg")
+    .mockImplementation((label) => (label === "Warning" ? "警告" : label));
+  try {
+    expect(filterCommands("warn")[0][1]).toBe("警告");
+    for (const q of ["公式", "论文", "笔记", "标注块", "提示", "警告", "概要"])
+      expect(filterCommands(q)).toEqual([]);
+  } finally {
+    msg.mockRestore();
+  }
 });
 
 test("a plain quote choice identifies a marker that would hide literal text", async () => {
