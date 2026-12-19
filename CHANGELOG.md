@@ -1,26 +1,26 @@
 # Changelog
 
+## 1.2.2
+
+- One-way export now starts off, including after upgrades from versions without vault-specific consent. Check the setup in Settings, then opt in for that vault. Manual commands remain available while automatic export is off.
+- Read export paths from the first Zotero Integration format in the selected vault and prompt for missing settings before writing. Only creation needs an output filename, and only images in child notes included by the template need an image folder.
+- Pass all live child notes to the template. Review tag filters before enabling export. Paper search now includes custom frontmatter field text.
+
 ## 1.2.1
 
 - Create native callouts from the slash menu or convert existing paragraphs and quotes with Format Text. Edit titles, switch types and folding defaults, or convert back in place.
 
 ## 1.2.0
 
-- Display Obsidian callouts and Minimal task markers in native Notes. Fold nested callouts, edit task markers and preserve their Markdown on export.
-- Follow Zotero’s timing for manual inline and display math. Use `\$` for literal dollars. Slash and wiki completion no longer infer prices.
-- Type `/` at a line start or after whitespace in library and PDF reader child notes. Filter native formatting, math and link commands in English. Use the keyboard or mouse and undo the command in one step.
-- Enable or disable the slash menu independently. Keep queries literal on cancellation and let Zotero handle typing in links, code and formulas.
-- Move one-way export status from the bottom of Notes to a document icon in the formatting toolbar. Hover or focus for status, then open details for the matched filename, error text, Copy proposed text and Recheck.
-- Keep the native Edit and Unlink controls with their link if a lookup finishes while the label is offscreen.
+- Render Obsidian callouts and Minimal task markers in native Notes. Fold nested callouts, edit task markers, and preserve their Markdown on export.
+- Match Zotero's timing for manual inline and display math, use `\$` for literal dollars, and stop slash and wiki completion from inferring prices.
+- Type `/` at a line start or after whitespace in library and PDF reader child notes to filter formatting, math, and link commands in English. Apply by keyboard or mouse and undo in one step.
+- Toggle the slash menu independently, keep cancelled queries literal, and let Zotero handle typing in links, code, and formulas.
+- Move one-way export status from the bottom of Notes to a document icon in the formatting toolbar. Hover or focus for status, and open details for matched filename, error text, Copy proposed text, and Recheck.
+- Keep native Edit and Unlink controls with their link when a lookup finishes while the label is offscreen.
 
 ## 1.1.2
 
-- Read export paths from the first Zotero Integration format in the selected vault. Stop before writing on missing or unsafe required settings while keeping editing and navigation active.
-- Follow child-note filters when preparing annotation images, attachments, and verified child keys. Pause when the template drops a required embed or the add-on cannot verify the rendered notes.
-- Use CommonMark to distinguish item links in callouts and blockquotes from code examples inside lists or after thematic breaks. Check HTML anchors for conflicts and match configured item keys against the original Markdown. Check link destinations for conflicting item keys even when a title or reference definition prevents a positive match. Recheck for duplicates and changed image bytes before writing.
-- Check web item owners as well as item keys. Pause on an unknown or conflicting personal account or group, and keep checking wrapped HTML addresses for duplicates.
-- Check each child's contribution even when the combined text stays the same. Mark a pending write in the profile so an interrupted replacement cannot reuse the previous comparison.
-- Verify the template's persist blocks and generated area before automatic updates. Stop a full refresh if repairing YAML would change protected text.
 - Show the localized Obsidian title and alias on the first visible frame of a recognized native link, keeping Zotero's Edit and Unlink controls and original note HTML.
 - Reuse verified filenames for display and recheck the vault before opening or exporting. Leave ordinary URLs alone and keep Zotero's popup for ambiguous, missing, or slow lookups.
 - Reload rules and discard pending work when the effective vault changes, including MarkDB-inherited directories.
@@ -37,7 +37,7 @@
 
 - Enhance native child notes in the library and PDF reader with optional typography, Markdown shortcuts, math snippets, and wikilink completion.
 - Add settings for the vault, editor features, and one-way export in English and Simplified Chinese.
-- Export native saves into the verified import area of existing Markdown files. Pause on conflicts, deleted children, missing images, and ambiguous matches, and keep recoverable backups in the Zotero profile.
+- Export native saves into the verified import area of existing notes. Pause on conflicts, deleted children, missing images, and ambiguous matches, and keep recoverable backups in the Zotero profile.
 - Keep the separate Markdown sidebar and full-width tab alongside native editing, and keep manual full refresh distinct from automatic export.
 - Produce a reproducible XPI, hashed update manifest, and bundled dependency notices.
 

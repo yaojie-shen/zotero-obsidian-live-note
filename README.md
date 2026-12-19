@@ -1,176 +1,153 @@
 # Obsidian Live Note
 
-Obsidian Live Note brings nearly the full Obsidian editing experience to Zotero Notes. Open a PDF, select a child note, and write `## Main result` or `$x_i$` as you read. Add `[[Baseline Methods|baselines]]`, click the rendered link for a preview card, and click its title to open the note in Obsidian.
+**Obsidian Live Note** brings Obsidian’s writing shortcuts and wikilinks to Zotero’s native Notes panel. Write beside the PDF. If you use Zotero Integration, you can also keep your paper note in Obsidian up to date as you write.
 
-Zotero keeps your note as rich text and handles saving, undo, and sync. Optional one-way export updates the child-note section of a matching Markdown note locally on save.
+<p align="center">
+  <a href="assets/reader-note.png"><img src="assets/reader-note.png" width="850" alt="A sample PDF shows a 28 × 28 handwritten digit and the values of nine highlighted pixels. Beside it, a Zotero note links to Image classification and asks why the model predicted 8."></a>
+</p>
 
-## Get started
+## What you get
 
-If upgrading from 1.1.0 or earlier, save pending edits in the old sidebar or tabs first, resolve external-change warnings, and keep a separate copy of conflicting text. The old version handles shutdown, and once it closes the new version cannot recover a discarded buffer.
+<table>
+  <thead>
+    <tr>
+      <th width="50%" align="left">What you can do</th>
+      <th width="50%">In Zotero</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td width="50%">
+        <strong>Write beside the PDF</strong>
+        <p>Why did the model read a handwritten 3 as an 8? Type <code>/question</code> to capture the question while the figure is in view.</p>
+        <a href="#try-it-in-zotero">Try it without a vault</a>
+      </td>
+      <td width="50%" align="center">
+        <a href="assets/question-command.png"><img src="assets/question-command.png" width="410" alt="Typing /question in Zotero offers a Question callout."></a>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <strong>Use Minimal’s Alternate Checkboxes</strong>
+        <p>Type <kbd>-</kbd> <kbd>Space</kbd> <kbd>[</kbd> <kbd>b</kbd> <kbd>]</kbd> <kbd>Space</kbd> to mark the original pixel values with a bookmark. Use <code>- [ ]</code> for the follow-up task. These markers work without a vault.</p>
+        <a href="docs/editing.md#minimal-task-markers">See the checklist shortcuts</a>
+      </td>
+      <td align="center">
+        <a href="assets/minimal-bookmark.png"><img src="assets/minimal-bookmark.png" width="410" alt="The note shows an amber bookmark beside Figure 1. The blue tutorial panel says to press minus and Space for a bullet, then type [b] and press Space to mark it as a bookmark."></a>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <strong>Enter formulas with LaTeX Suite shortcuts</strong>
+        <p>In the Zotero editor, type <kbd>mk</kbd> to start inline math, <kbd>x/</kbd> to make a fraction, then <kbd>255</kbd> for the denominator. Type the keys in order without spaces. Press <kbd>Tab</kbd> twice to return to text. This sequence uses the built-in shortcuts. You can also connect a vault to reuse supported LaTeX Suite snippets.</p>
+        <a href="docs/editing.md#latex-suite-snippets">See the formula shortcuts</a>
+      </td>
+      <td align="center">
+        <a href="assets/latex-suite.png"><img src="assets/latex-suite.png" width="410" alt="Zotero previews x over 255. The blue tutorial panel says to type mk to start inline math, x slash to make a fraction, and 255 to fill the denominator. Press Tab twice to return to text."></a>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <strong>Find the paper again by topic</strong>
+        <p>Type <code>[[Ima</code> and select <strong>Image classification</strong> from your vault. Once the paper note is exported, it appears in that topic’s backlinks in Obsidian.</p>
+        <a href="#link-the-paper-to-your-vault">Connect your vault</a>
+      </td>
+      <td align="center">
+        <a href="assets/link-completion.png"><img src="assets/link-completion.png" width="410" alt="Vault search results for [[Ima with Image classification selected."></a>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <strong>Update your notes without reimporting the paper</strong>
+        <p>With a compatible Zotero Integration template, turn on one-way export. When you save a correction in Zotero, only the reading notes in the matching Markdown file change. Your outline and commentary stay in place.</p>
+        <a href="#send-reading-notes-to-obsidian">Set up one-way export</a>
+      </td>
+      <td align="center">
+        <a href="assets/export-status.png"><img src="assets/export-status.png" width="410" alt="The document icon in Zotero reports Exported for @digit-classification.md."></a>
+      </td>
+    </tr>
+  </tbody>
+</table>
 
-1. [Build `zotero-obsidian-live-note.xpi` locally](DEVELOPING.md).
-2. In Zotero, open **Tools → Plugins**, open the gear menu, and choose **Install Plugin From File**. Select `zotero-obsidian-live-note.xpi`. Installing over an earlier build keeps preferences because the plugin ID is unchanged. If your earlier copy used the previous update feed, install manually to switch feeds.
-3. Select a disposable child note in the library **Notes** section, or open a PDF and pick one in the yellow **Notes** panel.
-4. Try an edit right away. At the start of an empty paragraph, type `##` and press Space. Type `Summary` and press Enter. In the new paragraph, type `mk` to start an inline formula, type `@a` for alpha, then press Tab to leave the formula.
+## How the plugins work together
 
-Markdown shortcuts, math formulas, and built-in math snippets work right away with no vault set. Features start enabled and toggle independently, so open **Settings → Obsidian Live Note** and turn off **One-way export** if you only want editing and navigation. In that same pane, choose the vault root containing `.obsidian` (or enable **Use MarkDB** to inherit its directory) when you want vault note and paper search, wikilink resolution and opening in Obsidian, vault LaTeX Suite snippets, or one-way export. Pick the vault root even if your papers live in a subfolder.
+Live Note runs in **Zotero**, where you read and write. For the full workflow, use **Zotero Integration** to create the paper note in Obsidian. Live Note can then reuse that template to update the reading notes as you edit.
 
-Native editing targets Zotero 10 on macOS and relies on internal Zotero 10 interfaces. Manual commands require Zotero's MenuManager. The manifest allows Zotero 7.0 through 10.x, though earlier versions and other operating systems are unvalidated. Vault paths must be absolute POSIX paths with no symbolic links. Only native child notes in the library and PDF reader are supported. Standalone notes, attachment notes, merge dialogs, and separate note windows stay unchanged.
+| Plugin | Where it runs | When to use it |
+| --- | --- | --- |
+| Zotero Integration | Obsidian | Import a paper into your vault and define its Markdown template. Live Note uses the first export format configured there for one-way export. [Zotero Integration](https://github.com/community-archive/obsidian-zotero-integration) |
+| Better BibTeX | Zotero | Zotero Integration uses it for its import workflow. Live Note also accepts Zotero’s native citation key when matching a paper to its Markdown file. [Better BibTeX](https://retorque.re/zotero-better-bibtex/) |
+| MarkDB-Connect | Zotero | Optional. If you already use it to find your paper notes, turn on **Use MarkDB** in Live Note to reuse its vault and matching settings. [MarkDB-Connect](https://github.com/daeh/zotero-markdb-connect) |
 
-## Writing in Zotero Notes
+Point both plugins at the same vault and import one test paper with a compatible template. Follow the export setup steps to turn on automatic updates and verify the test paper before editing it. [Connect your vault](#link-the-paper-to-your-vault) · [Set up export](#send-reading-notes-to-obsidian)
 
-Zotero keeps control of the native toolbar, note attachments, citations, annotation navigation, and autosave. Disabling a shortcut leaves Zotero's own input rules active and preserves saved formatting. Other settings can still protect source text. There is no general Obsidian plugin runtime, and Markdown conversion is intentionally limited and may drop rich-text details such as table layouts and custom colors.
+## Install
 
-| Input | Result |
-| --- | --- |
-| `##` then Space at the start of a paragraph | Level 2 heading. Type the title, then press Enter for a new paragraph. |
-| `**bold**`, `*emphasis*`, `~~strike~~`, `==highlight==` | Styled text |
-| `> `, `- `, three backticks, `[label](https://example.org)` | Zotero's built-in quote, list, code, and link rules |
-| `\$` | Literal dollar, for example `\$25` |
-| `$x_i$` then Space | Inline formula |
-| `$$` then Space in an empty paragraph | Display formula |
-| `mk` | Start an inline formula immediately |
-| `dm` in an empty paragraph | Start a display formula immediately |
-| In math, `@a`, `sq`, `x/`, `//` | Alpha, square root, automatic fraction, or fraction template |
-| `Tab` | Expand a manual snippet, jump to a placeholder, leave a pair, or leave math |
-| In math, `pmat`, then `Tab`, `Enter`, `Shift+Tab` | Start a matrix, add a column, add a row, leave the matrix |
-| `[[` or `[[@` | Search vault notes or switch to papers |
-| `↑` / `↓`, `Enter` or `Tab`, `Esc` | Move through results, accept, or dismiss. Click to select. |
+This guide covers **Obsidian Live Note 1.2.2**, tested with Zotero 10.0.11 on macOS. The interface supports English and Simplified Chinese.
 
-### Slash commands
+> [!IMPORTANT]
+> **Upgrading?** [Save pending edits and review your filters](docs/export.md#before-you-upgrade) first. Version 1.2.2 passes all live child notes, including tagged notes, to your template. If export was on, you’ll need to turn it on again unless the saved approval matches your current setup.
 
-At the start of a paragraph or heading, after a hard line break, or after whitespace, type `/` with no selection. Keep typing to filter in English. For example, type `/h2` and press Enter to turn the current paragraph into a second-level heading. Use ↑ and ↓ to move, then Enter to apply, or point and click. Esc keeps the literal text. Undo restores the query.
+1. Download [`zotero-obsidian-live-note.xpi`](https://github.com/yaojie-shen/zotero-obsidian-live-note/releases/download/v1.2.2/zotero-obsidian-live-note.xpi) from [GitHub Releases](https://github.com/yaojie-shen/zotero-obsidian-live-note/releases/tag/v1.2.2).
+2. In Zotero, open **Tools → Plugins**, click the gear, choose **Install Plugin From File**, and select the downloaded XPI.
 
-| Example filters | Native action |
-| --- | --- |
-| `/h1`, `/h2`, `/h3`, `/paragraph` | Change heading level or return a heading to a paragraph |
-| `/ul`, `/ol`, `/quote` | Wrap one top-level paragraph in a bullet list, numbered list or quote |
-| `/callout`, `/tip`, `/tldr`, `/warning` | Start a callout with a title and keep existing text as the body |
-| `/code` | Convert the current text block to a code block |
-| `/inline`, `/display` | Enter inline math at the caret or display math on an otherwise empty paragraph |
-| `/wiki`, `/paper` | Start the corresponding `[[` or `[[@` completion with a configured vault and that search enabled |
+To [build from source](DEVELOPING.md) with Node.js 24 or later, run these commands from the repository root and install `dist/zotero-obsidian-live-note.xpi` using step 2.
 
-The menu omits incompatible conversions, such as turning a paragraph with an image into a heading. Block commands affect the entire block. Inline math and link commands replace only the query. For a query with no match, Enter keeps its usual editor behavior. Moving the caret, deleting the slash, leaving the editor or scrolling away dismisses the menu. During IME composition it hides until text is committed.
+```sh
+npm ci --ignore-scripts
+npm run build
+```
 
-The menu ignores slashes inside words, native links, code and formulas, as well as pasted triggers. An absolute path beginning with `/` can initially open the menu. Continue typing a path separator or press Esc to keep it literal. Filters are single words of up to 32 English letters or digits. In **Settings → Obsidian Live Note → Native child notes**, turn off **Slash command menu** independently of Markdown shortcuts, LaTeX snippets and export.
+## Try it in Zotero
 
-### Dollars and formulas
+**One-way export is off by default.** You can try the editor without a vault or any Obsidian plugins.
 
-Zotero controls manual math input, even with the add-on’s Markdown shortcuts off. On Zotero 10.0.11 the closing dollar in `$x+y$` or `$2+3$` still leaves text. A following space or punctuation converts the pair and keeps the character. More precisely, the trigger is a character outside ASCII letters, digits and underscore. Enter or an arrow key immediately after the pair can also convert it. A following `a` or `2` leaves it as text. These rules also apply when you return to existing text.
+Pick a test paper that has no Markdown file yet. Open its PDF and create a *child note* in the yellow **Notes** panel. This note belongs to the paper and also appears in the library’s **Notes** section.
 
-For display math, start an empty paragraph with `$$`, press Space, then type the formula. The second dollar alone does not create a formula. Pasting uses Zotero’s own paste rules. Pasting `$$x+y$$` or a multiline block can leave plain text. Use `dm` or the display command to start the equation before pasting its contents.
+Type the shortcuts by hand. Pasting uses Zotero’s own formatting rules.
 
-Escape each literal dollar with one backslash, as in `Cost \$25 then $a+b$`. The backslash stays in the note and in Markdown. An odd number of backslashes escapes the dollar. The add-on guards escaped endpoints from Zotero’s follow-up conversion, including inside inline code, when any of Markdown shortcuts, snippets, slash commands or link search is enabled. The add-on’s emphasis shortcuts leave subscripts such as `$x_i+y_j$` to Zotero. Zotero otherwise uses the nearest pair, even across prose or an earlier closing delimiter. For example, typing a space after the final dollar in `$x$ text $` can turn the intervening text into a formula. Use separate paragraphs or the math commands to avoid ambiguity.
+1. Type `# Digit classification` and press Enter.
+2. Type `/question` and press Enter. Type *Why did the model predict 8?* and press Enter again.
+3. In the callout, write *The input is a 3. Check the gap on the left.* Press Enter twice to leave the callout.
+4. Type `-`, press Space, then type `[ ] Check the image after resizing.` to add a task.
 
-Slash and wiki completion pause inside unfinished dollar spans and backtick code. For example, `$25` opens source just like `$x`, while `\$25` leaves completion available. Delimiters in completed wikilinks, native links, code or math nodes do not affect later plain text.
+Zotero keeps the note as rich text and handles citations, annotations, undo, and autosave. Try `$x_i$` followed by Space for a formula. The [editing guide](docs/editing.md) covers more shortcuts, LaTeX Suite snippets, and Minimal task markers.
 
-### Callouts and task markers
+## Link the paper to your vault
 
-Choose **Callout** next to **Quote** and press Enter to start a note callout. Use → or click › for more types, or type a type or alias directly. For example, `/cite` creates a quote callout and `/quote` still starts an ordinary quote. Type over the displayed type name to add your own title. Press Enter to reach the body. Press Enter again on an empty final body paragraph to continue outside one level. Shift+Enter inserts a line break.
+In **Settings → Obsidian Live Note**, choose the vault folder containing `.obsidian`, or select **Use MarkDB** to inherit it from MarkDB-Connect. Vault search and links work without Zotero Integration. Type `[[` to search filenames and aliases or `[[@` to find paper notes named `@citekey.md`.
 
-For existing text, put the caret in a paragraph or a plain quote, or select sibling paragraphs, then choose **Format Text → Callout** and a type. The original blocks become the body. In a callout body, use `/callout` in a separate paragraph to nest one. Click the title icon to switch types, choose a folding default, or turn the block back into a quote or regular blocks. Press Esc to dismiss the picker. Backspace at the beginning of the title removes the callout marker. If the remaining text starts with another marker such as `[!tip] Literal`, **Plain quote** is disabled to protect that text. Choose **Unwrap** or use Backspace at the title edge to keep the marker literal. Undo restores the callout.
+For this example, first make sure `Image classification.md` exists in Obsidian. In Zotero, add a line below the heading, type `[[Ima`, select **Image classification** with the arrow keys, and press Enter.
 
-Type `> ` to start a native quote. Begin its first paragraph with `[!tldr] Title` to show a teal abstract callout. Replace `Title` with your own text or leave it out to show the type name. Existing and nested quotes use the same [Obsidian callout types and aliases](https://help.obsidian.md/callouts). Unrecognized types use the note style. Use `[!tip]+` for an initially expanded callout or `[!tip]-` for a collapsed one. Click the chevron or focus it and press Space or Enter. Entering the body by typing, moving the caret or navigating search results opens any enclosing folds. Collapsing over a selection moves the caret to the end of the title. Folding is local to the open editor. Reopening uses the sign in the note.
+Selecting a result inserts the link without changing the target file. Click the label and then the title to open it in Obsidian. To shorten the label, use an [alias](docs/editing.md#reading-and-following-wikilinks) such as `[[Image classification|classification]]`.
 
-Type `- ` to start a native bullet list, then type a marker and a space before the text. For example, `[b] Read later` shows an amber bookmark. All 22 [Minimal checklist markers](https://minimal.guide/checklists) are supported. Case matters, so `[i]` means information and `[I]` means idea. After typing `- [l]` the location icon leaves a blinking text caret beside it. Type Space to separate the marker from its label, then continue typing. The caret also works before the space. With no separator, text such as `[l]word` stays literal. Click an icon to select the character between the brackets, then type its replacement. Use Space for an empty checkbox. Nothing toggles automatically. Numbered lists keep their numbers and export literal brackets. A nested bullet can still have a task marker.
+## Send reading notes to Obsidian
 
-Keep the marker itself in one plain text run, followed by whitespace or the end of the line. You can format the title or task text separately. A bold, linked, code-formatted or split marker stays visible as source. To edit the source directly, turn off **Obsidian callouts** or **Minimal task markers** in **Settings → Obsidian Live Note → Native child notes**. Turning off callouts also removes their commands and editing shortcuts. Opening a note or toggling either setting leaves existing content untouched. While **Minimal task markers** is on, typing a straight quote after the initial `[` of a bullet keeps it straight, and typing the first prose star after `[*]` keeps the marker intact. These protections apply even when **Markdown shortcuts** is off. Both task and callout display settings protect their own leading markers when you finish a Markdown link such as `[paper](https://example.org)`. When you finish a link after a marker, only the last complete label and target are converted. Earlier raw text stays literal. An incomplete or ambiguous destination keeps the closing parenthesis as typed. The markers stay in Zotero and are preserved on Markdown export. If the old export contains escaped brackets, follow the export recovery instructions below before changing it.
+**Export is one-way, from Zotero to Obsidian.** Live Note reads the first export format in **Zotero Integration**, a separate Obsidian plugin. It runs the template locally, even when Obsidian is closed. Edits in Obsidian stay in Obsidian.
 
-With **Preview math while typing** on, callout prose can also display simple inline source such as `$f$` and `$h_{seg}$` in math italics with a subscript. This is a visual aid for a single letter with an optional braced alphanumeric subscript within one text run. Use native math for more complex TeX. Opening a note leaves the source unchanged.
+> [!WARNING]
+> **Back up your vault before enabling export.** Saving in Zotero replaces the generated section of the matched Markdown file. **Refresh Entire Note from Zotero…** replaces everything outside named protected blocks. Use Git or Obsidian Git to commit your current notes and attachments before the first export. Try one paper first and review the diff. [Obsidian Git](https://github.com/Vinzent03/obsidian-git) · [Backup and recovery guide](docs/export.md#back-up-your-vault)
 
-### LaTeX Suite snippets
+- **Keeping a paper in Zotero only?** Leave automatic export off. Saving a child note never creates a new Markdown file.
+- **No paper note yet?** Wait for Zotero to save, then import the paper with Zotero Integration. Or [configure a template and output path](docs/export.md#set-up-export) and right-click a paper with a citation key in Zotero. Choose **Obsidian Live Note → Create Obsidian Note…**.
+- **Already have a paper note?** [Check your template and file layout](docs/export.md#set-up-export). Keep personal writing inside your two named persist blocks. Automatic export replaces only the section **between** them.
 
-The add-on reads literal snippets and variables from `.obsidian/plugins/obsidian-latex-suite/data.json`, supporting string triggers, bounded regular-expression captures, mode and priority flags, numbered tab stops, defaults, and visual selections. Typing, Markdown shortcuts, and links work while settings load, and suite shortcuts apply to new input once ready. Missing or unreadable files fall back to a small built-in set. JavaScript in the snippet list never runs. The add-on uses a built-in implementation when it recognizes the suite's `iden1`–`iden9` rule. External snippet files, arbitrary callbacks, complex regular expressions, linked editing of repeated placeholders, concealment, and full bracket colorization are unsupported. Reload the add-on after editing that file.
+Try an automatic update with your test paper.
 
-### Vault and paper search
+1. Open **Settings → Obsidian Live Note**. If the read-only setup check fails, fix the reported issue and click **Recheck**. Once it passes, select the checkbox under **One-way export**.
+2. Hover over the document icon in the note toolbar. Check the filename and wait for **Verified** before editing the child note.
+3. Add a sentence, wait for Zotero to save, and look for **Exported**. Open **Image classification** in Obsidian and check **Backlinks** for the paper note.
 
-Search indexes visible Markdown files in your vault. Regular search matches filenames, relative paths, and YAML aliases. Paper search matches citation key, title, author, and aliases of identifiable papers, so give each paper a distinct basename. Duplicate ordinary filenames insert a relative path, and picking an alias inserts `[[target|alias]]`. Selecting a result never edits or creates a target file.
+If export is **Paused**, [compare the changes](docs/export.md#automatic-export-and-recovery) and choose **Recheck** from the document icon. Manual commands still work when automatic export is off.
 
-## Reading and following wikilinks
+## Limits
 
-The editor renders `[[Baseline Methods|baselines]]` inline as **baselines** (links with no alias show the target). Click the label to open a preview card showing **Obsidian note · Baseline Methods** and **Shown as baselines**, then click its title to open the file in Obsidian. Literal links, including `[[@paper]]`, keep their brackets and aliases in Zotero and exported Markdown. Turning off the corresponding **Wikilinks** setting reveals the raw text.
+- The editor works in child notes in the library and PDF reader. Standalone notes and separate note windows use Zotero’s usual editor.
+- Live Note supports selected Obsidian syntax and snippets. It doesn’t run Obsidian plugins inside Zotero. Some rich-text formatting, such as custom colors and table layouts, may be lost on export.
+- Vault access requires an absolute POSIX path without symbolic links. See [vault matching options](docs/export.md#vault-options) and [template limits](docs/export.md#template-runtime-and-limits).
 
-- On a literal wikilink, **Edit** selects the target and alias inside the brackets, and **Unlink** leaves the visible text (Zotero undo reverses it). With the caret in the label, press `Shift+Tab` to focus controls, `Esc` to dismiss them, or `Cmd/Ctrl+Enter` to open the note. `Cmd/Ctrl-click` opens it too.
-- Existing Zotero hyperlinks keep their native popup with Edit and Unlink controls. Recognized targets include a unique vault filename, a vault-relative path, and `obsidian://open` links to that vault. Recognized hyperlinks export as wikilinks using their target and displayed text. Opening a note never rewrites its HTML, bare mentions stay plain text, and web or Zotero links keep normal behavior.
-- Use vault-relative paths for duplicate filenames. Filenames are rechecked before opening a local note. Embeds, heading and block references, links split across formatting runs, and links inside code or equations fall outside inline display. If an existing export formats links differently, follow the [recovery steps](#automatic-export-and-recovery). Because link cards read a cached filename list, external renames can take a moment to show up on the next click. When a local lookup fails, times out, or finds no unique target, Zotero's native popup stays visible. Click away and select the link again to retry. Web and Zotero links skip local lookup.
-
-## One-way export
-
-When one-way export is enabled, the document icon sits beside **…** or in the free slot on the left in a narrow toolbar. Hover or focus it to see the current status and matched filename when available. A check means **Verified**, an up arrow means **Exported**, and dots mean a check or save is pending. A question mark means a vault is needed. An exclamation mark indicates a pause and a cross indicates a failure. Click the icon or use the toolbar arrow keys and Enter for details and recovery actions. Press Esc to return to where you were. After a failure, fix the reported problem and use **Recheck**.
-
-Export runs locally inside Zotero from your first Zotero Integration format using a compatible single-file Nunjucks template. Export itself needs no running Obsidian window and never calls Zotero Integration's import command. Clicking a link title or **Open in Obsidian** may launch Obsidian. Edits made to the Markdown file in Obsidian never sync back into Zotero.
-
-Select one regular item, child note, or child attachment in the library. Right-click it and choose **Obsidian Live Note** for manual commands. All three act on the parent item and work regardless of **One-way export**.
-
-| Action | Trigger | Target | Scope and risk |
-| --- | --- | --- | --- |
-| Automatic export | Eligible native save | Matched file | Updates only the verified child-note section between two ordered persist blocks. Never creates the Markdown note automatically, though it can copy missing images and write local backups. |
-| **Open in Obsidian** | Library item menu | Matched file | Opens the file in Obsidian via configured URI mode. Writes nothing. |
-| **Create Obsidian Note…** | Library item menu (Cancel default) | Unmatched item with citekey | Creates one new Markdown file after confirmation. Stops on existing match, collision, or unsafe path. |
-| **Refresh Entire Note from Zotero…** | Library item menu (Cancel default) | Matched file with citekey | Replaces **everything outside named persist blocks**, including metadata and personal text outside blocks. Verifies a backup before replacement and preserves the contents of named blocks byte-for-byte. |
-
-### Configure export
-
-Configure the **first export format** in Obsidian's Zotero Integration settings inside your chosen vault. The add-on reads `exportFormats[0]` from `.obsidian/plugins/obsidian-zotero-desktop-connector/data.json` on each export and never creates or changes those settings.
-
-| Setting | Needed for |
-| --- | --- |
-| Template file path (`templatePath`) | Every export. Readable, nonempty template file in the vault. |
-| Output file path template (`outputPathTemplate`) | Only **Create Obsidian Note…**. The add-on appends `.md` if omitted. Refresh and automatic export keep the matched file. |
-| Image output folder template (`imageOutputPathTemplate`) | Required for images in the child notes you include. Image export also needs a valid citation key. |
-
-Use vault-relative paths. Avoid leading or trailing spaces in any path component, hidden files or folders, parent traversal, and symbolic links. Missing or invalid required settings stop before creating folders or writing files, with no guessed destinations. Fix the setting in Zotero Integration and retry.
-
-### Automatic export and recovery
-
-Put two distinct, named `{% persist "name" %}` blocks in your template and generate the child notes between them. For automatic export, the template must render exactly those two blocks, and the Markdown file must have the same names in the same order. Literal marker text in a child note won't work. Keep personal writing inside the blocks, outside YAML and code examples. Only the text between the end of the first block and the start of the second updates automatically. Keep metadata and import dates outside that area.
-
-- **Identify the file.** Put one inline Markdown **Open in Zotero** link with the parent's literal library and item URI before the first block. The link can sit in a paragraph, blockquote, or callout. Use fenced code blocks for examples. The matcher follows CommonMark for lists, blockquotes, and code, so check the indentation of nested examples. Links inside code blocks, code spans, or YAML don't identify the file. HTML anchors, reference definitions, and item keys or Zotero links in YAML can flag conflicts or duplicates. None of these establish a match on their own. Matching prefers that link, then tries a unique citation key or a configured MarkDB item-key pattern. Use a single citation key in YAML. Lists, conflicting fields, and ambiguous matches can pause export. A custom filename filter limits which files can match, even by link.
-- **Choose what to include.** Check tags before reading each child's `note` and emit each included body once. Use each annotation's `imageRelativePath` in a wiki embed and keep attachment embeds in their original child note. Images belonging only to skipped children need no image folder. Changing a filter doesn't delete old exports or images. Test both the Markdown and the image folder with disposable notes before exporting private material.
-- **Wait for verification.** Opening or selecting an item can trigger a read-only check. Look for **Verified** on the toolbar icon before your first edit. The check compares the import area with the rendered notes, ignoring newline style and blank lines at the edges. A timestamp alone never authorizes replacement. Wait for **Exported** before quitting Zotero, and let Zotero save before a manual export.
-- **Review changes.** After a template, matching rule, or image folder change, the previous verification may no longer apply. Removing or filtering out a previously exported child can also pause export. Check which children the filter selects, especially when two notes have identical text. If you see **Paused**, back up your edits and compare the import area with **Copy proposed text** when available. Restore missing content in Zotero or reconcile that area in Markdown yourself. Run **Recheck** to compare again without forcing a write. A read-only check lasts for this session. After a restart, the add-on uses the last comparison saved with an export.
-- **Check the destination.** The add-on rechecks matches and image files before writing. It copies missing images when writing the note. It can reuse an intact vault copy when the cache is unavailable. If the vault copy differs from the available source, compare and restore the right file before retrying. Avoid simultaneous edits. Another app can still change a file between the final check and replacement.
-- **Create or refresh deliberately.** For a missing note, import it in Obsidian or run **Create Obsidian Note…**. Create can use other layouts. A full refresh can replace an unverified import area. Compare edits before confirming. The template and file must share at least one block name and list shared names in the same order. If the template renders two blocks, both names must appear in the file. An existing two-block layout needs the matching pair. Repair incomplete, nested, or duplicate markers first. Refresh stops if YAML repair would change protected text. With a verified baseline, it also checks the automatic layout and can stop on external edits or removed children.
-- **After an interrupted export**, inspect the Markdown before retrying. It may already have changed even if saving the comparison in your Zotero profile failed. If the file matches the intended export, use **Recheck** before editing again. If it stays paused, compare the file, saved children, and template with your backup.
-- **Recover a backup.** Before replacing an existing file, the add-on verifies a full-file backup under `obsidian-live` in your Zotero profile (names start with library ID and parent item key). Backups stay local, hold private notes, and are never pruned automatically. To recover, turn off **One-way export** and compare the backup with your current file before restoring.
-
-## Advanced
-
-### Vault options
-
-<details>
-<summary>Config Editor and MarkDB matching options</summary>
-
-Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an absolute vault path in Zotero's Config Editor. Each option checks `extensions.zotero.obsidianlive.` first, then `extensions.zotero.mdbc.`. With **Use MarkDB** active, changing the inherited directory reloads the vault index and LaTeX settings and cancels queued exports and manual commands for the old directory. A local directory override takes precedence. Manual commands scan the vault on each run.
-
-| Option | Behavior |
-| --- | --- |
-| `filefilterstrategy`, `filepattern` | Use `customfileregexp` with a case-insensitive regexp whose first group captures the citekey. |
-| `matchstrategy` | `citekeyregexp` matches filenames, `citekeyyaml` checks frontmatter, `zotitemkey` looks for item links. |
-| `yamlkeyword`, `zotkeyregexp` | The default YAML key is `citekey`. For MarkDB item matching, capture the item key in the first group. Match the original Markdown spelling, including heading or emphasis marks. Only plain header text or a literal inline destination in the form `[label](URL)` can supply a key. A title or label alone cannot identify the file. If your pattern captures a key in a label and the same link points to that key, the add-on checks for conflicts and duplicates. This check also covers titled links, encoded addresses and unused reference definitions. An unqualified key can identify a personal library item only. |
-| `obsidianresolvewithfile`, `obsidianvaultname` | Switch between vault-plus-relative-file and absolute-path addressing. Vault name defaults to folder name. |
-
-</details>
-
-### Web item ownership
-
-With MarkDB item-key matching, a personal Zotero web item URL must agree with the current Zotero account and the exact item key. A group URL must agree with the group ID and key. If matching pauses, check the account in Zotero and inspect the header for links to other accounts or groups, including unused reference definitions. A matching key alone cannot resolve conflicting owners. Local **Open in Zotero** links without web ownership evidence work without signing in.
-
-### Template compatibility
-
-<details>
-<summary>Supported Nunjucks subset and sandbox limits</summary>
-
-The local renderer supports a subset of Zotero Integration templates, supplying selected item fields, creators, tags, relations, attachment metadata, converted child notes, and referenced image annotations. Use `filterby`, `format`, and `{% persist "name" %}` blocks. Filtering by body text, relying on a child's position, or transforming the body can prevent verification. Inspect a sample export before refreshing an entire note because templates can include private fields and local attachment paths.
-
-Nunjucks, Moment, Turndown, YAML, markdown-it, and parse5 bundle offline, and Zotero provides the native rich-text and math renderers. Templates execute in an unprivileged Gecko sandbox with serialized data. Only single-file templates work. External template loaders, PDF extraction, and OCR are unavailable.
-
-</details>
-
-## Further reading
-
-See the [source repository](https://github.com/yaojie-shen/zotero-obsidian-live-note), [changelog](CHANGELOG.md), and [development and packaging guide](DEVELOPING.md).
+[Editing guide](docs/editing.md) · [Export and recovery](docs/export.md) · [Changelog](CHANGELOG.md) · [Development and packaging](DEVELOPING.md)
 
 ## License
 
-[MIT](LICENSE) © 2026 Yaojie Shen. Bundled dependencies retain their own licenses in `THIRD-PARTY-NOTICES.txt` inside the XPI.
+[MIT](LICENSE). The XPI includes third-party licenses in `THIRD-PARTY-NOTICES.txt`.
