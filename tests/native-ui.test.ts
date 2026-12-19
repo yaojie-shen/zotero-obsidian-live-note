@@ -1041,7 +1041,7 @@ test.each(["code", "link", "atom"])(
   },
 );
 
-function liveInput() {
+function liveInput(latex: Parameters<typeof bindInput>[3] = () => undefined) {
   const e = editor();
   const { doc, view, find } = e;
   const w = doc.defaultView;
@@ -1056,13 +1056,7 @@ function liveInput() {
     configured: () => true,
     entries: vi.fn(async (): Promise<unknown[]> => []),
   };
-  const unbind = bindInput(
-    doc,
-    catalog as any,
-    () => true,
-    () => undefined,
-    log,
-  );
+  const unbind = bindInput(doc, catalog as any, () => true, latex, log);
   function emit(type: string, properties = {}) {
     const event = new w.Event(type, { bubbles: true, cancelable: true });
     Object.assign(event, properties);
@@ -1080,6 +1074,35 @@ function liveInput() {
     menu: () => find(".olv-slash"),
   };
 }
+
+test("the first Unicode letter after a slash bypasses automatic snippets", () => {
+  const trigger = "公";
+  const e = liveInput(() => ({
+    rules: [{ trigger, replacement: "expanded", options: "tA", priority: 0 }],
+    options: {},
+    identity: false,
+  }));
+  const { doc, selection, tr } = e.view.state;
+  doc.textBetween = (from = 1, to = 1) =>
+    selection.$from.parent.textBetween(from - 1, to - 1);
+  Object.assign(selection, { constructor: { create: () => ({}) } });
+  tr.insertText.mockReturnValue(tr);
+  Object.assign(tr, { setSelection: () => tr });
+  const type = (data: string) =>
+    e.emit("beforeinput", { inputType: "insertText", data });
+  expect(type("/")).toBe(false);
+  e.setText("/");
+  e.emit("input");
+  expect(e.menu()).toBeTruthy();
+  expect(type(trigger)).toBe(false);
+  e.setText("/" + trigger);
+  e.emit("input");
+  expect(e.menu()).toBeNull();
+  expect(e.view.dispatch).not.toHaveBeenCalled();
+  expect(type(trigger)).toBe(true);
+  expect(tr.insertText).toHaveBeenCalledWith("expanded", 3, 3);
+  e.unbind();
+});
 
 test.each([
   ["frame", "wiki"],

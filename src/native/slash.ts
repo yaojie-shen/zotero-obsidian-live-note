@@ -73,7 +73,9 @@ export function slashMenu(
     if (start && !matches(p)) close();
     if (e.inputType === "deleteContentBackward") return;
     if (e.inputType !== "insertText") return close();
-    if (start && e.data && /^[a-zA-Z0-9]+$/.test(e.data)) return true;
+    // Bypass snippets until the editor inserts the text. The next input
+    // event closes the menu if the query contains non-ASCII letters.
+    if (start && e.data && /^[\p{L}\p{M}\d]+$/u.test(e.data)) return true;
     if (start) close();
     if (
       e.data === "/" &&
