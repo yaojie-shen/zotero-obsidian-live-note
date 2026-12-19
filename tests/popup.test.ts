@@ -149,6 +149,8 @@ function editor(
   };
   return {
     escape,
+    z,
+    files,
     w,
     doc,
     view,
@@ -196,6 +198,8 @@ function handoff() {
     return el;
   });
   const selection = {
+    rangeCount: 1,
+    focusNode: elements[0].lastChild,
     anchorNode: elements[0].firstChild,
     anchorOffset: 1,
     isCollapsed: true,
@@ -204,9 +208,17 @@ function handoff() {
   const textBetween = vi.fn((a: number, b: number): string =>
     [2, 25].includes(a) && b === a + raw.length ? raw : "",
   );
-  const model = { from: 14, to: 14, empty: true };
+  const model = {
+    from: 14,
+    to: 14,
+    empty: true,
+    toJSON: () => ({ type: "text" }),
+  };
   Object.assign(view, { editable: true });
-  Object.assign(view.state, { doc: { textBetween }, selection: model });
+  Object.assign(view.state, {
+    doc: { textBetween, content: { size: 48 } },
+    selection: model,
+  });
   const move = (i: number) => {
     selection.anchorNode = elements[i].firstChild;
     model.from = model.to = Number(elements[i].dataset.start) + raw.length - 5;
@@ -676,3 +688,138 @@ test.each([300, -300])(
     dispose();
   },
 );
+
+test("a primary Cmd press reserves only a current literal, leaving opening to click", () => {
+  const h = handoff();
+  const press = (node = h.elements[0], props = {}) => {
+    const event = new h.w.Event("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.assign(event, { button: 0, metaKey: true, ...props });
+    node.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  h.move(1);
+  expect(press()).toBe(true);
+  expect(h.literal()).toBeNull();
+  expect(press(h.doc.querySelector("a"))).toBe(false);
+  for (const props of [
+    { metaKey: false },
+    { button: 2 },
+    { shiftKey: true },
+    { altKey: true },
+  ])
+    expect(press(h.elements[0], props)).toBe(false);
+  h.selection.isCollapsed = false;
+  expect(press()).toBe(false);
+  h.selection.isCollapsed = true;
+  h.elements[0].textContent = "Other";
+  expect(press()).toBe(false);
+  h.elements[0].textContent = "Same";
+  h.textBetween.mockReturnValue("stale");
+  expect(press()).toBe(false);
+  h.textBetween.mockReturnValue("[[Second|Same]]");
+  h.dispose();
+  expect(press()).toBe(false);
+});
+
+test("the opening edge and its IME preedit stay outside source editing", () => {
+  const h = handoff();
+  const opening = h.doc.createElement("span");
+  opening.className = "olv-syntax olv-open";
+  opening.dataset = { start: "2" };
+  h.view.dom.insertBefore(opening, h.elements[0]);
+  const move = (text: string, offset: number) => {
+    opening.textContent = text;
+    h.selection.anchorNode = opening.firstChild;
+    h.selection.anchorOffset = offset;
+    h.events("selectionchange");
+    return h.doc.head.querySelector("style").textContent;
+  };
+  expect(move("[[", 1)).toContain('data-start="2"');
+  expect(move("[[", 0)).toBe("");
+  expect(move("林[[", 1)).toBe("");
+  expect(move("林间[[", 2)).toBe("");
+  expect(move("[[", 2)).toBe("");
+  const target = h.doc.createElement("span");
+  target.className = "olv-syntax";
+  target.dataset = { start: "2" };
+  target.textContent = "Second|";
+  h.view.dom.insertBefore(target, h.elements[0]);
+  expect(move("[[", 2)).toContain('data-start="2"');
+  expect(move("[[", 0)).toBe("");
+  h.selection.anchorNode = target.firstChild;
+  h.events("selectionchange");
+  expect(h.doc.head.querySelector("style").textContent).toContain(
+    'data-start="2"',
+  );
+  h.dispose();
+});
+
+test.each([
+  "range",
+  "node",
+  "drag",
+  "dragstart",
+  "away",
+  "late",
+  "edit",
+  "stale",
+  "ime",
+  "missing",
+])("a modifier click only opens a stable literal once (%s)", async (mode) => {
+  const h = handoff();
+  const launchURL = vi.fn();
+  Object.assign(h.z, { launchURL });
+  const entry = { name: "Second", rel: "Second", path: "/vault/Second.md" };
+  const result = deferred<Reference[]>();
+  const lookup = vi
+    .spyOn(h.files, "references")
+    .mockReturnValue(result.promise);
+  h.selection.isCollapsed = false;
+  Object.assign(h.model, {
+    from: 25,
+    to: 28,
+    empty: false,
+    anchor: 28,
+    head: 25,
+  });
+  if (mode === "node") h.model.toJSON = () => ({ type: "node" });
+  if (mode === "ime") Object.assign(h.view, { composing: true });
+  const send = (type: string, target = h.elements[0], props = {}) => {
+    const e = new h.w.Event(type, { bubbles: true, cancelable: true });
+    Object.assign(e, {
+      button: 0,
+      metaKey: true,
+      clientX: 8,
+      clientY: 10,
+      ...props,
+    });
+    target.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const handled = send("mousedown", h.elements[0], {
+    metaKey: mode !== "late",
+  });
+  expect(handled).toBe(!["node", "ime", "late"].includes(mode));
+  if (mode === "drag") send("mousemove", h.elements[0], { clientX: 32 });
+  if (mode === "dragstart") send("dragstart");
+  if (mode === "edit") h.textBetween.mockReturnValue("edited");
+  send("mouseup", h.elements[mode === "away" ? 1 : 0]);
+  send("click");
+  send("click");
+  if (mode === "stale") Object.assign(h.view.state, { doc: {} });
+  result.resolve(mode === "missing" ? [] : [entry]);
+  await result.promise;
+  expect(lookup).toHaveBeenCalledTimes(
+    ["range", "stale", "missing"].includes(mode) ? 1 : 0,
+  );
+  expect(launchURL).toHaveBeenCalledTimes(mode === "range" ? 1 : 0);
+  if (mode === "range")
+    expect(launchURL).toHaveBeenCalledWith(
+      "obsidian://open?path=%2Fvault%2FSecond.md",
+    );
+  expect(h.model).toMatchObject({ anchor: 28, head: 25 });
+  h.dispose();
+});

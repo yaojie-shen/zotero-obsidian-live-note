@@ -130,6 +130,22 @@ html.olv-style #editor-container .editor .editor-core {
   font-size: 0;
   letter-spacing: 0;
 }
+/* Gecko can put both the caret and IME preedit in either delimiter.
+   Collapse just the bracket glyphs. Keep the run inline so arrows and
+   wrapping work normally and preedit uses the full-size fallback. */
+@font-face {
+  font-family: olv-bracket;
+  src:
+    local("Arial"), local("Liberation Sans"), local("DejaVu Sans"),
+    local("Noto Sans");
+  unicode-range: U+005B, U+005D;
+  size-adjust: 0%;
+}
+:where(.primary-editor) .olv-open[data-start],
+:where(.primary-editor .olv-wiki) + .olv-syntax[data-start] {
+  font-family: olv-bracket, system-ui;
+  font-size: inherit;
+}
 .olv-wiki {
   cursor: pointer;
   color: var(--olv-accent);
@@ -365,9 +381,8 @@ html.olv-style #editor-container .editor .editor-core {
   position: relative;
 }
 /* The right edge of the invisible source is the real caret position.
-   Keep normal text height for titles, empty tasks and completed links. */
+   Keep normal text height for titles, empty tasks and math. */
 .primary-editor .olv-callout .olv-math-syntax,
-:where(.olv-task, .olv-callout) .olv-wiki + .olv-syntax[data-start],
 .primary-editor .olv-title .olv-marker,
 .primary-editor .olv-task > p:first-child .olv-marker {
   display: inline-flex;

@@ -3,10 +3,16 @@ import type { Reference } from "./catalog";
 
 type Config = ReturnType<typeof settings>;
 export type Wiki = { target: string; label: string };
+export function escapedOpener(text: string, start: number) {
+  let i = start;
+  while (text[i - 1] === "\\") i--;
+  return (start - i) % 2 === 1;
+}
+
 export function literals(text: string) {
   return Array.from(
     text.matchAll(
-      /(?<![!\\[])\[\[([^\[\]|#^\r\n]+)(?:\|([^\[\]|\r\n]+))?\]\](?!\])/g,
+      /(?<![!\[])\[\[([^\[\]|#^\r\n]+)(?:\|([^\[\]|\r\n]+))?\]\](?!\])/g,
     ),
     (m) => ({
       start: m.index,
@@ -14,7 +20,7 @@ export function literals(text: string) {
       target: m[1],
       label: m[2] ?? m[1],
     }),
-  );
+  ).filter((link) => !escapedOpener(text, link.start));
 }
 
 function decode(value: string) {

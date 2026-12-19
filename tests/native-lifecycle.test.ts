@@ -1485,3 +1485,70 @@ test.each([
     expect(tr.delete).not.toHaveBeenCalled();
   },
 );
+
+test.each([
+  ["[!tip] `", "link", "m", "", "k"],
+  ["`", "link", "m", "", "k"],
+  ["", "link", "m", "", "k"],
+  ["", "code", "m", "", "k"],
+  ["`", "link", "x", " m", "k"],
+  ["`", "code", "x", " m", "k"],
+  ["", "link", "x", "y", "z"],
+])(
+  "text snippets leave protected input native after %j and %s(%s)%s + %s",
+  async (left, name, text, right, key) => {
+    const { seed, view, type, first } = await editor();
+    first.resolve(
+      JSON.stringify({
+        snippets:
+          snippets + '\n{trigger:"xyz",replacement:"value",options:"tA"}',
+      }),
+    );
+    await first.promise;
+    const before = left + text + right;
+    seed(
+      before,
+      ...(left
+        ? [{ isText: true, text: left, nodeSize: left.length, marks: [] }]
+        : []),
+      {
+        isText: true,
+        text,
+        nodeSize: text.length,
+        marks: [{ type: { name } }],
+      },
+    );
+    expect(type(key)).toBe(before + key);
+    expect(view.dispatch).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["`code` ", "[[Page|a`b]] ", "\\` "])(
+  "a text snippet can follow %j",
+  async (prefix) => {
+    const { seed, type, tr } = await editor(true);
+    seed(prefix);
+    type("mk");
+    expect(tr.replaceWith).toHaveBeenCalledExactlyOnceWith(
+      prefix.length + 1,
+      prefix.length + 2,
+      "math",
+    );
+  },
+);
+
+test("a link inside closed code does not block a later text snippet", async () => {
+  const { seed, type, tr } = await editor(true);
+  seed(
+    "`x` ",
+    { isText: true, text: "`", nodeSize: 1, marks: [] },
+    {
+      isText: true,
+      text: "x",
+      nodeSize: 1,
+      marks: [{ type: { name: "link" } }],
+    },
+  );
+  type("mk");
+  expect(tr.replaceWith).toHaveBeenCalledExactlyOnceWith(5, 6, "math");
+});

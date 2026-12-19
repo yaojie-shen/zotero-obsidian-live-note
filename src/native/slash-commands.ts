@@ -138,8 +138,8 @@ function sourceContext(before: string, acrossMarks = false) {
   return { open, line, plain, inTarget: false };
 }
 
-export function inInlineSource(before: string) {
-  const { open, inTarget } = sourceContext(before);
+export function inInlineSource(before: string, acrossMarks = false) {
+  const { open, inTarget } = sourceContext(before, acrossMarks);
   return !!open || inTarget;
 }
 
