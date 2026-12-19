@@ -3,8 +3,14 @@ export const persistPattern = /%% begin (.+?) %%([\w\W]*?)%% end \1 %%/gi;
 export const importPattern = /%% Import Date: (\S+) %%\s*$/;
 export function retained(text: string) {
   const blocks = new Map<string, string>();
-  for (const [, name, body] of text.matchAll(persistPattern)) {
-    if (!name.trim() || name !== name.trim() || name.includes("%%"))
+  for (const [raw, name, body] of text.matchAll(persistPattern)) {
+    if (
+      !name.trim() ||
+      name !== name.trim() ||
+      name.includes("%%") ||
+      !raw.startsWith("%% begin " + name + " %%") ||
+      !raw.endsWith("%% end " + name + " %%")
+    )
       throw Error("Invalid persist block name.");
     if (blocks.has(name)) throw Error("Duplicate persist block: " + name);
     blocks.set(name, body);

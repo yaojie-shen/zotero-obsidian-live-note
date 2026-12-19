@@ -4,7 +4,7 @@ import { catalog, config, type Reference } from "../src/native/catalog";
 import { bindReading } from "../src/native/reading";
 
 const { createWindow } = createRequire(import.meta.url)("@mixmark-io/domino");
-const name = "Sample Topic";
+const name = "Blue Glass Orb";
 const path = "/vault/" + name + ".md";
 const rows = [{ name, path, rel: name }];
 
@@ -42,12 +42,7 @@ test("a strict export check primes display even without a parent match, but neve
   vi.useFakeTimers();
   const { z, files, io } = fixture();
   await expect(
-    files.match(
-      { ...config(z), customFilter: true, filter: /^other/ },
-      "library/ABCDEFGH",
-      "",
-      [],
-    ),
+    files.match(config(z), "library/ABCDEFGH", "", []),
   ).rejects.toThrow();
   expect(files.displayReferences()).toEqual(rows);
   expect(io.getChildren).toHaveBeenCalledTimes(1);
@@ -84,7 +79,7 @@ function editor(
     .spyOn(files, "displayReferences")
     .mockImplementation(lookup);
   const w = createWindow(
-    '<div class="editor-core"><a>Demo</a></div><div class="link-popup"><div class="link"><a></a></div><button>Edit</button></div>',
+    '<div class="editor-core"><a>Orb</a></div><div class="link-popup"><div class="link"><a></a></div><button>Edit</button></div>',
   );
   const doc = w.document,
     node = doc.querySelector("a"),
@@ -378,7 +373,7 @@ test("the native mutation callback labels the existing card synchronously and re
   const edit = card.querySelector("button");
   select(name);
   expect(card.classList.contains("olv-native-link")).toBe(true);
-  expect(anchor.dataset.alias).toBe("Shown as Demo");
+  expect(anchor.dataset.alias).toBe("Shown as Orb");
   expect(card.querySelector("button")).toBe(edit);
   select("https://example.org");
   expect(card.className).toBe("link-popup");
@@ -515,7 +510,7 @@ test.each(["warm", "deferred"])(
     task.resolve(rows);
     await task.promise;
     expect(card.className).toContain("olv-native-link");
-    expect(b.dataset.alias).toBe("Shown as Demo");
+    expect(b.dataset.alias).toBe("Shown as Orb");
     expect(getNames).toHaveBeenCalledOnce();
     dispose();
   },

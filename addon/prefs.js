@@ -8,6 +8,7 @@ pref("extensions.zotero.obsidianlive.brackets", true);
 pref("extensions.zotero.obsidianlive.preview", true);
 pref("extensions.zotero.obsidianlive.links", true);
 pref("extensions.zotero.obsidianlive.papers", true);
-pref("extensions.zotero.obsidianlive.export", true);
+pref("extensions.zotero.obsidianlive.export", false);
+pref("extensions.zotero.obsidianlive.exportBinding", "");
 pref("extensions.zotero.obsidianlive.checkboxes", true);
 pref("extensions.zotero.obsidianlive.callouts", true);

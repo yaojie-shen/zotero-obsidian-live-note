@@ -106,7 +106,7 @@ export function bindStatus(
       if (preview) {
         const hint = doc.createElement("div");
         hint.textContent = msg(
-          "Back up edits, then compare the text between the two protected blocks.",
+          "Back up edits, then compare the text between the two persist blocks.",
         );
         panel.append(hint);
         action("Copy proposed text", () => copy(preview));

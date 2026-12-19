@@ -20,14 +20,21 @@ var ObsidianLiveSettings = {
       }
     }
     const path = document.getElementById("olv-path");
-    const display = () => {
-      path.value =
-        Zotero.Prefs.get("obsidianlive.sourcedir") ||
-        Zotero.Prefs.get("mdbc.sourcedir") ||
-        "";
-      path.title = path.value;
-    };
-    display();
+    const toggle = document.getElementById("olv-export");
+    const status = document.getElementById("olv-export-status");
+    const gate = Zotero.ObsidianLiveExport;
+    const stop = gate.subscribe(({ root, checked, ready, reason }) => {
+      path.title = path.value = root;
+      toggle.checked = checked;
+      toggle.disabled = !checked && !ready;
+      status.textContent = strings[reason] || reason;
+    }, true);
+    window.addEventListener("unload", stop, { once: true });
+    toggle.addEventListener("command", () => gate.set(toggle.checked));
+    document
+      .getElementById("olv-export-recheck")
+      .addEventListener("command", () => gate.recheck());
+    gate.recheck();
     document
       .getElementById("olv-browse")
       .addEventListener("command", async () => {
@@ -42,12 +49,10 @@ var ObsidianLiveSettings = {
         );
         if ((await picker.show()) === picker.returnOK) {
           Zotero.Prefs.set("obsidianlive.sourcedir", picker.file);
-          display();
         }
       });
     document.getElementById("olv-clear").addEventListener("command", () => {
       Zotero.Prefs.clear("obsidianlive.sourcedir");
-      display();
     });
   },
 };

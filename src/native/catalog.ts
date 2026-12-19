@@ -1,10 +1,31 @@
-import MarkdownIt from "markdown-it";
-import { parseFragment } from "parse5";
+import { decodeHTMLAttribute } from "entities/decode";
+import MarkdownIt, { type Token } from "markdown-it";
 import { msg } from "./locale";
-import { literals } from "./links";
 import { metadata, settings } from "../core/locator";
-type Config = ReturnType<typeof settings>;
-export const config = (z: any) => settings((k) => z.Prefs.get(k));
+type Config = ReturnType<typeof settings> & { personalID?: string };
+// A local library ID or a local user key cannot prove a numeric web owner.
+// Keep this transient binding in the effective options checked by queued
+// jobs and by the exporter at both validation boundaries.
+export function config(z: any, strict = false): Config {
+  const c = settings((k) => z.Prefs.get(k), strict);
+  if (c.strategy === "zotitemkey") {
+    try {
+      const id = z.Users?.getCurrentUserID?.();
+      if (
+        (typeof id === "string" || Number.isSafeInteger(id)) &&
+        /^[1-9]\d*$/.test(String(id))
+      )
+        return { ...c, personalID: String(id) };
+    } catch {
+      // An unavailable account leaves numeric claims unverified.
+    }
+  }
+  return c;
+}
+// RegExp objects have no enumerable source or flags.
+export function optionsKey(c: Config) {
+  return JSON.stringify({ ...c, filter: String(c.filter), zot: String(c.zot) });
+}
 export function safePath(
   root: string,
   path: string,
@@ -40,451 +61,574 @@ function list(x: unknown): string[] {
       ? [x]
       : [];
 }
-// Parse the entire document so that list indentation, lazy blockquotes,
-// thematic breaks and fence boundaries have their CommonMark meaning.
-// No HTML is rendered. Only actual link tokens can assert an identity.
+// Parse the full body. A blank line, lazy continuation or later closing
+// delimiter can change the meaning of a line in the metadata. CommonMark's
+// HTML rules consume raw examples as tokens. Never render the document.
 const maxNesting = 100;
-// Keep every definition, including later definitions shadowed by the
-// first label. None of them can grant authority to an inline link.
 const markdown = new MarkdownIt("commonmark", { maxNesting }).disable(
   "strip_references",
 );
 const qualified =
   /^zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})$/;
-// In the pinned parser, link_open is emitted while the label is being
-// parsed. Keep its original bounds. A resolved reference or a normalized
-// destination must never supply an item ID absent from the source.
-markdown.inline.State = class extends markdown.inline.State {
-  override push(type: string, tag: string, nesting: -1 | 0 | 1) {
-    const token = super.push(type, tag, nesting);
-    if (type === "link_open")
-      token.meta = { start: this.pos, end: this.posMax };
-    return token;
-  }
-};
+const boundary = /%% begin .+? %%/i;
 
-// The block parser resolves each definition's destination before
-// discarding duplicate labels. Retain that URL on its own definition
-// token, even for unused references. Only the current block parse
-// records destinations. It leaves the shared parser untouched.
-markdown.block.State = class extends markdown.block.State {
-  private destination?: string;
-  constructor(...args: ConstructorParameters<typeof MarkdownIt.StateBlock>) {
-    super(...args);
-    const parser = this.md;
-    this.md = Object.create(parser);
-    this.md.normalizeLink = (url) => {
-      this.destination = url;
-      return parser.normalizeLink(url);
-    };
-  }
-  override push(type: string, tag: string, nesting: -1 | 0 | 1) {
-    const token = super.push(type, tag, nesting);
-    if (type === "reference_definition") {
-      if (this.destination === undefined)
-        throw new ExportPaused(
-          msg("Check Open in Zotero, library and citation key."),
-        );
-      token.content = this.destination;
-      this.destination = undefined;
-    }
-    return token;
-  }
-};
-
-// Decoding is only for detecting potential duplicates, never selection.
-function conflictURI(uri: string) {
-  try {
-    uri = decodeURIComponent(uri);
-  } catch {
-    // A malformed escape elsewhere must not hide an encoded ASCII prefix.
-    uri = uri.replace(/%([0-7][0-9a-f])/gi, (_, byte) =>
-      String.fromCharCode(parseInt(byte, 16)),
-    );
-  }
-  return uri.trim().replace(/[\t\r\n]/g, "");
+// markdown-it stores only the first destination for each normalized label.
+// Observe its destination helper on a per-parse instance. During block parsing
+// the next token index identifies the definition, even inside lists or quotes.
+// Ignore speculative parses and inline links by consuming only definition tokens.
+function parseHeader(body: string, pattern?: RegExp) {
+  const definitions = new Map<number, string[]>();
+  if (!pattern) return { blocks: markdown.parse(body, {}), definitions };
+  const parser: typeof markdown = Object.create(markdown);
+  const state = new markdown.core.State(body, parser, {});
+  parser.helpers = {
+    ...markdown.helpers,
+    parseLinkDestination(source, start, end) {
+      const result = markdown.helpers.parseLinkDestination(source, start, end);
+      if (result.ok && source === state.src) {
+        const raw = source.slice(start, result.pos);
+        definitions.set(state.tokens.length, [
+          raw.startsWith("<") ? raw.slice(1, -1) : raw,
+          result.str,
+        ]);
+      }
+      return result;
+    },
+  };
+  markdown.core.process(state);
+  return { blocks: state.tokens, definitions };
 }
 
-type Label = { text: string; targets: string[] };
+// Decode only for conflict detection. A malformed escape elsewhere must
+// not suppress an encoded ASCII separator or key.
+function decodedURI(s: string) {
+  return s.replace(/%([0-7][a-f\d])/gi, (_, hex) =>
+    String.fromCharCode(parseInt(hex, 16)),
+  );
+}
+function webOwner(url: string) {
+  const item =
+    /^https?:\/\/(?:www\.)?zotero\.org\/(groups\/\d+|users\/\d+)\/items\/([A-Z0-9]{8})\/?(?:[?#].*)?$/i.exec(
+      url,
+    );
+  if (item) return item[1] + "/" + item[2].toUpperCase();
+}
 
-// Parse inert fragments only. Keep a label with its own anchor and never
-// look for evidence in comments, executable markup or code examples.
-function anchorTargets(source: string, labels: Label[]) {
-  const targets: string[] = [];
-  if (!/<a[\s/>]/i.test(source)) return targets;
-  const root = parseFragment(source, { sourceCodeLocationInfo: true });
-  const stack: { node: typeof root; urls?: string[] }[] = [{ node: root }];
-  while (stack.length) {
-    const current = stack.pop()!;
-    const { node } = current;
-    let urls = current.urls;
-    if (["pre", "code", "script", "style", "template"].includes(node.nodeName))
-      continue;
-    if (node.nodeName === "a") {
-      const href = node.attrs?.find((a) => a.name === "href")?.value;
-      const range = node.sourceCodeLocation?.attrs?.href;
-      urls = [];
-      if (href) {
-        urls.push(href);
-        if (range) {
-          const attr = source.slice(range.startOffset, range.endOffset);
-          const literal = attr
-            .slice(attr.indexOf("=") + 1)
-            .trim()
-            .replace(/^(["'])([\s\S]*)\1$/, "$2");
-          if (literal !== href) urls.push(literal);
-        }
-        targets.push(...urls);
+// HTML tokens can contain a whole block. Tokenize tags before decoding
+// attributes so a quoted '>', a comment or an example cannot hide a sibling.
+const htmlTags =
+  /<!--[\s\S]*?(?:-->|$)|<\/?[a-z](?:"[^"]*"|'[^']*'|[^"'>])*>/gi;
+const attributes =
+  /[^\s"'<>\/=]+(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
+const inactiveHTML =
+  /<!--[\s\S]*?(?:-->|$)|<(pre|script|style|textarea|code)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
+const exampleTag = /^<(\/?)(?:pre|code|script|style|textarea)\b/i;
+function inspect(body: string, pattern?: RegExp) {
+  const evidence: { key: string; owner?: string; inline: boolean }[] = [];
+  const web = new Set<string>();
+  const links: string[] = [],
+    parts: string[] = [];
+  const conflicts: string[] = [];
+  let header = true;
+  // Every occurrence is independent, including duplicate labels and
+  // captures exposed only by decoding. These observations never grant access.
+  function destination(
+    raw: string,
+    decoded: string,
+    source?: string,
+    inline = false,
+  ) {
+    // Strip URL whitespace before decoding percent escapes. A configured
+    // expression may require the original %20 in a wrapped HTML query.
+    const compact = decoded.trim().replace(/[\t\r\n]/g, "");
+    const url = decodedURI(compact);
+    const select = qualified.exec(url);
+    const owner = select ? select[1] + "/" + select[2] : webOwner(url);
+    if (owner && !select) web.add(owner);
+    if (!inline || decoded !== url) conflicts.push(url);
+    if (!pattern) return;
+    const forms = new Set([
+      raw,
+      decoded,
+      compact,
+      url,
+      markdown.normalizeLink(decoded),
+    ]);
+    // Some expressions include a closing Markdown delimiter. Test the
+    // same isolated destinations, even when another header match was greedy.
+    for (const form of [...forms]) forms.add("](" + form + ")");
+    if (source) {
+      forms.add(source);
+      forms.add(markdown.utils.unescapeAll(source));
+    }
+    for (const form of forms)
+      for (const m of form.matchAll(pattern))
+        evidence.push({ key: (m[1] || "").toUpperCase(), owner, inline });
+  }
+  function checkHTML(source: string) {
+    if (!header) return;
+    let depth = 0;
+    const active = source.replace(inactiveHTML, "\0");
+    conflicts.push(decodedURI(markdown.utils.unescapeAll(active)));
+    for (const [tag] of source.matchAll(htmlTags)) {
+      if (tag.startsWith("<!--")) continue;
+      const example = exampleTag.exec(tag);
+      if (example) depth = Math.max(0, depth + (example[1] ? -1 : 1));
+      if (depth || !/^<a[\s/]/i.test(tag)) continue;
+      for (const [attr, double, single, bare] of tag
+        .slice(2)
+        .matchAll(attributes)) {
+        if (!/^href\s*=/i.test(attr)) continue;
+        const raw = double ?? single ?? bare ?? "";
+        destination(raw, decodeHTMLAttribute(raw), tag);
       }
     }
-    if (node.nodeName === "#text" && node.value && urls?.length)
-      labels.push({ text: node.value, targets: urls });
-    for (const child of node.childNodes || [])
-      stack.push({ node: child, urls });
   }
-  return targets;
-}
-
-function inspect(body: string, includeQuotes: boolean) {
-  const parts: string[] = [],
-    links: string[] = [],
-    anchors: string[] = [],
-    labelled: Label[] = [],
-    destinations: string[] = [],
-    readable: string[] = [];
-  let quotes = 0,
-    header = true;
-  // Only plain text and literal bare inline hrefs are eligible for
-  // positive MarkDB matching. All actual destinations can veto a match.
-  const destination = (href: string, direct = false) => {
-    if (!header || !href) return;
-    destinations.push(href);
-    const decoded = conflictURI(href);
-    if (/^zotero:\/\/select\//i.test(decoded) && (!direct || decoded !== href))
-      anchors.push(decoded);
-    else if (direct) readable.push(href);
-  };
-  for (const block of markdown.parse(body, {})) {
-    // At the parser's depth limit descendants may be missing. Never turn
-    // a partial parse into a filename fallback or a missing-file result.
-    if (block.level >= maxNesting - 1)
+  function checkDepth(level: number) {
+    // The parser may silently drop descendants at its nesting limit.
+    if (level >= maxNesting - 1)
       throw new ExportPaused(
         msg("Check Open in Zotero, library and citation key."),
       );
-    if (block.type === "blockquote_open") quotes++;
-    if (block.type === "blockquote_close") quotes--;
-    if (block.type === "reference_definition") destination(block.content);
-    if (header && block.type === "html_block")
-      for (const href of anchorTargets(block.content, labelled))
-        destination(href);
-    if (block.type !== "inline" || (!includeQuotes && quotes)) continue;
+  }
+  const { blocks, definitions } = parseHeader(body, pattern);
+  let lines: string[] | undefined;
+  for (const [index, block] of blocks.entries()) {
+    checkDepth(block.level);
+    // CommonMark resolves a label to its first definition. Every definition
+    // still carries independent conflict evidence, even if never used.
+    if (header && block.type === "reference_definition" && block.map) {
+      lines ??= body.split(/\r\n?|\n/);
+      const source = lines.slice(...block.map).join("\n");
+      conflicts.push(decodedURI(markdown.utils.unescapeAll(source)));
+      if (pattern) {
+        const forms = definitions.get(index);
+        if (!forms)
+          throw new ExportPaused(
+            msg("Check Open in Zotero, library and citation key."),
+          );
+        destination(forms[0], forms[1], source);
+      }
+    }
+    if (block.type === "html_block") checkHTML(block.content);
+    if (block.type !== "inline") continue;
     const tokens = block.children || [];
     let href = "",
-      inLabel = false,
-      htmlTargets: string[] | undefined,
       code = 0;
     for (const [i, t] of tokens.entries()) {
-      if (t.level >= maxNesting - 1)
-        throw new ExportPaused(
-          msg("Check Open in Zotero, library and citation key."),
-        );
+      checkDepth(t.level);
       if (t.type === "html_inline") {
-        if (/^<(?:pre|code)\b/i.test(t.content)) code++;
-        else if (/^<\/(?:pre|code)\b/i.test(t.content) && code) code--;
-        else if (header && !code) {
-          if (/^<a[\s/>]/i.test(t.content)) {
-            htmlTargets = anchorTargets(t.content, labelled);
-            for (const target of htmlTargets) destination(target);
-          }
-          if (/^<\/a\s*>/i.test(t.content)) htmlTargets = undefined;
-        }
+        if (/^<(?:pre|code|script|style|textarea)\b/i.test(t.content)) code++;
+        if (/^<\/(?:pre|code|script|style|textarea)\b/i.test(t.content) && code)
+          code--;
+        if (!code) checkHTML(t.content);
         parts.push("\0");
       } else if (code) continue;
       else if (t.type === "text") {
-        if (header) {
-          const marker = t.content.search(/%% begin .+? %%/i);
-          const text = marker < 0 ? t.content : t.content.slice(0, marker);
-          const targets = inLabel ? [href] : htmlTargets;
-          if (targets) labelled.push({ text, targets });
-          else readable.push(text);
-          if (marker >= 0) header = false;
-        }
+        if (boundary.test(t.content)) header = false;
         parts.push(t.content);
       } else if (t.type === "link_open") {
         href = String(t.attrGet("href") || "");
-        const start = t.meta?.start,
-          end = t.meta?.end;
-        const direct =
-          !htmlTargets &&
-          typeof start === "number" &&
-          typeof end === "number" &&
-          block.content[start - 1] === "[" &&
-          block.content.startsWith("](" + href + ")", end);
-        inLabel = true;
-        destination(href, direct);
-        const id = direct && qualified.exec(href);
+        if (header) destination(href, href, undefined, true);
+        const id = qualified.exec(href);
         const label = tokens[i + 1];
+        // Require the supported literal inline syntax as well as the
+        // parsed destination. References and aliases cannot grant access.
         if (
           header &&
           id &&
+          !t.meta?.label &&
+          !t.attrGet("title") &&
           label?.type === "text" &&
           /^open in zotero$/i.test(label.content) &&
-          block.content.slice(start, end) === label.content &&
-          tokens[i + 2]?.type === "link_close"
+          tokens[i + 2]?.type === "link_close" &&
+          block.content.includes("[" + label.content + "](" + href + ")")
         )
           links.push(id[1] + "/" + id[2]);
-        // This projection detects conflicts. Never run item patterns on it.
         parts.push("[");
-      } else if (t.type === "link_close") {
-        inLabel = false;
-        parts.push("](" + href + ")");
-      } else if (t.type === "image") {
-        destination(String(t.attrGet("src") || ""));
+      } else if (t.type === "link_close") parts.push("](" + href + ")");
+      else if (t.type === "image")
         parts.push("\0" + (t.attrGet("src") || "") + "\0");
-      } else parts.push("\0");
+      else parts.push("\0");
     }
+    if (code) checkHTML(block.content);
     parts.push("\n");
   }
+  // This projection may veto a match, never supply a configured key.
+  // Separators prevent joining fragments across discarded examples.
   return {
-    visible: parts.join(""),
     links,
-    anchors,
-    destinations,
-    labelled,
-    readable: readable.join("\0"),
+    visible: parts.join(""),
+    conflicts,
+    blocks,
+    evidence,
+    web,
   };
 }
-export function prose(body: string, includeQuotes = true) {
-  return inspect(body, includeQuotes).visible;
+// The same Markdown projection excludes YAML, code and HTML examples
+// when validating the template and the note's protection boundaries.
+export function visibleBody(text: string) {
+  const { body, invalid } = metadata(text);
+  if (invalid && body === text.replace(/^\uFEFF/, "")) return "";
+  return inspect(body).visible;
 }
-// Run the configured expression on the original Markdown, including
-// heading and emphasis syntax. Trace only the captured key through a
-// second parse to prove it was in readable header text or a literal URL.
-// Replacing the trace labels must reproduce the first parse exactly.
-function itemKeys(
-  body: string,
-  pattern: RegExp,
-  readable: string,
-  destinations: string[],
-  destinationKeys: Set<string>,
+// Raw destinations may veto a decision, never supply a qualified match.
+function destinations(text: string) {
+  return Array.from(
+    text.matchAll(
+      /zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})/gi,
+    ),
+    (m) => m[1].toLowerCase() + "/" + m[2].toUpperCase(),
+  );
+}
+// Inline tokens have no source offsets. Accept plain text beside links only
+// when the entire block can be matched literally, in order, without guessing
+// where a repeated label, normalized URL or unresolved reference came from.
+function plainBesideLinks(
+  tokens: Token[],
+  raw: string,
+  from: number,
+  to: number,
 ) {
-  // Check the URL itself and patterns that include Markdown delimiters
-  // (including the default closing parenthesis). These synthetic views
-  // are never passed to the positive matcher.
-  for (const href of destinations) {
-    for (const value of new Set([
-      href,
-      // URL parsing removes embedded formatting whitespace before it
-      // interprets escapes. Keep %20 intact for configured patterns.
-      href.trim().replace(/[\t\r\n]/g, ""),
-      conflictURI(href),
-      markdown.normalizeLink(href),
-    ])) {
-      for (const view of [value, "](" + value + ")"])
-        for (const hit of view.matchAll(pattern))
-          if (hit[1]) destinationKeys.add(hit[1]);
+  let offset = 0;
+  let found = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    let part: string;
+    if (t.type === "text") {
+      part = t.content;
+      if (/[\[\]\\`<>]|%%|\$\$|:\/\//.test(part)) return false;
+      if (offset <= from && to <= offset + part.length) found = true;
+    } else if (t.type === "link_open" && !t.meta?.label) {
+      const href = t.attrGet("href");
+      const label = tokens[i + 1];
+      if (
+        typeof href !== "string" ||
+        !href ||
+        /zotero:|zotero\.org/i.test(decodedURI(href)) ||
+        label?.type !== "text" ||
+        tokens[i + 2]?.type !== "link_close"
+      )
+        return false;
+      part = "[" + label.content + "](" + href + ")";
+      i += 2;
+    } else return false;
+    if (!raw.startsWith(part, offset)) return false;
+    offset += part.length;
+  }
+  return found && offset === raw.trimEnd().length;
+}
+
+// A completed callout marker and a later wikilink are independent.
+// Keep escaped or incomplete labels and possible destinations ambiguous.
+function balancedBrackets(before: string) {
+  if (before.includes("\\") || before.includes("](")) return false;
+  let depth = 0;
+  for (const c of before) {
+    if (c === "[") depth++;
+    else if (c === "]") {
+      if (!depth) return false;
+      depth--;
     }
   }
+  return depth === 0;
+}
 
-  let prefix = "ZoteroKey";
-  while (
-    body.includes(prefix) ||
-    readable.includes(prefix) ||
-    destinations.some((href) => href.includes(prefix))
-  )
-    prefix += prefix;
-  // CommonMark treats a vault wikilink as text. Its alias is a label,
-  // just like the display text inside a Markdown or HTML link.
-  const aliases = literals(body).filter((link) => link.raw.includes("|"));
-  let alias = 0;
-  const captures: string[] = [];
-  let end = 0,
-    source = "";
-  for (const hit of body.matchAll(
-    new RegExp(pattern.source, pattern.flags + "d"),
-  )) {
-    const range = hit.indices?.[1];
-    if (!range || !hit[1] || range[0] < end)
-      throw new ExportPaused(
-        msg("Check Open in Zotero, library and citation key."),
-      );
-    while (
-      aliases[alias] &&
-      aliases[alias].start + aliases[alias].raw.length <= range[0]
-    )
-      alias++;
-    const current = aliases[alias];
+// Evaluate MarkDB against the literal header. Token maps identify which
+// source lines belong to prose without losing heading or emphasis markup.
+// Normalized text can expose conflicts but cannot introduce a new key.
+function itemKeys(
+  pattern: RegExp,
+  text: string,
+  body: string,
+  blocks: Token[],
+  visible: string,
+  ranges: ReturnType<typeof metadata>["ranges"],
+) {
+  const legacy: string[] = [],
+    uncertain: string[] = [];
+  const start = text.length - body.length;
+  const lines = [start];
+  for (const m of body.matchAll(/\r\n?|\n/g))
+    lines.push(start + m.index + m[0].length);
+  lines.push(text.length);
+  const spans = blocks.filter(
+    (t) =>
+      t.map && ["inline", "fence", "code_block", "html_block"].includes(t.type),
+  );
+  let i = 0;
+  const source = text.split(boundary, 1)[0];
+  // CommonMark cannot establish whether these Obsidian examples end
+  // before a later block. Exclude valid leading YAML from this check.
+  const delimiter = body.search(/%%|\$/);
+  const indexed = pattern.hasIndices
+    ? pattern
+    : new RegExp(pattern.source, pattern.flags + "d");
+  for (const m of source.matchAll(indexed)) {
+    if (m.index < start) {
+      const capture = m.indices?.[1];
+      const at = capture?.[0] ?? m.index;
+      const field = ranges?.find((r) => r.start <= at && at < r.end);
+      if (!field) {
+        if (!ranges || m.index + m[0].length > start)
+          uncertain.push(m[1] || "");
+        continue;
+      }
+      if (displayField(field.name)) continue;
+      if (
+        capture &&
+        m[1] &&
+        field.scalar === m[1] &&
+        capture[0] >= field.valueStart &&
+        capture[1] <= field.end &&
+        m.index + m[0].length <= field.end
+      )
+        legacy.push(m[1]);
+      else uncertain.push(m[1] || "");
+      continue;
+    }
+    if (!m[1]) {
+      uncertain.push("");
+      continue;
+    }
+    while (i < spans.length && lines[spans[i].map![1]] <= m.index) i++;
+    const block = spans[i];
+    // A lookaround may capture a key from a different block.
+    const capture = m.indices?.[1];
     if (
-      current &&
-      range[0] > current.start + current.raw.indexOf("|") &&
-      range[1] <= current.start + current.raw.length
+      !capture ||
+      !block ||
+      capture[0] < lines[block.map![0]] ||
+      capture[1] > lines[block.map![1]] ||
+      m.index < lines[block.map![0]] ||
+      m.index + m[0].length > lines[block.map![1]]
+    ) {
+      uncertain.push(m[1]);
+      continue;
+    }
+    // A comment or HTML code sample cannot contribute configured text.
+    // Only ignore a match when its capture is inside the inactive span.
+    const raw = source.slice(lines[block.map![0]], lines[block.map![1]]);
+    const at = capture[0] - lines[block.map![0]];
+    if (
+      (block.type === "html_block" ||
+        block.children?.some((t) => t.type === "html_inline")) &&
+      [...raw.matchAll(inactiveHTML)].some(
+        (m) => m.index <= at && at < m.index + m[0].length,
+      )
     )
       continue;
-    source += body.slice(end, range[0]) + prefix + captures.length + "Z";
-    captures.push(hit[1]);
-    end = range[1];
-  }
-  if (!captures.length) return [];
-  const traced = inspect(source + body.slice(end), true);
-  const marker = new RegExp(prefix + "(\\d+)Z", "g");
-  // A source expression may include arbitrary surrounding syntax.
-  // Its captured key must not disappear along with the non-bare URL.
-  for (const href of traced.destinations)
-    for (const m of href.matchAll(marker))
-      destinationKeys.add(captures[Number(m[1])]);
-  // A capture in a label (including one repeated by a backreference)
-  // can veto fallback only when that very link corroborates the key.
-  // Labels are never part of the positive readable projection.
-  for (const { text, targets } of traced.labelled) {
-    for (const m of text.matchAll(marker)) {
-      const key = captures[Number(m[1])];
-      if (
-        key &&
-        targets.some((url) =>
-          [url, conflictURI(url)].some((value) =>
-            value.toUpperCase().includes(key.toUpperCase()),
-          ),
-        )
+    if (block.type === "html_block") uncertain.push(m[1]);
+    if (block.type !== "inline") continue;
+    const tokens = block.children || [];
+    // There are no inline source offsets. Mixed examples cannot grant
+    // access, and a possible real key next to one must still veto fallback.
+    if (
+      tokens.some((t) =>
+        ["code_inline", "html_inline", "image"].includes(t.type),
       )
-        destinationKeys.add(key.toUpperCase());
+    ) {
+      if (
+        !tokens.some(
+          (t) => t.type === "code_inline" && t.content.includes(m[0]),
+        ) ||
+        tokens.some((t) => t.type === "text" && t.content.includes(m[1]))
+      )
+        uncertain.push(m[1]);
+      continue;
     }
-  }
-  const keys: string[] = [];
-  const restored = traced.readable.replace(marker, (_, index) => {
-    keys.push(captures[Number(index)]);
-    return captures[Number(index)];
-  });
-  if (restored !== readable)
-    throw new ExportPaused(
-      msg("Check Open in Zotero, library and citation key."),
-    );
-  return keys;
-}
-// Account and group numbers are different namespaces. Compare canonical
-// decimal text, including IDs larger than a JavaScript safe integer.
-export function positiveID(value: unknown) {
-  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0)
-    return String(value);
-  if (typeof value === "string" && /^[1-9][0-9]*$/.test(value)) return value;
-}
-export function currentAccount(z: any) {
-  try {
-    return positiveID(z.Users?.getCurrentUserID?.());
-  } catch {
-    return undefined;
-  }
-}
-type WebOwner = {
-  kind: "users" | "groups" | "unknown";
-  id: string;
-  key: string;
-};
-function webOwners(sources: string[]) {
-  const evidence = new Map<string, WebOwner>();
-  // Retain the namespace, exact decimal spelling and entire key. A
-  // configured lookalike URL can block a match but cannot prove one.
-  const pattern =
-    /(?:\bhttps?:|(?<!:))\/\/([^/\s?#\0]+)\/(users|groups)\/([^?#\s\0]*?)\/items\/([^/?#\s\0]+)/gi;
-  for (const source of sources) {
-    for (const value of new Set([source, conflictURI(source)])) {
-      for (const [, host, scope, id, key] of value.matchAll(pattern)) {
-        const kind =
-          /^(?:(?:www|api)\.)?zotero\.org(?::443|:80)?$/i.test(host) &&
-          (scope === "users" || scope === "groups")
-            ? scope
-            : "unknown";
-        evidence.set(JSON.stringify([kind, id, key]), { kind, id, key });
+    if (delimiter >= 0 && start + delimiter < capture[1]) {
+      uncertain.push(m[1]);
+      continue;
+    }
+    // Link text, titles and arbitrary URLs cannot identify a file. Keep
+    // the original capture as a veto even for a backreference into the URL.
+    const before = source.slice(lines[block.map![0]], capture[0]);
+    const linked = tokens.filter((t) => t.type === "link_open");
+    const url = /((?:https?|zotero):\/\/[^\s<>]*)$/i.exec(before);
+    const bracketed =
+      before.includes("[") &&
+      raw.slice(at).includes("]") &&
+      (!balancedBrackets(before) ||
+        tokens.some((t) => t.type !== "text" && t.type !== "softbreak"));
+    if (linked.length || url || bracketed || /\\[\[(*_]/.test(m[0])) {
+      const literal = linked.some((t) => {
+        const href = String(t.attrGet("href") || "");
+        return (
+          !t.meta?.label &&
+          (qualified.test(href) || webOwner(href)) &&
+          !!url &&
+          /\]\(\s*<?$/.test(before.slice(0, url.index)) &&
+          href === url[1] + m[1]
+        );
+      });
+      const from = m.index - lines[block.map![0]];
+      const plain =
+        linked.length &&
+        !url &&
+        capture[0] >= m.index &&
+        capture[1] <= m.index + m[0].length &&
+        plainBesideLinks(tokens, raw, from, from + m[0].length);
+      if (!literal && !plain) {
+        uncertain.push(m[1]);
+        continue;
       }
     }
+    legacy.push(m[1]);
   }
-  return [...evidence.values()];
+  for (const m of visible.matchAll(pattern))
+    if (m[1] && !legacy.includes(m[1])) uncertain.push(m[1]);
+  return { legacy, uncertain };
+}
+function displayField(name: string) {
+  return ["aliases", "alias", "title"].includes(name);
 }
 export function record(c: Config, path: string, text: string) {
   const rel = path.slice(c.root.length + 1, -3),
     name = rel.split("/").pop()!,
     match = c.filter.exec(name + ".md");
-  const document = text.replace(/^\uFEFF/, "");
-  const { props, body, invalid } = metadata(document);
-  // These are conflict signals only. Never promote YAML examples, item
-  // fields or select URLs to a positive MarkDB or Markdown identity.
-  const properties = Object.values(props).flatMap(list);
-  const yamlKeys = new Set<string>();
-  if (c.strategy === "zotitemkey") {
-    const front = document.slice(0, document.length - body.length);
-    for (const hit of front.matchAll(c.zot))
-      if (hit[1] && (invalid || properties.includes(hit[1])))
-        yamlKeys.add(hit[1]);
-    // Quoting a scalar must not conceal a conflict. Parsed values are
-    // used only to refuse a match, never to authorize one.
-    for (const [field, raw] of Object.entries(props))
-      for (const value of list(raw))
-        for (const hit of (field + ": " + value).matchAll(c.zot))
-          if (hit[1] === value && value) yamlKeys.add(value);
-  }
-  const fields = [...new Set([c.keyword, "citekey"])]
-    .filter((k) => Object.hasOwn(props, k))
-    .map((k) => props[k]);
-  const values = [...new Set(fields.flatMap(list))];
-  const ambiguousKey =
-    invalid ||
-    yamlKeys.size > 0 ||
-    values.length > 1 ||
-    fields.some((v) => typeof v !== "string" || !v || v !== v.trim());
-  const explicit = ambiguousKey ? "" : values[0] || "";
-  const filename = match ? match[1] || name.replace(/^@/, "") : "";
-  const inferred = c.strategy === "citekeyregexp" ? filename : "";
-  const keys = [...new Set([...values, inferred].filter(Boolean))];
-  const { visible, links, anchors, readable, destinations } = inspect(
-    body,
-    true,
-  );
-  for (const value of properties) {
-    const decoded = conflictURI(value);
-    if (/^zotero:\/\/select\//i.test(decoded)) anchors.push(decoded);
-  }
+  const { props, body, invalid, ranges } = metadata(text);
+  const declared = props[c.keyword] ?? props.citekey;
+  const explicit = typeof declared === "string" ? declared : "";
+  const inferred =
+    match && c.strategy === "citekeyregexp"
+      ? match[1] || name.replace(/^@/, "")
+      : "";
+  const keys = [...new Set([...list(declared), inferred].filter(Boolean))];
+  // Plain notes without possible metadata need no Markdown tokenization.
+  const { links, visible, conflicts, blocks, evidence, web } =
+    c.strategy === "zotitemkey" || /\[|&|%%|zotero:/i.test(body)
+      ? inspect(body, c.strategy === "zotitemkey" ? c.zot : undefined)
+      : {
+          links: [],
+          visible: "",
+          conflicts: [],
+          blocks: [],
+          evidence: [],
+          web: new Set<string>(),
+        };
   const labels = visible.match(/\[open\s+in\s+zotero\]/gi) || [];
-  const header = visible.split(/%% begin .+? %%/i, 1)[0];
-  const destinationKeys = new Set<string>();
-  const legacy =
+  const header = visible.split(boundary, 1)[0];
+  const items =
     c.strategy === "zotitemkey"
-      ? itemKeys(body, c.zot, readable, destinations, destinationKeys)
-      : [];
-  // Preserve web ownership separately. Removing a duplicate key below
-  // must not erase a conflicting or unproved account for that key.
-  const owners =
-    c.strategy === "zotitemkey"
-      ? webOwners([
-          ...destinations,
-          readable,
-          ...properties.filter((value) =>
-            /^(?:https?:)?\/\//i.test(value.trim()),
-          ),
-        ])
-      : [];
-  for (const owner of owners) destinationKeys.add(owner.key);
-  // A literal match can corroborate a URL. An unresolved destination
-  // alone blocks citation fallback and a competing target elsewhere.
-  for (const key of legacy) destinationKeys.delete(key);
-  for (const link of links) destinationKeys.delete(link.split("/").pop()!);
-  const references = Array.from(
-    [header, ...anchors]
-      .join("\n")
-      .matchAll(
-        /zotero:\/\/select\/(library|groups\/\d+)\/items\/([A-Z0-9]{8})/gi,
-      ),
-    (m) => m[1].toLowerCase() + "/" + m[2].toUpperCase(),
-  );
-  const uriCount = header.match(/zotero:\/\/select\//gi)?.length || 0;
+      ? itemKeys(c.zot, text, body, blocks, header, ranges)
+      : { legacy: [], uncertain: [] };
+  // A pattern may also match the qualified link itself. It cannot
+  // downgrade that link to a library-independent key. A contradictory
+  // capture must veto both the linked owner and the captured owner.
+  const legacy = links.length ? [] : items.legacy;
+  const uncertainKeys = links.length
+    ? [...items.legacy, ...items.uncertain].filter(
+        (key) => !links[0].endsWith("/" + key),
+      )
+    : items.uncertain;
+  // Bare URLs and scalar metadata have no link token. Keep every
+  // numeric owner, including escape forms, beside the configured captures.
+  function bareOwners(value: string) {
+    if (c.strategy !== "zotitemkey") return;
+    const decoded = decodedURI(markdown.utils.unescapeAll(value));
+    for (const [url] of decoded.matchAll(
+      /https?:\/\/(?:www\.)?zotero\.org\/(?:users|groups)\/\d+\/items\/[A-Z0-9]{8}\b/gi,
+    )) {
+      const owner = webOwner(url)!;
+      web.add(owner);
+      for (const m of url.matchAll(c.zot))
+        evidence.push({ key: (m[1] || "").toUpperCase(), owner, inline: true });
+    }
+  }
+  bareOwners(header);
+  const hidden =
+    boundary.exec(text)?.[0] !== boundary.exec(visible)?.[0] ||
+    (text.match(/%% begin .+? %%/gi) ?? []).some(
+      (marker) => !visible.includes(marker),
+    );
+  // These sources may contradict an identity, never grant one. Display
+  // metadata can quote arbitrary Markdown, including sample links.
+  const pending = Object.entries(props)
+    .filter(([name]) => !displayField(name))
+    .map(([, value]) => value);
+  const seen = new Set<object>();
+  while (pending.length) {
+    const value = pending.pop();
+    if (typeof value === "string") bareOwners(value);
+    if (
+      typeof value === "string" &&
+      /zotero:\/\/select\//i.test(decodedURI(value))
+    ) {
+      const id = qualified.exec(value);
+      if (!id || !links.includes(id[1] + "/" + id[2]))
+        conflicts.push(decodedURI(value));
+    } else if (value && typeof value === "object" && !seen.has(value)) {
+      seen.add(value);
+      for (const child of Object.values(value)) pending.push(child);
+    }
+  }
+  function scoped(path?: string) {
+    if (c.personalID && path?.startsWith("users/" + c.personalID + "/"))
+      return "library/" + path.split("/").pop();
+    return path;
+  }
+  for (const claim of evidence) {
+    const { key, inline } = claim;
+    const owner = scoped(claim.owner);
+    // Only a library-qualified agreement in this very file can discharge
+    // a definition or HTML veto. A matching key alone is insufficient.
+    if (owner && owner === links[0] && owner.endsWith("/" + key)) continue;
+    if (
+      inline &&
+      owner === "library/" + key &&
+      !links.length &&
+      legacy.includes(key)
+    )
+      continue;
+    uncertainKeys.push(key);
+  }
+  // A field may capture a displayed key and require it again in the URL
+  // by backreference. A matching key in a foreign library still conflicts.
+  for (const path of web) {
+    const owner = scoped(path)!;
+    const key = owner.split("/").pop()!;
+    // A standalone configured key can only identify a personal item.
+    // A web claim elsewhere in the header must agree on both owner and key,
+    // even when the configured pattern did not capture the web URL.
+    if (legacy.length === 1 && owner !== "library/" + legacy[0])
+      uncertainKeys.push(legacy[0], key);
+    if (
+      owner !== links[0] &&
+      (links.length || owner !== "library/" + key) &&
+      (items.legacy.includes(key) ||
+        items.uncertain.includes(key) ||
+        evidence.some((claim) => claim.key === key))
+    )
+      uncertainKeys.push(key);
+  }
+  const veto = conflicts.filter((s) => /zotero:\/\/select\//i.test(s));
+  const selections = header.match(/zotero:\/\/select\//gi) || [];
+  // A literal MarkDB pattern may recognize a personal link with a custom
+  // label. A key elsewhere cannot excuse a different selection destination.
+  const personalLink =
+    !links.length &&
+    legacy.length === 1 &&
+    selections.length === 1 &&
+    destinations(header)[0] === "library/" + legacy[0];
   const ambiguousURI =
-    !!anchors.length ||
-    (labels.length
-      ? uriCount !== links.length ||
-        references.some((ref) => !links.includes(ref))
-      : !!uriCount &&
-        (uriCount !== 1 ||
-          legacy.length !== 1 ||
-          references.length !== 1 ||
-          references[0] !== "library/" + legacy[0]));
+    !!invalid ||
+    hidden ||
+    !!veto.length ||
+    !!uncertainKeys.length ||
+    (selections.length !== links.length && !personalLink);
+  // A plausible but unsupported identity in a differently named file must
+  // prevent both a fallback to its sibling and NoMatch during creation.
+  const uncertain =
+    ambiguousURI || labels.length !== links.length
+      ? destinations([hidden || invalid ? text : header, ...veto].join("\n"))
+      : [];
+  // A filename alone should not authorize the very item whose only
+  // apparent link in that file was inside an example.
+  const examples =
+    links.length || legacy.length
+      ? []
+      : destinations(body.split(boundary, 1)[0]);
   const title = list(props.title)[0] || "";
   const aliases = list(props.aliases ?? props.alias);
   const paper =
@@ -494,24 +638,12 @@ export function record(c: Config, path: string, text: string) {
     rel,
     name,
     path,
-    eligible:
-      !!match ||
-      (!c.customFilter &&
-        !!(
-          references.length ||
-          yamlKeys.size ||
-          destinationKeys.size ||
-          values.length ||
-          legacy.length
-        )),
-    explicit,
-    yamlKeys,
-    owners,
-    destinationKeys,
-    filename,
-    ambiguousKey: ambiguousKey || destinationKeys.size > 0,
+    eligible: !!match,
     ambiguousURI,
-    references,
+    uncertain,
+    uncertainKeys: [...new Set(uncertainKeys.map((k) => k.toUpperCase()))],
+    examples,
+    ambiguousKey: declared !== undefined && typeof declared !== "string",
     keys,
     links,
     labels: labels.length,
@@ -519,14 +651,7 @@ export function record(c: Config, path: string, text: string) {
     aliases,
     title,
     paper,
-    search: [
-      rel,
-      ...aliases,
-      title,
-      ...list(props.author),
-      ...list(props.authors),
-      paper,
-    ]
+    search: [rel, ...Object.values(props).flatMap(list), paper]
       .join("\n")
       .toLowerCase(),
   };
@@ -536,53 +661,25 @@ export type Reference = Pick<Entry, "path" | "rel" | "name">;
 // A known safety stop can be resolved by reviewing the note or its match.
 export class ExportPaused extends Error {}
 export class NoMatch extends ExportPaused {}
-export function choose(
-  entries: Entry[],
-  identity: string,
-  cite: string,
-  account: () => string | undefined = () => undefined,
-) {
+export function choose(entries: Entry[], identity: string, cite: string) {
   entries = entries.filter((e) => e.eligible);
-  // A visible but malformed reference to this item is evidence of a
-  // possible duplicate, even if its filename cannot supply a citation key.
-  const itemKey = identity.split("/").pop()!;
+  const key = identity.split("/").pop()!;
   if (
     entries.some(
-      (e) =>
-        e.yamlKeys.has(itemKey) ||
-        e.destinationKeys.has(itemKey) ||
-        (e.references.includes(identity) && e.ambiguousURI),
+      (e) => e.uncertain.includes(identity) || e.uncertainKeys.includes(key),
     )
   )
     throw new ExportPaused(
       msg("Check Open in Zotero, library and citation key."),
     );
   const exact = entries.filter((e) => e.links.includes(identity));
-  // Even when filename matching is disabled, a conflicting named note
-  // is not a missing note. Never turn this hint into positive evidence.
-  if (
-    !exact.length &&
-    cite &&
-    entries.some(
-      (e) =>
-        (e.ambiguousURI || e.ambiguousKey) &&
-        e.filename.toLowerCase() === cite.toLowerCase(),
-    )
-  )
-    throw new ExportPaused(
-      msg("Check Open in Zotero, library and citation key."),
-    );
-  // A second source match can appear during confirmation. It cannot
-  // displace a qualified link or silently become another export target.
+  // A qualified link outranks a citation-only fallback, but another
+  // explicit item key without a library may be a duplicate of this note.
   const candidates = exact.length
-    ? entries.filter(
-        (e) =>
-          e.links.includes(identity) ||
-          (!e.links.length && e.legacy.includes(itemKey)),
-      )
+    ? [...exact, ...entries.filter((e) => e.legacy.includes(key))]
     : entries.filter(
         (e) =>
-          e.legacy.includes(itemKey) ||
+          e.legacy.includes(key) ||
           (cite && e.keys.some((k) => k.toLowerCase() === cite.toLowerCase())),
       );
   if (!candidates.length)
@@ -590,21 +687,10 @@ export function choose(
   if (candidates.length > 1)
     throw new ExportPaused(msg("Multiple matches. Check for duplicates."));
   const e = candidates[0];
-  for (const { kind, id, key } of e.owners) {
-    const agrees =
-      kind === "users"
-        ? identity === "library/" + key && account() === id
-        : kind === "groups" && identity === "groups/" + id + "/" + key;
-    if (!positiveID(id) || !agrees)
-      throw new ExportPaused(
-        msg("Check Open in Zotero, library and citation key."),
-      );
-  }
   if (
-    e.ambiguousKey ||
-    (e.explicit && cite && e.explicit.toLowerCase() !== cite.toLowerCase()) ||
-    (exact.length && e.legacy.some((key) => key !== itemKey)) ||
+    e.examples.includes(identity) ||
     e.ambiguousURI ||
+    e.ambiguousKey ||
     e.labels !== e.links.length ||
     e.labels > 1 ||
     (e.labels && !exact.length) ||
@@ -624,7 +710,12 @@ export interface CatalogIO {
   getChildren(path: string): Promise<string[]>;
   stat(
     path: string,
-  ): Promise<{ type: string; lastModified: number; size: number }>;
+  ): Promise<{
+    type: string;
+    lastModified: number;
+    size: number;
+    creationTime?: number;
+  }>;
   readUTF8(path: string): Promise<string>;
 }
 export function catalog(z: any, io: CatalogIO) {
@@ -650,8 +741,12 @@ export function catalog(z: any, io: CatalogIO) {
     const strict = mode !== "search";
     const next = new Map<string, { stamp: string; entry: Entry }>();
     async function visit(dir: string) {
-      const paths: string[] = await io.getChildren(dir),
-        folders: string[] = [];
+      const paths = await io.getChildren(dir).catch(() => {
+        throw Error(
+          msg("Check the selected vault folder and read permissions."),
+        );
+      });
+      const folders: string[] = [];
       let i = 0;
       // Bound concurrent filesystem work. Do not retain note bodies or cache
       // matching decisions across saves. The search cache can tolerate stale data.
@@ -683,7 +778,7 @@ export function catalog(z: any, io: CatalogIO) {
                 });
               if (
                 mode === "names" ||
-                (mode === "match" && c.customFilter && !c.filter.test(base))
+                (mode === "match" && !c.filter.test(base))
               )
                 continue;
               const stamp = stat.lastModified + ":" + stat.size;
@@ -788,7 +883,6 @@ export function catalog(z: any, io: CatalogIO) {
       identity: string,
       cite: string,
       names?: Reference[],
-      account = () => currentAccount(z),
     ) {
       const id = ++generation;
       const version = vaultVersion;
@@ -801,7 +895,6 @@ export function catalog(z: any, io: CatalogIO) {
         Array.from(fresh.values(), (v) => v.entry),
         identity,
         cite,
-        account,
       );
     },
     async entries() {
@@ -854,7 +947,10 @@ export function suggest(entries: Entry[], query: string, paper: boolean) {
     if (
       !key ||
       /[\[\]|#^\n]/.test(rel + key) ||
-      (paper && (counts.get(name.toLowerCase()) !== 1 || !e.eligible))
+      (paper &&
+        (counts.get(name.toLowerCase()) !== 1 ||
+          !e.eligible ||
+          name !== "@" + key))
     )
       continue;
     if (q && !e.search.includes(q)) continue;
@@ -862,7 +958,7 @@ export function suggest(entries: Entry[], query: string, paper: boolean) {
       q &&
       aliases.find((a) => a.toLowerCase().includes(q) && !/[\[\]|\n]/.test(a));
     const target = paper
-      ? name
+      ? "@" + key
       : counts.get(name.toLowerCase())! > 1
         ? rel
         : name;

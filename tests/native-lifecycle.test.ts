@@ -40,7 +40,12 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-async function editor(missing = false, inherited = false, only?: string) {
+async function editor(
+  missing = false,
+  inherited = false,
+  only?: string,
+  noGate = false,
+) {
   let local = inherited ? undefined : "/vault",
     markDB = "/vault";
   let exporting = false;
@@ -54,6 +59,17 @@ async function editor(missing = false, inherited = false, only?: string) {
   };
   const z = {
     Profile: { dir: "/profile" },
+    ObsidianLiveExport: noGate
+      ? undefined
+      : {
+          accepting: () => exporting,
+          subscribe(callback: () => void) {
+            const key = "obsidianlive.export";
+            if (!observers.has(key)) observers.set(key, new Set());
+            observers.get(key)!.add(callback);
+            return () => observers.get(key)?.delete(callback);
+          },
+        },
     File: {
       pathToFile: () => ({ isSymlink: () => false }),
       getResourceAsync: async (url: string) =>
@@ -277,6 +293,14 @@ async function editor(missing = false, inherited = false, only?: string) {
     queue,
     host,
     parent: editor.item.parentItem,
+    note: editor.item,
+    passive: (id: number) =>
+      z.Notifier.registerObserver.mock.calls[0][0].notify(
+        "modify",
+        "item",
+        [id],
+        {},
+      ),
     setExport(value: boolean) {
       exporting = value;
       notify("obsidianlive.export");
@@ -572,7 +596,9 @@ test.each([
       }
       first.setExport(true);
       await check();
+      first.setExport(false);
       first.setSource("/other", true);
+      first.setExport(true);
       if (shared) {
         first.host.detach();
         detach = undefined;
@@ -1551,4 +1577,44 @@ test("a link inside closed code does not block a later text snippet", async () =
   );
   type("mk");
   expect(tr.replaceWith).toHaveBeenCalledExactlyOnceWith(5, 6, "math");
+});
+
+test.each(["content", "owner", "sibling"])(
+  "a passive %s change during debounce cannot request or redirect a native export",
+  async (change) => {
+    const { save, note, passive, parent, queue, debounce } = await editor();
+    Object.assign(parent, { getNotes: () => [1, 3] });
+    Object.assign(note, { getNote: () => "saved" });
+    save();
+    if (change === "content") Object.assign(note, { getNote: () => "other" });
+    if (change === "owner") note.parentID = 4;
+    if (change === "sibling") passive(3);
+    debounce.resolve("");
+    await new Promise((ok) => setTimeout(ok, 0));
+    for (const job of queue.splice(0)) await job();
+    expect(run).not.toHaveBeenCalled();
+    expect(queue).toHaveLength(0);
+  },
+);
+
+test("without a validated controller even raw true cannot add a toolbar or enqueue a save", async () => {
+  const f = await editor(true, false, undefined, true);
+  f.setExport(true);
+  f.save();
+  f.debounce.resolve("");
+  await new Promise((ok) => setTimeout(ok, 0));
+  expect(bindStatus).not.toHaveBeenCalled();
+  expect(f.queue).toHaveLength(0);
+  expect(f.type(" mk")).toBe(" m");
+});
+test("off and back on during debounce cannot replay the original save", async () => {
+  const f = await editor(true);
+  f.setExport(true);
+  f.save();
+  f.setExport(false);
+  f.setExport(true);
+  f.debounce.resolve("");
+  await new Promise((ok) => setTimeout(ok, 0));
+  for (const work of f.queue) await work();
+  expect(run.mock.calls.map((c) => c[1])).toEqual(["check"]);
 });

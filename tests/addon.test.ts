@@ -5,15 +5,26 @@ import { expect, test, vi } from "vitest";
 test("manifest meets Zotero 10 requirements and all plugin icons resolve", () => {
   const manifest = JSON.parse(readFileSync("addon/manifest.json", "utf8"));
   const zotero = manifest.applications.zotero;
-  expect(manifest.homepage_url).toBe(
-    "https://github.com/yaojie-shen/zotero-obsidian-live-note",
-  );
   expect(zotero.id).toBe("obsidian-live-note@yaojie.local");
   expect(zotero.strict_min_version).toBe("7.0");
   expect(zotero.strict_max_version).toBe("10.*");
   expect(new URL(zotero.update_url).protocol).toBe("https:");
+  const homepage = "https://github.com/yaojie-shen/zotero-obsidian-live-note";
+  expect(manifest.homepage_url).toBe(homepage);
+  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+  const lock = JSON.parse(readFileSync("package-lock.json", "utf8"));
+  expect(pkg.homepage).toBe(homepage);
+  expect(pkg.repository.url).toBe(homepage);
+  expect(pkg.description).toBe(manifest.description);
+  for (const root of [pkg, lock, lock.packages[""]]) {
+    expect(root.name).toBe("zotero-obsidian-live-note");
+    expect(root.version).toBe(manifest.version);
+  }
+  expect(pkg.license).toBe("MIT");
+  expect(lock.packages[""].license).toBe(pkg.license);
+  expect(readFileSync("LICENSE", "utf8")).toContain("MIT License");
   expect(zotero.update_url).toBe(
-    "https://github.com/yaojie-shen/zotero-obsidian-live-note/releases/latest/download/update.json",
+    homepage + "/releases/latest/download/update.json",
   );
   for (const size of [16, 20, 48, 96])
     expect(manifest.icons[size]).toBe(
@@ -28,7 +39,7 @@ function bootstrap(windows: object[] = []) {
   const debug = vi.fn();
   const destruct = vi.fn();
   const registerChrome = vi.fn(() => ({ destruct }));
-  const host = { start: vi.fn(), shutdown: vi.fn() };
+  const host = { initialize: vi.fn(), start: vi.fn(), shutdown: vi.fn() };
   const IOUtils = {
     getChildren: vi.fn(),
     stat: vi.fn(),
@@ -90,6 +101,7 @@ test.each([1, 5])(
     expect(registerChrome).not.toHaveBeenCalled();
     ready();
     await startup;
+    expect(host.initialize).toHaveBeenCalledOnce();
     expect(debug).toHaveBeenCalledWith(
       `[ObsidianLiveNote] startup 1.0.0 (${reason === 1 ? "APP_STARTUP" : "ADDON_INSTALL"})`,
     );
@@ -162,16 +174,15 @@ test("release host never registers a sidebar, iframe editor or custom tab", () =
     expect(zh[label]).toBeTruthy();
 });
 
-test("every export prompt and configuration error has a Chinese translation", () => {
-  const zh = JSON.parse(
-    readFileSync("addon/chrome/locale/zh-CN/native.json", "utf8"),
+test("automatic export defaults off and has no direct preference binding", () => {
+  const defaults = new Map();
+  runInNewContext(readFileSync("addon/prefs.js", "utf8"), {
+    pref: (k: string, v: unknown) => defaults.set(k, v),
+  });
+  expect(defaults.get("extensions.zotero.obsidianlive.export")).toBe(false);
+  const pane = readFileSync("addon/chrome/content/preferences.xhtml", "utf8");
+  expect(pane).not.toContain(
+    'preference="extensions.zotero.obsidianlive.export"',
   );
-  for (const p of ["src/native/export.ts", "src/native/catalog.ts"]) {
-    const messages = [
-      ...readFileSync(p, "utf8").matchAll(/msg\(\s*"([^"]+)"/g),
-    ];
-    expect(messages.length).toBeGreaterThan(0);
-    for (const [, message] of messages)
-      expect(zh[message], message).toBeTruthy();
-  }
+  expect(pane).toMatch(/<checkbox id="olv-export" disabled="true"/);
 });

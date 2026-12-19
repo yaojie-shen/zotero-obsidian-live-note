@@ -12,21 +12,21 @@ import { selectedParent } from "../src/host";
 
 const cfg = settings((k) => (k === "mdbc.sourcedir" ? "/vault" : undefined));
 const entry = (name: string) => record(cfg, "/vault/" + name + ".md", "");
-const topic = entry("Samples/Sample Topic");
-const rows = [topic, entry("@paper"), entry("a/X"), entry("b/X")];
+const orb = entry("Box B/Blue Glass Orb");
+const rows = [orb, entry("@paper"), entry("a/X"), entry("b/X")];
 
 test.each([
-  ["Sample Topic", "Demo", "[[Sample Topic|Demo]]"],
-  ["./Sample%20Topic.md", "Demo", "[[Sample Topic|Demo]]"],
+  ["Blue Glass Orb", "Orb", "[[Blue Glass Orb|Orb]]"],
+  ["./Blue%20Glass%20Orb.md", "Orb", "[[Blue Glass Orb|Orb]]"],
   [
-    "obsidian://open?vault=vault&file=Sample%20Topic",
-    "Sample Topic",
-    "[[Sample Topic]]",
+    "obsidian://open?vault=vault&file=Blue%20Glass%20Orb",
+    "Blue Glass Orb",
+    "[[Blue Glass Orb]]",
   ],
   [
-    "obsidian://open?path=%2Fvault%2FSamples%2FSample%20Topic.md",
-    "Demo",
-    "[[Samples/Sample Topic|Demo]]",
+    "obsidian://open?path=%2Fvault%2FBox%20B%2FBlue%20Glass%20Orb.md",
+    "Orb",
+    "[[Box B/Blue Glass Orb|Orb]]",
   ],
   ["a/X.md", "alias", "[[a/X|alias]]"],
   ["@paper", "@paper", "[[@paper]]"],
@@ -50,7 +50,7 @@ test.each([
 });
 test.each([
   "X",
-  "Demo",
+  "Orb",
   "../a/X",
   "obsidian://open?file=X",
   "obsidian://open?file=@paper&file=X",
@@ -62,13 +62,13 @@ test.each([
   expect(nativeLink(href, "See", cfg, rows)).toBeUndefined();
 });
 test("literal decoration preserves source offsets, skips embeds, escaped markup and bare aliases", () => {
-  const raw = "裸 Demo [[Sample Topic|Demo]] and [[@paper]] ![[img]] \\[[raw]]";
+  const raw = "裸 Orb [[Blue Glass Orb|Orb]] and [[@paper]] ![[img]] \\[[raw]]";
   const links = literals(raw);
-  expect(links.map(wikiText)).toEqual(["[[Sample Topic|Demo]]", "[[@paper]]"]);
+  expect(links.map(wikiText)).toEqual(["[[Blue Glass Orb|Orb]]", "[[@paper]]"]);
   for (const link of links)
     expect(raw.slice(link.start, link.start + link.raw.length)).toBe(link.raw);
   expect(resolveNote(rows, "X")).toBeUndefined();
-  expect(resolveNote(rows, "Sample Topic")).toBe(topic);
+  expect(resolveNote(rows, "Blue Glass Orb")).toBe(orb);
 });
 test("the library menu only accepts a single live item or one of its children", () => {
   const parent = { isRegularItem: () => true };

@@ -108,8 +108,7 @@ converter.addRule("annotation", {
       if (match && /^\w+$/.test(a.annotationKey || "")) {
         const library = match[1] ? "groups/" + match[1] : "library";
         const page = encodeURIComponent(a.pageLabel ?? 1);
-        // The template adds the wiki embed at the closing parenthesis,
-        // then removes the Go link. Keep it separated from later URLs.
+        // Keep the annotation link separated from later URLs.
         const link =
           "[Go to annotation](zotero://open-pdf/" +
           library +
@@ -141,4 +140,43 @@ export function toMarkdown(html: string | DocumentFragment) {
   return converter
     .turndown(source)
     .replace(/(\[Go to annotation\]\(zotero:\/\/[^)]+\))(?=\n|\S)/g, "$1 ");
+}
+
+// The older serializer changes the list prefix at the item, never dashes,
+// numbers or indentation found in arbitrary Markdown (e.g. fenced code).
+export function priorMarkdown(
+  fragment: DocumentFragment,
+  desktopURI: string,
+  annotations: Map<string, string>,
+) {
+  const prior = new Turndown(converter.options);
+  prior.escape = converter.escape;
+  prior.rules.array = converter.rules.array.slice();
+  prior.remove(["script", "style", "iframe"]);
+  const item = prior.rules.array.find(
+    (rule) => rule.filter === "li",
+  )!.replacement!;
+  prior.addRule("compactList", {
+    filter: "li",
+    replacement(content, node, options) {
+      const line = item(content, node, options);
+      const extra = node.parentNode?.nodeName === "UL" ? "  " : " ";
+      return line
+        .replace(/^-   /, "- ")
+        .replace(/^(\d+\.)  /, "$1 ")
+        .replaceAll("\n" + extra, "\n");
+    },
+  });
+  prior.addRule("citationItem", {
+    filter: (node) => node.classList.contains("citation-item"),
+    replacement: (label) => "[" + label + "](" + desktopURI + ")",
+  });
+  prior.addRule("leadingAnnotation", {
+    filter: (node) => node.hasAttribute("data-annotation"),
+    replacement(content, node) {
+      const link = annotations.get(node.getAttribute("data-annotation")!)!;
+      return node.nodeName === "IMG" ? "  \n" + link : link + " " + content;
+    },
+  });
+  return prior.turndown(fragment);
 }

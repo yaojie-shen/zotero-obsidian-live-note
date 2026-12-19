@@ -29,6 +29,8 @@ for (const name of ["host", "template"]) {
     if (vendor) vendors.add(vendor);
   }
 }
+assert(vendors.has("markdown-it"), "Missing offline Markdown tokenizer");
+const lock = JSON.parse(fs.readFileSync("package-lock.json"));
 // The prebuilt Nunjucks browser bundle hides these modules from esbuild.
 vendors.add("a-sync-waterfall");
 vendors.add("asap");
@@ -38,6 +40,12 @@ for (const vendor of [...vendors].sort()) {
   const { version, license } = JSON.parse(
     fs.readFileSync(path.join(dir, "package.json")),
   );
+  const locked = lock.packages[dir];
+  assert(
+    locked?.integrity && locked.version === version,
+    "Unlocked dependency: " + vendor,
+  );
+  assert.equal(locked.license, license, vendor);
   const name = fs
     .readdirSync(dir)
     .find((f) => /^(license(-mit)?|licence|copying)(\.(md|txt))?$/i.test(f));
@@ -135,7 +143,17 @@ assert.equal(
   "%% begin x %%2021-10-01%% end x %%",
 );
 const pkg = JSON.parse(fs.readFileSync("package.json"));
-const lock = JSON.parse(fs.readFileSync("package-lock.json"));
+assert.equal(
+  pkg.dependencies["markdown-it"],
+  lock.packages["node_modules/markdown-it"].version,
+);
+assert.equal(
+  Buffer.from(data["THIRD-PARTY-NOTICES.txt"]).toString(),
+  notices.join("\n\n"),
+);
+vm.runInNewContext(
+  Buffer.from(data["chrome/content/scripts/host.js"]).toString(),
+);
 assert.equal(path.basename(dest), pkg.name + ".xpi");
 assert.equal(pkg.name, lock.name);
 assert.equal(pkg.name, lock.packages[""].name);

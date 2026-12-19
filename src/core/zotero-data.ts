@@ -134,14 +134,13 @@ export async function context(item: any, z: any, convert: Convert) {
         if (a.annotationType === "image")
           images.push({
             id: a.key as string,
-            parentKey: file.key as string | undefined,
             cache: z.Annotations.getCacheImagePath(a) as string,
           });
       }
     }
   }
   const notes = await readNotes(item, z, convert);
-  // Separate adjacent notes even when the template trims whitespace.
+  // Separate children even when the template trims loop whitespace.
   for (const n of notes) if (n.note) n.note += "\n\n";
   const data = {
     ...meta,

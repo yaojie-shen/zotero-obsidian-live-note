@@ -1,23 +1,19 @@
+import { previousImport, unverifiedImport } from "./legacy";
 import { localLink, nativeLink, wikiText } from "./links";
 import { msg } from "./locale";
-import {
-  configFile,
-  firstFormat,
-  type ExportFormat,
-  fullNote,
-} from "../core/integration";
-import { citation, metadata, obsidianURI } from "../core/locator";
+import { checkFolders, destination, readFormat, type Format } from "./format";
+import { fullNote } from "../core/integration";
+import { citation, obsidianURI } from "../core/locator";
 import { toMarkdown } from "../core/markdown";
-import { retained, checkSync } from "../core/persist";
-import { childNotes, context, loadItem } from "../core/zotero-data";
+import { retained, checkSync, persistPattern } from "../core/persist";
+import { context, loadItem } from "../core/zotero-data";
 import {
   type CatalogIO,
   type Reference,
   type Catalog,
   config,
-  currentAccount,
-  positiveID,
-  prose,
+  optionsKey,
+  visibleBody,
   safePath,
   choose,
   record,
@@ -25,44 +21,41 @@ import {
   ExportPaused,
 } from "./catalog";
 
-const markerError = () =>
-  Error(msg("Check both protected block names and their order."));
-
-function protectedBlocks(text: string) {
+function checkedBlocks(text: string) {
   try {
     return retained(text);
   } catch {
-    throw markerError();
+    throw Error(
+      msg(
+        "Check the persist blocks in the note and Zotero Integration template.",
+      ),
+    );
   }
 }
 
-export function region(text: string) {
-  const names = [...protectedBlocks(text).keys()];
+const markerError = () =>
+  Error(msg("Check both persist block names, markers and their order."));
+
+export function region(text: string, expected?: string[]) {
+  const names = [...checkedBlocks(text).keys()];
+  if (names.length !== 2 || expected?.some((key, i) => key !== names[i]))
+    throw markerError();
   const markers = names.flatMap((name) => [
     "%% begin " + name + " %%",
     "%% end " + name + " %%",
   ]);
-  const { body, invalid } = metadata(text.replace(/^\uFEFF/, ""));
-  if (invalid && !body)
-    throw Error(
-      msg(
-        "Check the template frontmatter and protected blocks against the existing note.",
-      ),
-    );
-  const visible = prose(body, false);
   const positions = markers.map((s) => text.indexOf(s));
+  const visible = visibleBody(text);
   if (
-    names.length !== 2 ||
     positions.some(
       (p, i) =>
         p < 0 ||
         !visible.includes(markers[i]) ||
         p !== text.lastIndexOf(markers[i]) ||
         (i > 0 && positions[i - 1] >= p),
-    ) ||
-    text.match(/%%\s*(?:begin|end)\s+/gi)?.length !== 4
+    )
   )
-    throw Error(msg("Check both protected block names and their order."));
+    throw markerError();
   const a = positions[1] + markers[1].length,
     b = positions[2];
   return {
@@ -75,22 +68,11 @@ export function region(text: string) {
 type Base = {
   hash: string;
   children: string[];
-  blank?: string[];
-  normalizedHash?: string;
-  ownership?: string;
-  recipe?: string;
-  imageRecipe?: string;
+  legacy?: string;
+  template?: string;
+  style?: "linked" | "current";
 };
-type Pending = { pending: string; fileHash: string; proposed?: Base };
-type Comparison = { raw: string | undefined; base: Base; conflict?: boolean };
-const normalizeArea = (s: string) =>
-  s.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
-function lostOwner(base: Base, children: string[], blank: string[]) {
-  return base.children.some(
-    (k) =>
-      !children.includes(k) || (blank.includes(k) && !base.blank?.includes(k)),
-  );
-}
+const norm = (s: string) => s.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
 export function plan(
   text: string,
   rendered: string,
@@ -98,26 +80,32 @@ export function plan(
   base: Base | undefined,
   children: string[],
   write: boolean,
-  blank: string[] = [],
+  review?: string,
 ) {
   const { names, before, body, after } = region(text);
-  const proposed = region(rendered);
-  if (names.some((name, i) => name !== proposed.names[i]))
-    throw Error(msg("Check both protected block names and their order."));
-  const next = proposed.body;
-  if (base && lostOwner(base, children, blank))
-    throw new ExportPaused(msg("Child removed, moved or excluded."));
-  const hasContent = children.length > blank.length;
-  if (hasContent !== Boolean(normalizeArea(next)))
+  const next = region(rendered, names).body;
+  if (Boolean(children.length) !== Boolean(norm(next)))
     throw Error(msg("Empty or inconsistent template output."));
-  if (normalizeArea(next) === normalizeArea(body)) return text;
+  if (norm(next) === norm(body)) {
+    // Only a legacy overstatement with the original verified bytes can
+    // lose keys here. Equal output never establishes a new owner.
+    if (
+      base &&
+      (children.some((k) => !base.children.includes(k)) ||
+        (base.children.some((k) => !children.includes(k)) &&
+          (base.template !== undefined || base.hash !== hash)))
+    )
+      throw new ExportPaused(msg("Child removed, moved or excluded."));
+    return text;
+  }
+  if (review) throw new ExportPaused(review);
   if (!base || base.hash !== hash)
     throw new ExportPaused(
       base
         ? msg("External edit in import area.")
         : msg("Import area differs. No verified baseline."),
     );
-  if (!hasContent)
+  if (!children.length || base.children.some((k) => !children.includes(k)))
     throw new ExportPaused(msg("Child removed, moved or excluded."));
   if (!write)
     throw new ExportPaused(msg("Changes pending the next native save."));
@@ -156,128 +144,7 @@ export interface Disk extends CatalogIO {
   ): Promise<void>;
   remove(path: string, options?: { ignoreAbsent: true }): Promise<void>;
 }
-
-// Path templates must resolve completely. Only validate fields used by this action.
-function configuredPath(
-  value: unknown,
-  render: (json: string) => string,
-  data: object,
-  image: boolean,
-) {
-  const error = image
-    ? msg("Set a valid image folder in the first Zotero Integration format.")
-    : msg("Set a valid output file in the first Zotero Integration format.");
-  if (typeof value !== "string" || !value.trim()) throw Error(error);
-  let result: string;
-  try {
-    result = render(JSON.stringify({ source: value, data, strictPath: true }));
-  } catch {
-    throw Error(error);
-  }
-  if (image) result = result.replace(/\/$/, "");
-  if (
-    !result ||
-    result.endsWith("/") ||
-    result.includes("{{") ||
-    result.includes("{%") ||
-    result.includes("{#") ||
-    (image && /[\[\]#|]/.test(result))
-  )
-    throw Error(error);
-  return result;
-}
-
-function relativePath(value: string) {
-  if (
-    value
-      .split("/")
-      .some(
-        (part) =>
-          !part.trim() ||
-          part !== part.trim() ||
-          part.startsWith(".") ||
-          /[\\:\x00-\x1f\x7f]|%(?:2e|2f|5c|00|25)/i.test(part),
-      )
-  )
-    throw Error(
-      msg("Unsafe export path. Use a relative path inside the selected vault."),
-    );
-  return value;
-}
-
-async function loadFormat(
-  io: Disk,
-  path: (p: string, plugin?: boolean) => string,
-) {
-  const configError = msg(
-    "Check the first export format in Zotero Integration and its settings file.",
-  );
-  const templateError = msg(
-    "Set a readable, nonempty template file in the first Zotero Integration format.",
-  );
-  const config = path(configFile, true);
-  let raw: string, format: ExportFormat | undefined;
-  try {
-    if (!(await io.exists(config))) throw Error();
-    raw = await io.readUTF8(config);
-    format = firstFormat(raw);
-  } catch {
-    throw Error(configError);
-  }
-  if (!format) throw Error(configError);
-  if (typeof format.templatePath !== "string" || !format.templatePath.trim())
-    throw Error(templateError);
-  const template = path(relativePath(format.templatePath));
-  try {
-    if (
-      !(await io.exists(template)) ||
-      (await io.stat(template)).type !== "regular"
-    )
-      throw Error();
-    const source = await io.readUTF8(template);
-    if (!source.trim()) throw Error();
-    return { raw, format, template, source };
-  } catch {
-    throw Error(templateError);
-  }
-}
-
-// Check every destination before creating even a backup or a parent directory.
-async function validateDestinations(
-  io: Disk,
-  root: string,
-  file: string,
-  targets: string[],
-) {
-  const invalid = msg(
-    "Check the output file and image folder for path conflicts in Zotero Integration.",
-  );
-  const files = new Set([file, ...targets]);
-  const folders = new Set<string>();
-  for (const target of files) {
-    let dir = root;
-    for (const part of target
-      .slice(root.length + 1)
-      .split("/")
-      .slice(0, -1)) {
-      dir += "/" + part;
-      if (folders.has(dir)) continue;
-      if (
-        files.has(dir) ||
-        ((await io.exists(dir)) && (await io.stat(dir)).type !== "directory")
-      )
-        throw Error(invalid);
-      folders.add(dir);
-    }
-  }
-  for (const target of targets)
-    if (
-      target === file ||
-      ((await io.exists(target)) && (await io.stat(target)).type !== "regular")
-    )
-      throw Error(invalid);
-}
-
+type ImagePlan = { from?: string; hash: string };
 type Inputs = {
   z: any;
   io: Disk;
@@ -286,12 +153,14 @@ type Inputs = {
   render: (s: string) => string;
 };
 export type Command = "open" | "create" | "refresh";
-// Read-only checks must not create profile files. Retain their comparisons
-// across editor instances sharing the same disk, until a write supersedes them.
-const comparisons = new WeakMap<Disk, Map<string, Comparison>>();
 export function exporter({ z, io, win, catalog, render }: Inputs) {
-  const memory = comparisons.get(io) ?? new Map<string, Comparison>();
-  comparisons.set(io, memory);
+  const memory = new Map<string, { base: Base; state?: string }>();
+  // A legacy baseline knows only previously exported keys. Only a live
+  // comparison can distinguish a new child from one previously excluded.
+  const observed = new Map<
+    string,
+    { ids: Set<number>; blank: Map<number, string> }
+  >();
   const dir = z.Profile.dir + "/obsidian-live";
   const digest = async (value: string | Uint8Array) => {
     const bytes =
@@ -301,19 +170,28 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       v.toString(16).padStart(2, "0"),
     ).join("");
   };
+  async function fileDigest(file: string) {
+    if (!file.startsWith("/")) throw unverifiedImport();
+    const parts = file.split("/");
+    let part = "";
+    for (const name of parts.slice(1)) {
+      part += "/" + name;
+      if (!name || name === "." || name === ".." || catalog.symlink(part))
+        throw Error(msg("Restore missing vault images."));
+    }
+    await checkFolders(io, file);
+    const stat = await io.stat(file);
+    if (stat.type !== "regular" || !(stat.size > 0))
+      throw Error(msg("Restore missing vault images."));
+    const bytes = await io.read(file);
+    if (bytes.length !== stat.size)
+      throw new ExportPaused(msg("File or editor changed. Review and retry."));
+    return digest(bytes);
+  }
   const decode = (bytes: Uint8Array) =>
     new win.TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
       bytes,
     );
-  const changed = () =>
-    new ExportPaused(msg("File or editor changed. Review and retry."));
-  async function imageDigest(path: string) {
-    const stat = await io.stat(path);
-    if (stat.type !== "regular" || !stat.size) throw changed();
-    const bytes = await io.read(path);
-    if (!bytes.length || bytes.length !== stat.size) throw changed();
-    return digest(bytes);
-  }
   return async (
     parent: any,
     action: "check" | "save" | Command,
@@ -321,80 +199,88 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     preview?: (s: string) => void,
     matched?: (filename: string) => void,
   ) => {
+    const auto = action === "save" || action === "check";
+    const access = z.ObsidianLiveExport;
+    if (auto && (!access?.accepting() || !valid())) return "";
+    const grant:
+      { current(): boolean; revoke(error: unknown): never } | undefined = auto
+      ? await access.authorize()
+      : undefined;
+    const approved = () =>
+      valid() &&
+      (!auto || (access === z.ObsidianLiveExport && grant?.current() === true));
+    if (auto && !approved()) return "";
+    // A failed match or item render does not itself invalidate consent.
+    // Check for a concurrent setup failure before reporting an item error.
+    const itemFailure = async (error: unknown): Promise<never> => {
+      if (auto && approved()) await access.authorize();
+      throw error;
+    };
     const c = config(z),
       root = c.root;
     if (!root) throw Error(msg("Choose a vault in Settings."));
     const path = (r: string, plugin = false) =>
       safePath(root, root + "/" + r, catalog.symlink, plugin);
-    const { libraryID, key: parentKey } = parent;
+    const { id: parentID, libraryID, key: itemKey } = parent;
     const lib = z.Libraries.get(libraryID);
-    const libraryType = lib.libraryType,
-      groupID = libraryType === "group" ? lib.groupID : undefined;
-    const signature = (settings: typeof c) =>
-      JSON.stringify([settings, String(settings.filter), String(settings.zot)]);
-    const binding = signature(c);
+    const options = optionsKey(c);
+    const changed = () =>
+      new ExportPaused(msg("File or editor changed. Review and retry."));
     if (
       parent.deleted ||
       !parent.isRegularItem() ||
-      (libraryType === "group" && !positiveID(groupID)) ||
       !["user", "group"].includes(lib.libraryType)
     )
       throw Error(msg("Parent unavailable."));
     await loadItem(parent, "itemData");
-    const id =
-      (lib.libraryType === "group" ? "groups/" + lib.groupID : "library") +
+    const identity = (library: any) =>
+      (library?.libraryType === "group"
+        ? "groups/" + library.groupID
+        : library?.libraryType === "user"
+          ? "library"
+          : "") +
       "/" +
-      parent.key;
+      itemKey;
+    const id = identity(lib);
     const cite = citation(parent, z.BetterBibTeX);
     const create = action === "create";
     const manual = create || action === "refresh";
-    if (!valid() || config(z).root !== root) return "";
-    const settings = action === "open" ? undefined : await loadFormat(io, path);
-    if (!valid() || config(z).root !== root) return "";
-    // Read the active account only for a personal web identity. Pin it
-    // for this operation, including the output and both write checks.
-    let requiredAccount: string | undefined;
-    const account = () => {
-      const active = currentAccount(z);
-      if (requiredAccount && requiredAccount !== active) throw changed();
-      requiredAccount ??= active;
-      return active;
-    };
     const names: Reference[] = [];
-    const lookup = (rows?: Reference[]) =>
-      catalog.match(c, id, cite, rows, account).catch((e) => {
-        if (create && e instanceof NoMatch) return undefined;
-        throw e;
-      });
-    const match = await lookup(names);
+    const match = await catalog.match(c, id, cite, names).catch((e) => {
+      if (create && e instanceof NoMatch) return undefined;
+      return itemFailure(e);
+    });
     if (match) matched?.(match.path.split("/").pop()!);
     if (create && match)
       throw Error(msg("A matching note already exists. Use Open in Obsidian."));
     if (manual && (!cite || /[\\/:\x00-\x1f]/.test(cite)))
       throw Error(msg("A valid citation key is required."));
     const current = () =>
-      valid() &&
+      approved() &&
       !parent.deleted &&
       parent.isRegularItem() &&
-      parent.key === parentKey &&
+      parent.id === parentID &&
       parent.libraryID === libraryID &&
-      z.Libraries.get(libraryID)?.libraryType === libraryType &&
-      (libraryType !== "group" ||
-        z.Libraries.get(libraryID)?.groupID === groupID) &&
-      (!requiredAccount || account() === requiredAccount) &&
-      signature(config(z)) === binding &&
+      parent.key === itemKey &&
+      identity(z.Libraries.get(libraryID)) === id &&
+      dir === z.Profile.dir + "/obsidian-live" &&
+      optionsKey(config(z)) === options &&
       citation(parent, z.BetterBibTeX) === cite;
 
     if (!valid()) return "";
-    async function uniqueCitation() {
+    const unique = async () => {
       if (!match?.fallback && !create) return;
       // Unqualified citation keys cannot distinguish personal and group libraries.
       for (const library of z.Libraries.getAll()) {
         if (!["user", "group"].includes(library.libraryType)) continue;
         const ids = await z.Items.getAll(library.libraryID, true, false, true);
         for (let at = 0; at < ids.length; at += 200) {
-          if (!valid()) return "";
-          for (const other of await z.Items.getAsync(ids.slice(at, at + 200))) {
+          if (!current()) return;
+          const batch = ids.slice(at, at + 200);
+          const items = await z.Items.getAsync(batch);
+          if (items.length !== batch.length || items.some((i: any) => !i))
+            throw changed();
+          for (const other of items) {
             if (other?.id === parent.id) continue;
             if (
               other?.isRegularItem() &&
@@ -407,8 +293,8 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
           }
         }
       }
-    }
-    await uniqueCitation();
+    };
+    await unique();
     if (!current()) return "";
     if (action === "open" && match) {
       await z.launchURL(
@@ -422,32 +308,32 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     const text = initial && decode(initial);
     if (
       text !== undefined &&
-      choose([record(c, match!.path, text)], id, cite, account).fallback !==
+      choose([record(c, match!.path, text)], id, cite).fallback !==
         match!.fallback
     )
       throw new ExportPaused(msg("File or editor changed. Review and retry."));
-    if (!settings) return "";
-    const { raw, format: fmt, template, source } = settings;
-    if (match?.path === template)
-      throw Error(msg("Choose a template separate from the exported note."));
     if (action === "refresh") {
       try {
         checkSync(text!);
       } catch {
-        throw markerError();
+        throw Error(msg("Repair the note’s persist blocks before refreshing."));
       }
     }
-    const {
-      rendered,
-      keys,
-      blank,
-      copies,
-      destinations,
-      data,
-      childrenCurrent,
-      reloadChildren,
-      contributions,
-    } = await prepareImport({
+    const settings = await readFormat(io, path).catch(grant?.revoke);
+    // The scan can outlive the approved template. Compare the actual
+    // source before giving it any item data, including on read-only checks.
+    if (!current()) return "";
+    if (auto) await access.authorize(settings);
+    const verifySettings = async () => {
+      if (auto && approved()) await access.authorize(settings);
+      if (!(await settings.verify().catch(grant?.revoke)))
+        throw Error(
+          msg("Export settings or template changed. Review and retry."),
+        );
+    };
+    const { format: fmt, source } = settings;
+    const prepared = await prepareImport({
+      fileDigest,
       z,
       win,
       render,
@@ -459,37 +345,40 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       path,
       fmt,
       source,
+      allowBlank: action === "check",
       manual,
       previous: text,
-    });
+    }).catch(itemFailure);
+    const { keys, data, ids, fragments } = prepared;
+    let { rendered, targets } = prepared;
     let file = match?.path;
     if (!file) {
-      const output = relativePath(
-        configuredPath(fmt.outputPathTemplate, render, data, false),
-      );
-      file = path(/\.md$/i.test(output) ? output : output + ".md");
+      file = path(await destination("note", fmt, data, render, path, io));
+      if (await io.exists(file))
+        throw Error(msg("Output file already exists."));
     }
-    const targets = [...destinations.keys()];
-    await validateDestinations(io, root, file, targets);
-    if (create && (await io.exists(file)))
-      throw Error(msg("Output file already exists."));
-    const expected = new Map<string, string>();
-    for (const t of targets) {
-      const hash = await imageDigest(
-        copies.get(t) ?? safePath(root, t, catalog.symlink),
+    // Vaults can be case-insensitive and normalize Unicode. A new
+    // directory cannot also be the file we plan to create.
+    const canonical = (p: string) => p.normalize().toLowerCase();
+    const note = canonical(file),
+      template = canonical(settings.template);
+    if (
+      note === template ||
+      [...targets.keys()].some((target) => {
+        const image = canonical(target);
+        return (
+          image === template ||
+          image === note ||
+          image.startsWith(note + "/") ||
+          note.startsWith(image + "/")
+        );
+      })
+    )
+      throw Error(
+        msg(
+          "Choose separate paths for the template, note and images in Zotero Integration.",
+        ),
       );
-      // An existing export can outlive the local cache. When both exist
-      // refuse collisions instead of linking to an unrelated vault image.
-      const source = destinations.get(t)?.from;
-      if (
-        !copies.has(t) &&
-        source &&
-        (await io.exists(source)) &&
-        (await imageDigest(source)) !== hash
-      )
-        throw changed();
-      expected.set(t, hash);
-    }
     const key =
       parent.libraryID +
       "-" +
@@ -497,210 +386,282 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       "-" +
       (await digest(JSON.stringify([root, file, id])));
     const state = dir + "/" + key + ".json";
-    const ownership = await digest(JSON.stringify(contributions));
-    const readState = async () => {
-      if (catalog.symlink(dir) || catalog.symlink(state))
-        throw Error("Unsafe backup path.");
-      if (!(await io.exists(state))) return undefined;
-      if ((await io.stat(state)).type !== "regular") throw changed();
-      return io.readUTF8(state);
-    };
-    const initialState = await readState();
-    const stored: Base | Pending | undefined =
-      initialState === undefined ? undefined : JSON.parse(initialState);
-    const cached = memory.get(key);
-    if (cached && cached.raw !== initialState) {
-      memory.delete(key);
-      throw changed();
-    }
-    if (cached?.conflict && !create && action !== "check")
-      throw new ExportPaused(msg("Child removed, moved or excluded."));
-    const interrupted = stored && "pending" in stored ? stored : undefined;
-    let base: Base | undefined =
-      cached?.base ?? (stored && !("pending" in stored) ? stored : undefined);
-    if (interrupted && !create && !cached) {
-      // Only a fresh comparison of the exact completed note and intended
-      // contributions can recover an interrupted profile write.
+    if (catalog.symlink(dir) || catalog.symlink(state))
+      throw Error("Unsafe backup path.");
+    // An interrupted replacement must never fall back to the old JSON,
+    // even if both owners rendered byte-identical import areas.
+    const pending = state + ".pending";
+    const interrupted = () =>
+      new ExportPaused(
+        msg(
+          "Export interrupted. Review the note and its pending profile state.",
+        ),
+      );
+    let guard: string | undefined;
+    const checkPending = async () => {
       if (
-        action !== "check" ||
+        catalog.symlink(pending) ||
+        (guard
+          ? (await io.readUTF8(pending)) !== guard
+          : await io.exists(pending))
+      )
+        throw interrupted();
+    };
+    await checkPending();
+    const readState = async (): Promise<string | undefined> => {
+      if (catalog.symlink(dir) || catalog.symlink(state)) throw interrupted();
+      return (await io.exists(state)) ? io.readUTF8(state) : undefined;
+    };
+    const stored = await readState();
+    const cached = memory.get(key);
+    if (cached && cached.state !== stored) throw interrupted();
+    const base: Base | undefined =
+      cached?.base ?? (stored === undefined ? undefined : JSON.parse(stored));
+    const verifyState = async () => {
+      if ((await readState()) !== stored) throw interrupted();
+      await checkPending();
+    };
+    const verifySelection = async () => {
+      if (!current()) throw changed();
+      await unique();
+      // Zotero can evict or replace the cached parent while a prompt is open.
+      const live = z.Items.getAll
+        ? (await z.Items.getAsync([parentID]))[0]
+        : parent;
+      if (live !== parent || !current()) throw changed();
+      await prepared.verifyInput().catch(itemFailure);
+    };
+    const verifyMatch = async () => {
+      const latest = await catalog.match(c, id, cite).catch((error) => {
+        if (create && error instanceof NoMatch) return undefined;
+        return itemFailure(error);
+      });
+      if (latest?.path !== match?.path || latest?.fallback !== match?.fallback)
+        throw changed();
+    };
+    // A stale proposal is no safer to offer for recovery than to publish.
+    const verifyRead = async () => {
+      await verifyMatch();
+      await verifySettings();
+      await verifySelection();
+      await verifyState();
+      if (
         !initial ||
-        interrupted.fileHash !== (await digest(initial)) ||
-        interrupted.proposed?.ownership !== ownership
+        decode(await io.read(safePath(root, file, catalog.symlink))) !== text ||
+        !current()
       )
         throw changed();
-      base = interrupted.proposed;
-    }
-    const imageRecipe = targets.length
-      ? await digest(JSON.stringify(fmt.imageOutputPathTemplate))
+    };
+    const templateHash = await digest(
+      JSON.stringify([settings.template, source]),
+    );
+    const seen = observed.get(key);
+    const added =
+      base &&
+      data.notes.some(
+        (n) =>
+          !base.children.includes(n.key) &&
+          (!seen || (seen.ids.has(n.id) && seen.blank.get(n.id) !== n.key)),
+      );
+    const additionWarning = added
+      ? msg(
+          "Review the template filters and newly included children before refreshing the entire note.",
+        )
       : undefined;
-    // Equal text does not prove that the same child produced it. Guard
-    // ownership before preview, recipe checks or any baseline replacement.
-    // A read-only recheck may recognize a deliberately reconciled area.
-    if (action === "refresh" && blank.length && !base)
-      throw new ExportPaused(msg("Empty child note. Restore its content."));
-    if (base && text !== undefined) {
-      const sameArea =
-        normalizeArea(region(text).body) ===
-        normalizeArea(region(rendered).body);
-      let differentSplit =
-        sameArea &&
-        (keys.length !== base.children.length ||
-          (base.ownership !== undefined && base.ownership !== ownership));
-      const removed = lostOwner(base, keys, blank);
-      // A new blank can join a read-only comparison only if removing
-      // exactly those empty contributions reproduces all prior evidence.
-      if (
-        action === "check" &&
-        differentSplit &&
-        !removed &&
-        !interrupted &&
-        !cached?.conflict &&
-        base.ownership &&
-        keys.length > base.children.length &&
-        base.hash === (await digest(region(text).body)) &&
-        base.imageRecipe === imageRecipe &&
-        base.recipe === (await recipeFor(record(c, file, text)))
-      ) {
-        const prior = new Set(base.children);
-        const emptyAdditions = contributions.every(
-          ([k, body]) => prior.has(k) || (blank.includes(k) && body === ""),
-        );
-        const existing = contributions.filter(([k]) => prior.has(k));
-        if (
-          emptyAdditions &&
-          (await digest(JSON.stringify(existing))) === base.ownership
-        )
-          differentSplit = false;
-      }
-      if (removed || differentSplit) {
-        // Keep the old evidence, never the proposed split. A rejected
-        // comparison requires a new successful check in this session.
-        if (differentSplit)
-          memory.set(key, { raw: initialState, base, conflict: true });
-        const area = normalizeArea(region(text).body);
-        if (
-          action !== "check" ||
-          !base.normalizedHash ||
-          base.normalizedHash === (await digest(area)) ||
-          area !== normalizeArea(region(rendered).body)
-        )
-          throw new ExportPaused(msg("Child removed, moved or excluded."));
-        base = undefined;
-      }
+    function remember(verified: Base, state = stored) {
+      memory.set(key, { base: verified, state });
+      observed.set(key, {
+        ids: new Set([...(seen?.ids ?? []), ...ids]),
+        blank: new Map(
+          data.notes.filter((n) => !n.note.trim()).map((n) => [n.id, n.key]),
+        ),
+      });
     }
-    // Bind automatic authority to the exact rendering recipe. A legacy
-    // state or a changed layout can be reverified by equality only.
-    function recipeFor(entry: ReturnType<typeof record>) {
-      const { links, legacy, keys, explicit } = entry;
-      return digest(
+    // Retention can discard proposed embeds. Only the final, generated
+    // portion of the Markdown can justify copying files.
+    const requiredEmbeds = (result: string) => {
+      const generated =
+        manual && checkedBlocks(result).size !== 2
+          ? result.replace(persistPattern, "\n")
+          : region(result).body;
+      for (const image of prior?.images ?? data.annotations)
+        if (!generated.includes("![[" + image.imageRelativePath + "]]"))
+          throw Error(msg("Template dropped an annotation image."));
+      for (const target of targets.keys())
+        if (!generated.includes("![[" + target.slice(root.length + 1) + "]]"))
+          throw Error(msg("Template dropped an attachment."));
+    };
+    let legacy: string | undefined;
+    let prior: Awaited<ReturnType<typeof previousImport>> | undefined;
+    if (
+      !manual &&
+      base &&
+      ((base.style !== undefined &&
+        base.style !== "linked" &&
+        base.style !== "current") ||
+        (base.style === "linked") !== (base.legacy !== undefined) ||
+        (!base.style &&
+          region(text!).body.includes("](" + data.desktopURI + ")") &&
+          norm(region(text!).body) !== norm(region(rendered).body)))
+    )
+      throw unverifiedImport();
+    // Try the older serializer only on first comparison, or when continuing
+    // a previously proven style. Never reinterpret a current-format baseline.
+    if (
+      !manual &&
+      (base?.legacy !== undefined ||
+        (!base &&
+          fragments.size === 1 &&
+          fragments.get(data.notes[0]?.id)?.querySelector(".citation") &&
+          norm(region(text!).body) !== norm(region(rendered).body)))
+    ) {
+      if (additionWarning || (base && base.template !== templateHash))
+        throw unverifiedImport();
+      requiredEmbeds(rendered);
+      const { body, names: expected } = region(text!);
+      if (base && base.hash !== (await digest(body)))
+        throw new ExportPaused(msg("External edit in import area."));
+      if (
+        base &&
+        (base.children.length !== keys.length ||
+          base.children.some((k) => !keys.includes(k)))
+      )
+        throw new ExportPaused(msg("Child removed, moved or excluded."));
+      const identity = record(c, file, text!);
+      if (identity.links.length !== 1 || identity.links[0] !== id)
+        throw unverifiedImport();
+      prior = await previousImport({
+        z,
+        parent,
+        prepared,
+        previous: text!,
+        identifies(value, uri) {
+          const entry = record(c, file!, value);
+          const target = uri
+            .replace("zotero://select/", "")
+            .replace("/items/", "/");
+          return (
+            entry.links.length === 1 &&
+            entry.links[0] === target &&
+            !choose([entry], target, cite).fallback
+          );
+        },
+        path,
+        fileDigest,
+        render: prepared.renderSingle,
+        area: (text) => region(text, expected),
+        probe: win.crypto.randomUUID(),
+      }).catch(() => {
+        throw unverifiedImport();
+      });
+      await verifySettings();
+      await checkPending();
+      if (!current()) return "";
+      const next = region(prior.rendered).body;
+      if (
+        !base &&
+        body !== next.replace(/\r?\n/g, body.includes("\r\n") ? "\r\n" : "\n")
+      ) {
+        await verifyRead();
+        preview?.(region(rendered).body);
+        throw new ExportPaused(
+          msg("Import area differs. No verified baseline."),
+        );
+      }
+      legacy = await digest(
         JSON.stringify([
-          template,
+          key,
+          settings.template,
           source,
-          [...protectedBlocks(rendered).keys()],
-          binding,
-          cite,
-          links,
-          explicit,
-          legacy,
+          fmt,
           keys,
-          ...(entry.owners.length ? [entry.owners] : []),
+          prior.proof,
         ]),
       );
+      if (base && base.legacy !== legacy) throw unverifiedImport();
+      rendered = prior.rendered;
+      targets = prior.targets;
+      for (const target of targets.keys())
+        if (canonical(target) === template || canonical(target) === note)
+          throw unverifiedImport();
     }
-    let result: string;
+    let result: string, proposal: string | undefined;
     if (manual) {
-      if (
-        text !== undefined &&
-        protectedBlocks(text).size === 2 &&
-        protectedBlocks(rendered).size !== 2
-      )
-        throw markerError();
+      // An existing pair must keep both names and their order, even
+      // before this profile has verified the generated area.
+      if (text !== undefined && !base && checkedBlocks(text).size === 2)
+        region(rendered, region(text).names);
       // A previous successful export still protects against an edited import or a removed child.
       if (text !== undefined && base)
-        plan(
-          text,
-          rendered,
-          await digest(region(text).body),
-          base,
-          keys,
-          true,
-          blank,
-        );
+        plan(text, rendered, await digest(region(text).body), base, keys, true);
       try {
         result = fullNote(rendered, text);
       } catch {
         throw Error(
-          msg(
-            "Check the template frontmatter and protected blocks against the existing note.",
-          ),
+          msg("Check the Zotero Integration template syntax and output."),
         );
       }
       if (!result.trim())
         throw Error(msg("Empty or inconsistent template output."));
     } else {
-      if (!interrupted) preview?.(region(rendered).body);
-      result = plan(
-        text!,
-        rendered,
-        await digest(region(text!).body),
-        base?.recipe === (await recipeFor(record(c, file, text!))) &&
-          (!imageRecipe ||
-            !base.imageRecipe ||
-            base.imageRecipe === imageRecipe)
-          ? base
-          : undefined,
-        keys,
-        action === "save",
-        blank,
-      );
+      await verifySettings();
+      if (!current()) return "";
+      // A saved hash covers only the import area. A different template,
+      // or a legacy state with no template digest, needs a fresh comparison.
+      if (additionWarning) throw new ExportPaused(additionWarning);
+      requiredEmbeds(rendered);
+      let review: string | undefined;
+      if (base?.children.some((k) => !keys.includes(k)))
+        review = msg("Child removed, moved or excluded.");
+      else if (base && base.template !== templateHash)
+        review = msg(
+          "Verify the template and import area before refreshing the entire note.",
+        );
+      if (!review && (!base || keys.every((k) => base.children.includes(k))))
+        proposal = region(rendered).body;
+      try {
+        result = plan(
+          text!,
+          rendered,
+          await digest(region(text!).body),
+          base,
+          keys,
+          action === "save",
+          review,
+        );
+      } catch (error) {
+        if (proposal !== undefined && error instanceof ExportPaused) {
+          await verifyRead();
+          preview?.(proposal);
+        }
+        throw error;
+      }
     }
-    const output = record(c, file, result);
+    requiredEmbeds(result);
     let verified: Base | undefined;
     // Manual-only templates can contain additional persist blocks. Never
     // issue an automatic export baseline for those custom layouts.
-    const blocks = manual ? protectedBlocks(result) : undefined;
+    const blocks = manual ? retained(result) : undefined;
     if (!blocks || blocks.size === 2) {
       const body = region(result).body;
-      if (manual) plan(result, rendered, "", undefined, keys, false, blank);
+      if (manual) plan(result, rendered, "", undefined, keys, false);
       verified = {
         hash: await digest(body),
         children: keys,
-        ownership,
-        blank,
-        normalizedHash: await digest(normalizeArea(body)),
-        recipe: await recipeFor(output),
-        imageRecipe,
+        template: templateHash,
+        legacy,
+        style: legacy ? "linked" : "current",
       };
     }
-    if (match) {
-      const after = choose([output], id, cite, account);
-      if (!match.fallback && after.fallback) throw changed();
-    } else if (
-      output.explicit ||
-      output.labels ||
-      output.ambiguousURI ||
-      output.ambiguousKey ||
-      output.legacy.length
-    ) {
-      // A manual-only layout can lack an identifier. If the template
-      // supplies one it must identify this parent, even outside a filter.
-      choose([{ ...output, eligible: true }], id, cite, account);
-    }
-    if (!childrenCurrent()) throw changed();
     if (!current()) return "";
     if (result === text) {
-      if (copies.size)
+      if (additionWarning) throw new ExportPaused(additionWarning);
+      if ([...targets.values()].some((asset) => asset.from))
         throw new ExportPaused(msg("Restore missing vault images."));
-      if ((await readState()) !== initialState) throw changed();
-      if (
-        interrupted &&
-        !cached &&
-        (verified?.recipe !== interrupted.proposed?.recipe ||
-          verified?.imageRecipe !== interrupted.proposed?.imageRecipe)
-      )
-        throw changed();
-      if (!current()) return "";
-      if (verified) memory.set(key, { raw: initialState, base: verified });
+      await prior?.verify();
+      await verifyRead();
+      if (proposal !== undefined) preview?.(proposal);
+      if (verified) remember(verified);
       return (
         (manual ? msg("Already up to date · ") : msg("Verified · ")) +
         file.split("/").pop()
@@ -716,6 +677,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
             : msg(
                 "Replace everything outside persist blocks, including personal edits and metadata, with saved Zotero data? A backup will be kept in your Zotero profile.",
               )) +
+          (additionWarning ? "\n\n" + additionWarning : "") +
           "\n\n" +
           file,
         button0: create ? msg("Create") : msg("Refresh Entire Note"),
@@ -725,147 +687,146 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       if (accepted !== 0 || !current()) return "";
     }
     const original = initial && (await digest(initial));
-    const fileHash = await digest(result);
-    const reservation =
-      verified || initialState !== undefined
-        ? JSON.stringify({
-            pending: win.crypto.randomUUID(),
-            fileHash,
-            proposed: verified,
-          })
-        : undefined;
-    async function updateState(
-      expected: string | undefined,
-      next: string | undefined,
-    ) {
-      if ((await readState()) !== expected) throw changed();
-      if (next === undefined) await io.remove(state);
-      else {
-        const tmpPath = state + "." + win.crypto.randomUUID();
-        if (catalog.symlink(tmpPath) || (await io.exists(tmpPath)))
-          throw changed();
-        await io.writeUTF8(state, next, { tmpPath, flush: true });
-      }
-      if ((await readState()) !== next) throw changed();
-    }
-    const check = async (expectedState: string | undefined) => {
-      if (!current()) throw Error(msg("Export cancelled."));
-      const latest = await loadFormat(io, path);
+    const backup = dir + "/" + key + "-" + original + ".md";
+    const temp = file + ".zon-tmp-" + win.crypto.randomUUID();
+    const stagedHash = await digest(result);
+    // Only destinations actually needed by this item matter. Check the
+    // nearest existing parent before creating even a backup directory.
+    async function writable(target: string) {
+      if (!auto) return;
+      let parent = target.slice(0, target.lastIndexOf("/"));
+      while (parent !== root && !(await io.exists(parent)))
+        parent = parent.slice(0, parent.lastIndexOf("/"));
       if (
-        latest.raw !== raw ||
-        latest.template !== template ||
-        latest.source !== source
+        !z.File.pathToFile(parent).isWritable() ||
+        (target === file && !z.File.pathToFile(target).isWritable())
       )
         throw Error(
-          msg("The export format or template changed. Review it and retry."),
+          msg("Check write access to the matched note and its output folders."),
         );
-      // A confirmation dialog can remain open indefinitely. Recheck both
-      // library uniqueness and the strict, uncached vault match.
-      await uniqueCitation();
-      const latestMatch = await lookup().catch((e) => {
-        if (e instanceof NoMatch) throw changed();
-        throw e;
-      });
+    }
+    const check = async (commit: boolean) => {
+      await prior?.verify();
+      await verifyMatch();
+      await verifySettings();
+      if (catalog.symlink(dir) || catalog.symlink(state)) throw changed();
+      await checkFolders(io, state);
       if (
-        latestMatch?.path !== match?.path ||
-        latestMatch?.fallback !== match?.fallback
+        initial &&
+        (catalog.symlink(backup) ||
+          ((commit || (await io.exists(backup))) &&
+            (await fileDigest(backup)) !== original))
       )
-        throw changed();
-      await validateDestinations(io, root, file, targets);
-      for (const t of targets) {
-        const exists = await io.exists(safePath(root, t, catalog.symlink));
-        if (copies.has(t) && exists)
-          throw new ExportPaused(
-            msg("File or editor changed. Review and retry."),
-          );
-        if (!copies.has(t) && !exists)
-          throw new ExportPaused(msg("Restore missing vault images."));
+        throw Error(msg("Backup verification failed."));
+      for (const [to, { from, hash }] of targets) {
+        const target = safePath(root, to, catalog.symlink);
+        if (from) {
+          await checkFolders(io, target);
+          await writable(target);
+          if ((await fileDigest(from)) !== hash) throw changed();
+        }
         if (
-          (await imageDigest(
-            copies.get(t) ?? safePath(root, t, catalog.symlink),
-          )) !== expected.get(t)
+          from && !commit
+            ? await io.exists(target)
+            : !(await io.exists(target)) || (await fileDigest(target)) !== hash
         )
           throw changed();
       }
-      // The item cache may have replaced a child while the prompt or
-      // staging operation was in progress. Resolve the current objects.
-      await reloadChildren();
-      if ((await readState()) !== expectedState) throw changed();
+      const stagedFile = safePath(root, temp, catalog.symlink);
       const target = safePath(root, file, catalog.symlink);
+      await checkFolders(io, target);
+      await writable(target);
       if (
-        !current() ||
+        commit
+          ? (await fileDigest(stagedFile)) !== stagedHash
+          : await io.exists(stagedFile)
+      )
+        throw changed();
+      await verifySelection();
+      await verifyState();
+      const unchanged = await beforeWrite();
+      if (
         (create
           ? await io.exists(target)
           : (await io.stat(target)).type !== "regular" ||
-            (await digest(await io.read(target))) !== original)
+            (await digest(await io.read(target))) !== original) ||
+        !current()
       )
-        throw new ExportPaused(
-          msg("File or editor changed. Review and retry."),
-        );
+        throw changed();
+      return unchanged;
     };
-    await check(initialState);
-    if (!current()) throw Error(msg("Export cancelled."));
-    if (!childrenCurrent()) throw changed();
+    // A switch can change during any awaited check or staging operation.
+    // After publication, finish recording its verified baseline even if
+    // export is disabled while the move is already in progress.
+    async function beforeWrite(): Promise<() => boolean> {
+      if (!current()) throw changed();
+      const unchanged = auto
+        ? (await access.authorize(settings)).unchanged
+        : current;
+      if (!current()) throw changed();
+      return unchanged;
+    }
+    await check(false);
+    if (!current()) return "";
     if (initial) {
-      const backup = dir + "/" + key + "-" + original + ".md";
       if (catalog.symlink(backup) || catalog.symlink(dir))
         throw Error("Unsafe backup path.");
       await io.makeDirectory(dir, { ignoreExisting: true });
-      if (!(await io.exists(backup)))
+      if (!(await io.exists(backup))) {
+        await beforeWrite();
+        if (catalog.symlink(backup) || catalog.symlink(dir)) throw changed();
         await io.write(backup, initial, { mode: "create", flush: true });
+      }
       if ((await digest(await io.read(backup))) !== original)
         throw Error(msg("Backup verification failed."));
-    } else if (reservation) {
-      await io.makeDirectory(dir, { ignoreExisting: true });
+    } else {
+      await io.makeDirectory(file.slice(0, file.lastIndexOf("/")), {
+        createAncestors: true,
+        ignoreExisting: true,
+      });
     }
-    const temp = file + ".zon-tmp-" + win.crypto.randomUUID();
     const created = new Map<string, string>();
-    let moved = false,
-      attempted = false,
-      staged = false;
+    let moved = false;
     try {
-      // Replace superseded authorization with a verified pending record
-      // before writing the vault. A crash must never revive the old owner.
-      if (reservation) await updateState(initialState, reservation);
-      if (create)
-        await io.makeDirectory(file.slice(0, file.lastIndexOf("/")), {
-          createAncestors: true,
-          ignoreExisting: true,
-        });
-      for (const [to, from] of copies) {
+      for (const [to, { from, hash }] of targets) {
+        if (!from) continue;
+        await beforeWrite();
         await io.makeDirectory(
           safePath(root, to, catalog.symlink).slice(0, to.lastIndexOf("/")),
           { createAncestors: true, ignoreExisting: true },
         );
-        const imageHash = expected.get(to)!;
-        if ((await imageDigest(from)) !== imageHash) throw changed();
+        await beforeWrite();
         await io.copy(from, safePath(root, to, catalog.symlink), {
           noOverwrite: true,
         });
-        created.set(to, imageHash);
-        if (
-          (await digest(await io.read(safePath(root, to, catalog.symlink)))) !==
-          imageHash
-        )
-          throw new ExportPaused(
-            msg("File or editor changed. Review and retry."),
-          );
-        copies.delete(to);
+        created.set(to, hash);
       }
+      await beforeWrite();
       await io.writeUTF8(safePath(root, temp, catalog.symlink), result, {
         mode: "create",
         flush: true,
       });
-      staged = true;
-      await check(reservation);
-      if (
-        decode(await io.read(safePath(root, temp, catalog.symlink))) !== result
-      )
-        throw changed();
-      if ((await readState()) !== reservation) throw changed();
-      if (!current()) throw Error(msg("Export cancelled."));
-      if (!childrenCurrent()) throw changed();
-      attempted = true;
+      created.set(temp, stagedHash);
+      if (create && verified) {
+        // Reserve an exclusive, flushed guard before publishing the note.
+        // Keep it across failures until the new state is durable.
+        await io.makeDirectory(dir, { ignoreExisting: true });
+        if (catalog.symlink(dir) || catalog.symlink(pending))
+          throw interrupted();
+        await verifyState();
+        const token = win.crypto.randomUUID();
+        await io.writeUTF8(pending, token, { mode: "create", flush: true });
+        guard = token;
+      }
+      // Keep the last approval check synchronous with move submission.
+      // A refresh during the target read can outlast the captured bytes.
+      // Wait, then repeat validation without staging or copying again.
+      for (;;) {
+        const unchanged = await check(true);
+        if (!current()) throw Error(msg("Export cancelled."));
+        if (unchanged()) break;
+        await beforeWrite();
+      }
       await io.move(
         safePath(root, temp, catalog.symlink),
         safePath(root, file, catalog.symlink),
@@ -873,15 +834,20 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       );
       moved = true;
       if (create) catalog.invalidateLinks();
-      memory.delete(key);
-      if (reservation) {
-        if (
-          (await digest(
-            await io.read(safePath(root, file, catalog.symlink)),
-          )) !== fileHash
-        )
-          throw changed();
-        await updateState(reservation, verified && JSON.stringify(verified));
+      if (verified) {
+        const serialized = JSON.stringify(verified);
+        await verifyState();
+        await io.writeUTF8(state, serialized, {
+          tmpPath: state + "." + win.crypto.randomUUID(),
+          flush: true,
+        });
+        if ((await io.readUTF8(state)) !== serialized) throw interrupted();
+        if (guard) {
+          if (catalog.symlink(dir)) throw interrupted();
+          await checkPending();
+          await io.remove(pending);
+        }
+        remember(verified, serialized);
       }
       return (
         (create ? msg("Created · ") : msg("Exported · ")) +
@@ -889,44 +855,29 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       );
     } finally {
       if (!moved) {
-        // A move may take effect and then report an error. Preserve the
-        // note, its images and the pending state if the result is present.
-        const target = safePath(root, file, catalog.symlink);
-        const now = (await io.exists(target))
-          ? await digest(await io.read(target))
-          : undefined;
-        if (now !== original) memory.delete(key);
-        if (attempted && now === fileHash) throw changed();
-        if (
-          staged &&
-          (await io.exists(temp)) &&
-          decode(await io.read(safePath(root, temp, catalog.symlink))) ===
-            result
-        )
-          await io.remove(safePath(root, temp, catalog.symlink), {
-            ignoreAbsent: true,
-          });
-        for (const [dest, hash] of created)
-          if (
-            (await io.exists(dest)) &&
-            (await digest(
-              await io.read(safePath(root, dest, catalog.symlink)),
-            )) === hash
-          )
-            await io.remove(safePath(root, dest, catalog.symlink));
-        // Roll back only our own reservation, and only when the exact
-        // original note (or the original absence) is still in place.
-        if (
-          reservation &&
-          now === original &&
-          (await readState()) === reservation &&
-          ((await io.exists(target))
-            ? await digest(
-                await io.read(safePath(root, target, catalog.symlink)),
-              )
-            : undefined) === original
-        )
-          await updateState(reservation, initialState);
+        if (guard) {
+          try {
+            // A failed move may still have published the target. Never
+            // restore authority in that case, or remove someone else's guard.
+            if (!catalog.symlink(dir) && !(await io.exists(file))) {
+              await checkPending();
+              await io.remove(pending);
+            }
+          } catch {
+            // An unverifiable marker keeps the export paused.
+          }
+        }
+        // A failed exclusive create does not establish ownership. Only
+        // remove completed writes whose paths and bytes still match.
+        for (const [dest, hash] of created) {
+          try {
+            const owned = safePath(root, dest, catalog.symlink);
+            if ((await io.exists(owned)) && (await fileDigest(owned)) === hash)
+              await io.remove(safePath(root, dest, catalog.symlink));
+          } catch {
+            // Keep changed or unverifiable files and continue other cleanup.
+          }
+        }
       }
     }
   };
@@ -935,6 +886,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
 // Use an inert HTML document. In the XUL owner document node names are
 // lowercase and Turndown silently loses code fences and math whitespace.
 async function prepareImport({
+  fileDigest,
   z,
   win,
   render,
@@ -946,39 +898,47 @@ async function prepareImport({
   path,
   fmt,
   source,
+  allowBlank,
   manual,
   previous,
 }: Omit<Inputs, "catalog"> & {
+  fileDigest: (file: string) => Promise<string>;
   names: Reference[];
   parent: any;
   cite: string;
   root: string;
   path: (relative: string) => string;
-  fmt: ExportFormat;
+  fmt: Format;
   source: string;
+  allowBlank: boolean;
   manual: boolean;
   previous?: string;
 }) {
-  const copies = new Map<string, string>();
-  const destinations = new Map<string, { id: number; from?: string }>();
-  const candidates: { img: HTMLImageElement; child: any }[] = [];
+  const targets = new Map<string, ImagePlan>();
+  const images: { img: HTMLImageElement; child: any }[] = [];
   const recovered = new Map<HTMLAnchorElement, string>();
   const fragments = new Map<number, DocumentFragment>();
-  const snapshots: ((candidate?: any) => boolean)[] = [];
-  const input = await context(parent, z, (html, child) => {
-    const { id, key, dateModified } = child;
-    const tags = JSON.stringify(child.getTags());
-    snapshots.push(
-      (item = child) =>
-        !item.deleted &&
-        item.id === id &&
-        item.key === key &&
-        item.dateModified === dateModified &&
-        (item.parentID === undefined || item.parentID === parent.id) &&
-        (item.libraryID === undefined || item.libraryID === parent.libraryID) &&
-        item.getNote() === html &&
-        JSON.stringify(item.getTags()) === tags,
-    );
+  const native = new Map<number, string>();
+  // Snapshot all inputs to template selection before rendering mutates
+  // them. An excluded child can become selected (and vice versa) without
+  // a change to any previously exported key or to its modification date.
+  const readInput = async (convert?: (html: string, child: any) => void) => {
+    const values = new Map<number, string>();
+    const input = await context(parent, z, (html, child) => {
+      if (
+        values.has(child.id) ||
+        ("isNote" in child && !child.isNote()) ||
+        ("parentID" in child && child.parentID !== parent.id) ||
+        ("libraryID" in child && child.libraryID !== parent.libraryID)
+      )
+        throw new ExportPaused(msg("Child removed, moved or excluded."));
+      values.set(child.id, html);
+      convert?.(html, child);
+      return "";
+    });
+    return { input, snapshot: JSON.stringify([input, ...values]) };
+  };
+  const { input, snapshot } = await readInput((html, child) => {
     const template = win.document.implementation
       .createHTMLDocument("")
       .createElement("template");
@@ -1013,80 +973,79 @@ async function prepareImport({
       }
     }
     fragments.set(child.id, template.content);
+    native.set(child.id, html);
     for (const img of template.content.querySelectorAll("img"))
-      candidates.push({ img, child });
-    return "";
+      images.push({ img, child });
   });
-  const childIds = JSON.stringify(parent.getNotes());
-  let latest: any[] | undefined;
-  async function reloadChildren() {
-    const items: any[] = [];
-    await childNotes(parent, z, (_html, item) => {
-      items.push(item);
-      return "";
-    });
-    latest = items;
-  }
-  // Keep a synchronous guard on both sets through the last await.
-  const childrenCurrent = () =>
-    childIds === JSON.stringify(parent.getNotes()) &&
-    (!latest || latest.length === snapshots.length) &&
-    snapshots.every((check, i) => check() && (!latest || check(latest[i])));
   const { data } = input;
+  for (const n of data.notes) {
+    const fragment = fragments.get(n.id)!;
+    for (const a of fragment.querySelectorAll("a")) {
+      const href = a.getAttribute("href") || recovered.get(a) || "";
+      if (
+        !localLink(href) ||
+        a.querySelector("img,code") ||
+        a.closest("pre,code")
+      )
+        continue;
+      const link = nativeLink(href, a.textContent || "", config(z), names);
+      if (link) a.replaceWith(wikiText(link));
+    }
+    const content = toMarkdown(fragment);
+    n.note = content ? content + "\n\n" : "";
+  }
   const all = data.notes;
-  const inconsistent = () =>
-    Error(msg("Empty or inconsistent template output."));
-  if (
-    new Set(all.map((n) => n.id)).size !== all.length ||
-    new Set(all.map((n) => n.key)).size !== all.length ||
-    all.some((n) => !n.key || !Number.isInteger(n.id))
-  )
-    throw inconsistent();
-  function evaluate(options: object = {}) {
+  const annotationOwners: Record<string, number[]> = {};
+  const ambiguous = () =>
+    new ExportPaused(
+      msg(
+        "Check the Zotero Integration template filters. Include each selected child’s text and its image embeds in the generated area.",
+      ),
+    );
+  function trace(
+    participation: "select" | "verify",
+    input = { ...data, notes: all },
+  ) {
+    let result: { rendered: string; ids: number[] } | null;
     try {
-      return render(
-        JSON.stringify({
-          source,
-          data,
-          previous: manual ? previous : undefined,
-          ...options,
-        }),
+      result = JSON.parse(
+        render(
+          JSON.stringify({
+            source,
+            data: input,
+            previous: manual ? previous : undefined,
+            participation,
+            annotationOwners,
+          }),
+        ),
       );
     } catch {
       throw Error(
-        msg(
-          "Check the syntax and fields of the selected Zotero Integration template.",
-        ),
+        msg("Check the Zotero Integration template syntax and output."),
       );
     }
+    if (!result || (!result.ids.length && all.length)) throw ambiguous();
+    return result;
   }
-  const included = new Set<number>(
-    JSON.parse(evaluate({ inspectNotes: true })),
-  );
-  data.notes = all.filter((n) => included.has(n.id));
-  const images = candidates.filter(({ child }) => included.has(child.id));
-  if (images.length) {
-    if (!cite || /[\\/:\[\]#|]/.test(cite))
-      throw Error(msg("Check the image folder and citation key."));
-    const folder = relativePath(
-      configuredPath(fmt.imageOutputPathTemplate, render, data, true),
-    );
-    path(folder);
-    for (const { img, child } of images) {
+  // Resolve assets only for children read by the configured template.
+  // Even a separate global annotation loop sees only selected owners.
+  const selectionInput = {
+    ...data,
+    notes: all.map((n) => ({ ...n })),
+    annotations: [],
+  };
+  const selected = new Set(trace("select", selectionInput).ids);
+  data.notes = all.filter((n) => selected.has(n.id));
+  const included = images.filter(({ child }) => selected.has(child.id));
+  if (included.length) {
+    if (!cite || /[\\/:\[\]#|\x00-\x1f]/.test(cite))
+      throw Error(msg("A valid citation key is required."));
+    const folder = await destination("images", fmt, data, render, path, io);
+    for (const { img, child } of included) {
       const ann = img.getAttribute("data-annotation");
       const a = ann ? JSON.parse(decodeURIComponent(ann)) : null;
       const attached = img.getAttribute("data-attachment-key");
-      const matches = input.images.filter((im) => im.id === a?.annotationKey);
-      const annotation = matches[0];
-      if (ann && matches.length !== 1)
-        throw Error(
-          msg("Restore the missing image attachment or annotation in Zotero."),
-        );
-      if (
-        annotation?.parentKey &&
-        !String(a.attachmentURI).endsWith("/items/" + annotation.parentKey)
-      )
-        throw Error(msg("Incomplete annotation link."));
+      const annotation = input.images.find((im) => im.id === a?.annotationKey);
       let from = annotation?.cache,
         name = annotation?.id,
         ext = "png";
@@ -1097,9 +1056,6 @@ async function prepareImport({
         );
         if (
           attachment?.parentID === child.id &&
-          (!attachment.key || attachment.key === attached) &&
-          (!attachment.libraryID ||
-            attachment.libraryID === parent.libraryID) &&
           !attachment.deleted &&
           attachment.isFileAttachment()
         ) {
@@ -1117,168 +1073,73 @@ async function prepareImport({
         );
       const relative = folder + "/" + name + "." + ext;
       const target = path(relative);
-      const owner = destinations.get(target);
-      if (owner && (owner.id !== child.id || owner.from !== from))
-        throw inconsistent();
-      destinations.set(target, { id: child.id, from });
-      if (!(await io.exists(target))) {
-        if (
-          !from ||
-          !(await io.exists(from)) ||
-          (await io.stat(from)).size === 0
-        )
-          throw Error(
-            msg("Missing image · ") +
-              name +
-              msg(". Download the attachment or restore the cache."),
-          );
-        copies.set(target, from);
-      } else if ((await io.stat(target)).size === 0)
-        throw Error(msg("Empty image · ") + name);
+      const reused = await io.exists(target);
+      if (!reused && (!from || !(await io.exists(from))))
+        throw Error(
+          msg("Missing image · ") +
+            name +
+            msg(". Download the attachment or restore the cache."),
+        );
+      const hash = await fileDigest(reused ? target : from!);
+      const prior = targets.get(target);
+      if (prior && prior.hash !== hash)
+        throw new ExportPaused(
+          msg("File or editor changed. Review and retry."),
+        );
+      targets.set(target, { hash, from: reused ? undefined : from });
       if (annotation) {
         if (!/\/items\/[A-Z0-9]{8}$/.test(a.attachmentURI))
           throw Error(msg("Incomplete annotation link."));
-        data.annotations.push({
-          id: name,
-          type: "image",
-          imageRelativePath: relative,
-        });
+        (annotationOwners[name] ??= []).push(child.id);
+        if (!prior)
+          data.annotations.push({
+            id: name,
+            type: "image",
+            imageRelativePath: relative,
+          });
       } else img.setAttribute("data-live-image", relative);
     }
   }
   for (const n of data.notes) {
-    const fragment = fragments.get(n.id)!;
-    for (const a of fragment.querySelectorAll("a")) {
-      const href = a.getAttribute("href") || recovered.get(a) || "";
-      if (
-        !localLink(href) ||
-        a.querySelector("img,code") ||
-        a.closest("pre,code")
-      )
-        continue;
-      const link = nativeLink(href, a.textContent || "", config(z), names);
-      if (link) a.replaceWith(wikiText(link));
+    if (included.some(({ child }) => child.id === n.id)) {
+      const content = toMarkdown(fragments.get(n.id)!);
+      n.note = content ? content + "\n\n" : "";
     }
-    const content = toMarkdown(fragment);
-    if (!content.trim()) {
-      // A genuinely empty paragraph can participate in a verified loop.
-      // Never classify dropped text or a missing embed as an empty child.
-      if (
-        fragment.textContent?.trim() ||
-        fragment.querySelector(
-          "img,iframe,object,svg,video,audio,[data-annotation]",
-        )
-      )
-        throw new ExportPaused(msg("Empty child note. Restore its content."));
-      continue;
-    }
-    n.note = content + "\n\n";
+    if (!n.note.trim() && !allowBlank)
+      throw new ExportPaused(msg("Empty child note. Restore its content."));
   }
-  // Verify provenance, not substring equality. A second render tags each
-  // emitted child and each executed persist boundary with fresh nonces.
-  // Removing those tags must exactly reproduce the ordinary, filtered
-  // output, even for indexed loops, duplicate prose or a template filter.
-  const rendered = evaluate();
-  const marker = win.crypto.randomUUID() as string;
-  const token = (id: number, end: boolean) =>
-    marker + (end ? "E" : "B") + id + ":";
-  const notes = all.map((n) => ({
-    ...n,
-    note: !included.has(n.id)
-      ? ""
-      : !n.note
-        ? token(n.id, false) + token(n.id, true)
-        : n.note.replace(
-            /^(\s*)([\s\S]*?\S)(\s*)$/,
-            (_, left, body, right) =>
-              left + token(n.id, false) + body + token(n.id, true) + right,
-          ),
-  }));
-  const imageToken = marker + "I:";
-  const annotations = data.annotations.map((image) => ({
-    ...image,
-    imageRelativePath: imageToken + image.imageRelativePath,
-  }));
-  const traced = evaluate({ marker, data: { ...data, notes, annotations } });
-  const blocks = protectedBlocks(rendered);
-  const boundary = new RegExp(marker + "(?=%% (?:begin|end) )", "g");
-  if ((traced.match(boundary)?.length || 0) !== 2 * blocks.size)
-    throw markerError();
-  const marked = traced.replace(boundary, "");
-  const automatic = !manual || blocks.size === 2;
-  const area = automatic ? region(marked).body : marked;
-  if (
-    previous !== undefined &&
-    [...protectedBlocks(marked).values()].some((value) =>
-      value.includes(marker),
-    )
-  )
-    throw inconsistent();
-  const keys = [];
-  const blank: string[] = [];
-  const sections = new Map<number, string>();
-  const contributions: { at: number; key: string; body: string }[] = [];
-  let clean = marked;
-  for (const n of data.notes) {
-    const begin = token(n.id, false),
-      end = token(n.id, true);
-    const i = area.indexOf(begin),
-      j = area.indexOf(end);
-    if (
-      i < 0 ||
-      j < i ||
-      Boolean(area.slice(i + begin.length, j).trim()) !== Boolean(n.note) ||
-      i !== area.lastIndexOf(begin) ||
-      j !== area.lastIndexOf(end)
-    )
-      throw inconsistent();
-    const section = area.slice(i + begin.length, j);
-    sections.set(n.id, section);
-    contributions.push({
-      at: i,
-      key: n.key,
-      body: section.replaceAll(imageToken, ""),
-    });
-    clean = clean.replace(begin, "").replace(end, "");
-    if (!n.note) {
-      if (!automatic)
-        throw new ExportPaused(msg("Empty child note. Restore its content."));
-      blank.push(n.key);
-    }
-    keys.push(n.key);
-  }
-  // A coincidental filename in a different child or a saved block
-  // cannot stand in for an embed dropped by the template.
-  const annotationPaths = new Set(
-    data.annotations.map((a) => a.imageRelativePath),
-  );
-  for (const [target, { id }] of destinations) {
-    const relative = target.slice(root.length + 1);
-    if (annotationPaths.has(relative)) {
-      if (!area.includes("![[" + imageToken + relative + "]]"))
-        throw Error(msg("Template dropped an annotation image."));
-    } else if (!sections.get(id)?.includes("![[" + relative + "]]"))
-      throw Error(msg("Template dropped an attachment."));
-  }
-  clean = clean.replaceAll(imageToken, "");
-  if (clean !== rendered || clean.includes(marker)) throw inconsistent();
-  // A literal gap with no child output is a template error, even when
-  // there is an older baseline with different owners.
-  if (automatic && !sections.size && normalizeArea(region(rendered).body))
-    throw inconsistent();
+  const { rendered, ids } = trace("verify");
+  if (ids.length !== selected.size || ids.some((id) => !selected.has(id)))
+    throw ambiguous();
   return {
     rendered,
+    fragments,
+    native,
+    async verifyInput() {
+      if ((await readInput()).snapshot !== snapshot)
+        throw new ExportPaused(
+          msg("File or editor changed. Review and retry."),
+        );
+      const fresh = trace("select", selectionInput).ids;
+      if (
+        fresh.length !== selected.size ||
+        fresh.some((id) => !selected.has(id))
+      )
+        throw ambiguous();
+    },
+    renderSingle(input: typeof data) {
+      if (all.length !== 1 || selected.size !== 1 || input.notes.length !== 1)
+        throw ambiguous();
+      const initial = trace("select", { ...input, annotations: [] });
+      const checked = trace("verify", input);
+      for (const pass of [initial, checked])
+        if (pass.ids.length !== 1 || !selected.has(pass.ids[0]))
+          throw ambiguous();
+      return checked.rendered;
+    },
     data,
-    copies,
-    destinations,
-    childrenCurrent,
-    reloadChildren,
-    // Keep the rendered split as well as the combined gap. Two children
-    // can trade paragraphs without changing a single byte in the file.
-    contributions: contributions
-      .sort((a, b) => a.at - b.at)
-      .map(({ key, body }) => [key, body]),
-    keys,
-    blank,
+    targets,
+    ids: all.map((n) => n.id),
+    keys: data.notes.filter((n) => n.note.trim()).map((n) => n.key),
   };
 }

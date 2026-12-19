@@ -67,7 +67,7 @@ async function loadHost(rootURI, Zotero) {
       Services.scriptSecurityManager.createNullPrincipal({}),
       {
         wantComponents: false,
-        sandboxName: "Markdown export",
+        sandboxName: "Obsidian Live Note template",
       },
     );
     try {
@@ -87,16 +87,11 @@ async function loadHost(rootURI, Zotero) {
     Zotero,
     IOUtils,
     renderTemplate,
+    crypto: globalThis.crypto,
+    TextEncoder: globalThis.TextEncoder,
     expose: (fn, w) => Cu.exportFunction(fn, w),
     into: (value, w) => Cu.cloneInto(value, w),
   };
-  pane = await Zotero.PreferencePanes?.register({
-    id: "obsidian-live-settings",
-    pluginID: "obsidian-live-note@yaojie.local",
-    label: "Obsidian Live Note",
-    src: "chrome/content/preferences.xhtml",
-    scripts: ["chrome/content/preferences.js"],
-  });
   Services.scriptloader.loadSubScriptWithOptions(
     rootURI + "chrome/content/scripts/host.js",
     {
@@ -105,6 +100,14 @@ async function loadHost(rootURI, Zotero) {
     },
   );
   host = scope.LiveHost;
+  host.initialize();
+  pane = await Zotero.PreferencePanes?.register({
+    id: "obsidian-live-settings",
+    pluginID: "obsidian-live-note@yaojie.local",
+    label: "Obsidian Live Note",
+    src: "chrome/content/preferences.xhtml",
+    scripts: ["chrome/content/preferences.js"],
+  });
   for (const window of Zotero.getMainWindows()) onMainWindowLoad({ window });
 }
 function onMainWindowLoad({ window }) {

@@ -25,11 +25,15 @@
     <groupbox>
       <html:h2>Wikilinks</html:h2>
       <checkbox label="[[ Search and display vault notes and aliases" preference="extensions.zotero.obsidianlive.links"/>
-      <checkbox label="[[@ Display paper links and search by citation key, title, author and aliases" preference="extensions.zotero.obsidianlive.papers"/>
+      <checkbox label="[[@ Display paper links and search by citation key and frontmatter" preference="extensions.zotero.obsidianlive.papers"/>
     </groupbox>
     <groupbox>
       <html:h2>One-way export</html:h2>
-      <checkbox label="Update the matching import area when Zotero saves a note" preference="extensions.zotero.obsidianlive.export"/>
+      <checkbox id="olv-export" disabled="true" aria-describedby="olv-export-status" label="Update the matching import area when Zotero saves a note"/>
+      <hbox align="center">
+        <description id="olv-export-status" flex="1" aria-live="polite" style="min-width:0">Checking…</description>
+        <button id="olv-export-recheck" label="Recheck"/>
+      </hbox>
     </groupbox>
     <description>No automatic note creation or reverse sync. Edits in the import area pause export. Backups are in the obsidian-live folder in your Zotero profile.</description>
   </vbox>

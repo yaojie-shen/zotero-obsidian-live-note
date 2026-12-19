@@ -1,7 +1,9 @@
+import { citation } from "../core/locator";
 import { bindCalloutInput } from "./callout-input";
 import { bindReading } from "./reading";
 import { localize, msg } from "./locale";
-import { catalog, config, ExportPaused, safePath } from "./catalog";
+import { catalog, config, optionsKey, ExportPaused, safePath } from "./catalog";
+import { matchingPrefs } from "./access";
 import { exporter, type Command } from "./export";
 import { bindStatus, type Status } from "./status";
 import { bindInput } from "./input";
@@ -10,7 +12,9 @@ declare const Zotero: any, IOUtils: any;
 declare function renderTemplate(s: string): string;
 const log = (s: string) => Zotero.debug("[ObsidianLiveNote] " + s);
 const enabled = (key: string) =>
-  Zotero.Prefs.get("obsidianlive." + key) !== false;
+  key === "export"
+    ? Zotero.ObsidianLiveExport?.accepting() === true
+    : Zotero.Prefs.get("obsidianlive." + key) !== false;
 const features = [
   "style",
   "checkboxes",
@@ -24,7 +28,6 @@ const features = [
   "preview",
   "links",
   "papers",
-  "export",
 ];
 const status = new Map<number, Status>();
 // Retain a short-lived ID after detach for Zotero saveSync on tab changes.
@@ -32,7 +35,10 @@ const editors = new Map<
   string,
   { id: number; system: boolean; owner: Window }
 >();
-const jobs = new Map<number, { owner: Window }>();
+const jobs = new Map<
+  number,
+  { owner: Window; inputs: Set<number>; stale: boolean }
+>();
 let epoch = 0;
 const displays = new Set<(retry?: ReadonlySet<number>) => void>();
 let exportContext: { root: string; active: boolean } | undefined;
@@ -55,6 +61,11 @@ function show(id: number, value: Status) {
   log("native " + id + " " + value.text);
   for (const update of displays) update();
 }
+// An old recovery proposal may now include private or excluded text.
+function discardPreviews() {
+  for (const [id, value] of status)
+    if (value.preview) show(id, { ...value, preview: undefined });
+}
 export function mount(
   win: any,
   serial: (f: () => Promise<void>) => Promise<void>,
@@ -72,29 +83,58 @@ export function mount(
   let activeRoot = config(Zotero).root;
   syncExportContext(activeRoot);
   let vaultVersion = 0;
+  let options = optionsKey(config(Zotero));
   // Check both boundaries of the serial queue. A change away and back
   // must not revive an action intended for the previous binding.
-  function vaultGuard() {
+  function vaultGuard(parent: any) {
     const version = vaultVersion,
-      root = activeRoot;
+      binding = optionsKey(config(Zotero));
+    const { id, libraryID, key } = parent;
     return () =>
-      !disposed && version === vaultVersion && config(Zotero).root === root;
+      !disposed &&
+      version === vaultVersion &&
+      parent.id === id &&
+      parent.libraryID === libraryID &&
+      parent.key === key &&
+      optionsKey(config(Zotero)) === binding;
   }
-  function schedule(parent: any, save = false) {
+  function schedule(parent: any, note?: any) {
+    const save = !!note;
     if (!enabled("export") || !parent?.isRegularItem() || !config(Zotero).root)
       return;
     const id = parent.id,
-      token = { owner: win },
+      token = { owner: win, inputs: new Set<number>(), stale: false },
       start = epoch,
-      sameVault = vaultGuard();
+      sameVault = vaultGuard(parent);
     // A read-only check must never displace a pending native save.
     if (!save && jobs.has(id)) return;
+    // Bind a delayed save to the native event. A passive edit or a move
+    // during debounce must never turn into a fresh export request.
+    const revision = () => {
+      if (!note) return "";
+      try {
+        const children =
+          parent._loaded?.childItems !== false && parent.getNotes?.();
+        token.inputs = new Set([id, note.id, ...(children || [])]);
+        return JSON.stringify([
+          note.id,
+          note.key,
+          note.libraryID,
+          note.parentID,
+          note.deleted,
+          note.getNote?.(),
+          note.getTags?.(),
+          parent.getField && citation(parent, Zotero.BetterBibTeX),
+          children,
+        ]);
+      } catch {
+        return undefined;
+      }
+    };
+    const saved = revision();
     jobs.set(id, token);
     const valid = () =>
-      sameVault() &&
-      start === epoch &&
-      jobs.get(id) === token &&
-      enabled("export");
+      start === epoch && jobs.get(id) === token && enabled("export");
     show(id, {
       kind: "pending",
       filename: status.get(id)?.filename,
@@ -106,10 +146,23 @@ export function mount(
         if (!valid()) return;
         let preview: string | undefined, filename: string | undefined;
         try {
+          const current = () => valid() && sameVault() && !token.stale;
+          if (
+            !current() ||
+            saved === undefined ||
+            saved !== revision() ||
+            (note &&
+              (note.parentID !== id ||
+                note.deleted ||
+                Zotero.Items.get(note.id) !== note))
+          )
+            throw new ExportPaused(
+              msg("File or editor changed. Review and retry."),
+            );
           const text = await run(
             parent,
             save ? "save" : "check",
-            valid,
+            current,
             (s) => (preview = s),
             (name) => (filename = name),
           );
@@ -134,7 +187,7 @@ export function mount(
                 msg(failed ? "Export failed · " : "Paused · ") +
                 String(e).replace(/^Error: /, ""),
               filename,
-              preview,
+              preview: sameVault() && !token.stale ? preview : undefined,
             });
           }
         } finally {
@@ -156,7 +209,14 @@ export function mount(
   const observer = Zotero.Notifier.registerObserver(
     {
       notify(event: string, _type: string, ids: number[], extra: any) {
-        if (!enabled("export") || !["modify", "add"].includes(event)) return;
+        if (!enabled("export")) return;
+        discardPreviews();
+        for (const job of jobs.values())
+          if (
+            ids.some((id) => !extra?.[id]?.noteEditorID && job.inputs.has(id))
+          )
+            job.stale = true;
+        if (!["modify", "add"].includes(event)) return;
         for (const id of ids) {
           const instance = extra?.[id]?.noteEditorID;
           if (!instance) continue;
@@ -165,7 +225,7 @@ export function mount(
           if ((source.id && source.id !== id) || source.system) continue;
           const note = Zotero.Items.get(id);
           if (note?.isNote() && !note.deleted && note.parentID)
-            schedule(note.parentItem, true);
+            schedule(note.parentItem, note);
         }
       },
     },
@@ -375,21 +435,44 @@ export function mount(
     const next = config(Zotero).root;
     if (next === activeRoot) return;
     activeRoot = next;
+    options = optionsKey(config(Zotero));
     syncExportContext(activeRoot);
     vaultVersion++;
     files.invalidateVault();
     void settings();
     refresh(true);
   }
+  let exporting = enabled("export");
+  const unsubscribe = Zotero.ObsidianLiveExport?.subscribe(() => {
+    const next = enabled("export");
+    if (next === exporting) return;
+    exporting = next;
+    syncExportContext(config(Zotero).root);
+    refresh(true);
+  });
   const prefs = features.map((key) =>
     Zotero.Prefs.registerObserver("obsidianlive." + key, () => {
-      if (key === "export") syncExportContext(activeRoot);
       if (key === "latex") void settings();
       refresh(true);
     }),
   );
   for (const pref of ["obsidianlive.sourcedir", "mdbc.sourcedir"])
     prefs.push(Zotero.Prefs.registerObserver(pref, sourceChanged));
+  function matchingChanged() {
+    const next = optionsKey(config(Zotero));
+    if (next === options) return;
+    options = next;
+    vaultVersion++;
+    files.invalidateVault();
+    discardPreviews();
+  }
+  for (const key of [
+    ...matchingPrefs,
+    "obsidianvaultname",
+    "obsidianresolvewithfile",
+  ])
+    for (const prefix of ["obsidianlive.", "mdbc."])
+      prefs.push(Zotero.Prefs.registerObserver(prefix + key, matchingChanged));
   void settings();
   void Promise.all([
     Zotero.File.getResourceAsync(
@@ -416,7 +499,7 @@ export function mount(
   const timer = win.setInterval(() => refresh(), 250);
   function command(parent: any, action: Command) {
     const title = "Obsidian Live Note";
-    const sameVault = vaultGuard();
+    const sameVault = vaultGuard(parent);
     const valid = () => sameVault() && !win.closed;
     void serial(async () => {
       if (!valid()) return;
@@ -440,6 +523,7 @@ export function mount(
     win.clearInterval(timer);
     win.removeEventListener("message", initialized, true);
     displays.delete(paint);
+    unsubscribe?.();
     for (const id of prefs) Zotero.Prefs.unregisterObserver(id);
     for (const v of views.values()) v.clean();
     Zotero.Notifier.unregisterObserver(observer);

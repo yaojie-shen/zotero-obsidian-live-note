@@ -1,3 +1,4 @@
+import { render } from "../src/core/template";
 import { expect, test } from "vitest";
 import { settings } from "../src/core/locator";
 import { toMarkdown } from "../src/core/markdown";
@@ -61,8 +62,8 @@ test("search supports Chinese, aliases, paths, paper metadata and ambiguous name
     entry("b/重复"),
     entry("Example"),
     entry(
-      "samples/@paper",
-      "---\ntitle: Title\naliases: [FINDME]\nauthor: Jane\ncitekey: paper\n---\n" +
+      "box/@paper",
+      "---\ntitle: Title\ncolor: FINDME\nauthor: Jane\ncitekey: paper\n---\n" +
         ref(),
     ),
   ];
@@ -73,8 +74,8 @@ test("search supports Chinese, aliases, paths, paper metadata and ambiguous name
     expect(suggest(rows, q, true)[0].value).toBe("[[@paper]]");
   expect(suggest([...rows, entry("@paper")], "paper", true)).toEqual([]);
 });
-const prefix = "\ufefftitle\r\n%% begin alpha %%$&  \n%% end alpha %%",
-  suffix = "%% begin omega %%\nPRIVATE  \r\n%% end omega %%\nfooter";
+const prefix = "\ufefftitle\r\n%% begin overview %%$&  \n%% end overview %%",
+  suffix = "%% begin questions %%\nPRIVATE  \r\n%% end questions %%\nfooter";
 const doc = (s: string) => prefix + s + suffix;
 const base = { hash: "abc", children: ["a", "b"] };
 test("strict splice preserves BOM, mixed newlines, literal dollars and footer", () => {
@@ -91,6 +92,17 @@ test("strict splice preserves BOM, mixed newlines, literal dollars and footer", 
   expect(
     plan(doc("same"), doc("\n\nsame\n"), "", undefined, ["a"], false),
   ).toBe(doc("same"));
+});
+test("only matching names in the same order can identify the generated area", () => {
+  for (const changed of [
+    suffix + "new" + prefix,
+    doc("new").replaceAll("overview", "other"),
+    doc("new").replaceAll("questions", "Questions"),
+  ]) {
+    expect(() =>
+      plan(doc("old"), changed, "abc", base, base.children, true),
+    ).toThrow(/marker/);
+  }
 });
 test("no unverified, erased, read-only or externally edited imports", () => {
   for (const [hash, old, keys, write] of [
@@ -109,10 +121,12 @@ test("no unverified, erased, read-only or externally edited imports", () => {
   for (const s of [
     prefix,
     suffix,
-    suffix + suffix,
+    "```md\n" + doc("new") + "\n```",
+    "<pre>" + doc("new") + "</pre>",
+    doc("new").replace("end overview", "end Overview"),
     doc(prefix),
     doc("%% begin x %%%% end x %%"),
-    doc("%% end alpha %%"),
+    doc("%% end overview %%"),
   ])
     expect(() => region(s)).toThrow();
 });
@@ -248,454 +262,708 @@ test("link destinations are checked again without rereading note bodies", async 
   expect(reads).toBe(1);
 });
 
-test("code and YAML examples do not establish identity", () => {
-  for (const s of [
-    "    " + ref(),
-    "\t" + ref(),
-    "~~~markdown\n" + ref() + "\n~~~",
-    "\x60\x60\x60\n" + ref() + "\n\x60\x60\x60",
-    "\x60" + ref() + "\x60",
-    "\x60\x60a\n" + ref() + "\nb\x60\x60",
-    "<pre>" + ref() + "</pre>",
-    "<!-- " + ref() + " -->",
-    "---\nexample: '" + ref() + "'\n---",
-  ])
-    expect(() => choose([entry("sample", s)], identity, "paper")).toThrow();
-  for (const yaml of [
-    "citekey: [paper, other]",
-    "citekey: [other, paper]",
-    "citekey: paper\ncitekey: other",
-    "citekey:\n  key: paper",
-  ]) {
-    expect(() =>
-      choose([entry("@paper", "---\n" + yaml + "\n---")], identity, "paper"),
-    ).toThrow();
-  }
+test("the template renderer keeps child tracking separate from the formatted text", () => {
+  const data = {
+    notes: [
+      { id: 1, tags: [], note: "  One  \n\n" },
+      { id: 2, tags: [{ tag: "Orange" }], note: "Omitted\n\n" },
+      { id: 3, tags: [], note: "  Two \n\n" },
+    ],
+  };
+  const source = `{% for child in notes -%}
+{% if not (child.tags | filterby("tag", "contains", "ora") | length) %}
+> {{child.note | trim | upper}}${"  "}
+{% endif %}
+{%- endfor %}`;
+  const plain = render(JSON.stringify({ data, source }));
+  expect(plain).toEqual("\n> ONE  \n\n> TWO  \n");
   expect(
-    choose([entry("custom", "---\ncitekey: paper\n---")], identity, "paper")
-      .fallback,
-  ).toBe(true);
+    JSON.parse(
+      render(JSON.stringify({ data, source, participation: "verify" })),
+    ),
+  ).toEqual({ rendered: plain, ids: [1, 3] });
 });
 
-test.each(["> ", "  > ", ">> ", "> > ", ">   > ", "   > > > "])(
-  "qualified links in quoted headers %j retain their library",
-  (prefix) => {
-    const personal = entry(
-      "actual",
-      prefix + "[!info] Source\n" + prefix + ref(),
+test("only visible metadata links participate in matching", () => {
+  const body = [
+    "  ~~~~example",
+    ref("groups/15"),
+    "~~~",
+    ref("groups/16"),
+    "~~~~",
+    ref(),
+  ].join("\r\n");
+  expect(choose([entry("@new", body)], identity, "old").path).toBe(
+    "/v/@new.md",
+  );
+  for (const keywords of ["[k]", "[k, other]", "[other, k]"])
+    expect(() =>
+      choose(
+        [entry("@k", "---\ncitekey: " + keywords + "\n---")],
+        identity,
+        "k",
+      ),
+    ).toThrow();
+});
+
+test.each([
+  ["~~~", "> ~~~", "~~~"],
+  ["```md", "> ```", "```"],
+  ["> ~~~", "> > ~~~", "> ~~~"],
+  ["- ~~~", "  > ~~~", "  ~~~"],
+])(
+  "a %s fence keeps sample links inside their own container",
+  (open, pseudo, close) => {
+    const text = [
+      open,
+      pseudo,
+      close.slice(0, -3) + ref("groups/7"),
+      close,
+      ref(),
+    ].join("\n");
+    expect(choose([entry("@new", text)], identity, "old").path).toBe(
+      "/v/@new.md",
     );
-    const group = entry("@paper", prefix + ref("groups/42"));
-    expect(choose([personal, group], identity, "paper").path).toBe(
-      personal.path,
-    );
-    expect(choose([personal, group], "groups/42/ABCD1234", "other").path).toBe(
-      group.path,
-    );
-    expect(() => choose([group], identity, "paper")).toThrow();
   },
 );
-test.each(["~~~", "\x60\x60\x60"])(
-  "fence closers stay in the same container (%s)",
-  (fence) => {
-    const real = entry("@paper");
-    for (const body of [
-      fence + "\n> " + fence + "\n" + ref() + "\n" + fence,
-      "> " + fence + "\n> > " + fence + "\n> " + ref() + "\n> " + fence,
-      "> " + fence + "\n" + fence + "\n" + ref() + "\n" + fence,
-      "> > " + fence + "\n> > " + ref() + "\n> > " + fence,
-      ">     " + ref(),
-      "> \x60" + ref() + "\x60",
-      "> <code>" + ref() + "</code>",
-    ]) {
-      expect(
-        choose([entry("example", body), real], identity, "paper").path,
-      ).toBe(real.path);
+test.each(["`", "``", "```", "````"])(
+  "ignore an inline example inside %s while preserving a real link",
+  (ticks) => {
+    const text = ticks + ref("groups/7") + ticks + "\n" + ref();
+    expect(choose([entry("@new", text)], identity, "old").path).toBe(
+      "/v/@new.md",
+    );
+  },
+);
+test("a surviving suffix on a redacted body is not evidence of participation", () => {
+  const source = String.raw`{% for n in notes %}{{n.note | replace(r/STARTCUT[\s\S]*?ENDCUT/g,"") | trim}}{% endfor %}`;
+  const data = {
+    notes: [
+      { id: 1, note: "One" },
+      { id: 2, note: "STARTCUT concealed ENDCUT\n\n" },
+    ],
+  };
+  expect(render(JSON.stringify({ source, data }))).toBe("One");
+  expect(
+    render(JSON.stringify({ source, data, participation: "verify" })),
+  ).toBe("null");
+});
+
+test("an equal area cannot reassign keys in the automatic plan", () => {
+  const earlier = { ...base, template: "earlier" };
+  expect(() =>
+    plan(doc("same"), doc("same"), "abc", earlier, ["a", "c"], false),
+  ).toThrow(/child/i);
+  expect(() =>
+    plan(doc("same"), doc("same"), "abc", earlier, ["b"], true),
+  ).toThrow(/child/i);
+  expect(plan(doc("same"), doc("same"), "abc", base, ["a"], false)).toBe(
+    doc("same"),
+  );
+  expect(() =>
+    plan(doc("same"), doc("same"), "changed", base, ["a"], false),
+  ).toThrow();
+});
+test("leaving a quote ends its fence without hiding the next qualified link", () => {
+  const body = ["> ~~~", "> " + ref(), ref("groups/7")].join("\n");
+  expect(() => choose([entry("@old", body)], identity, "old")).toThrow();
+  expect(
+    choose([entry("@old", body)], "groups/7/ABCD1234", "old").fallback,
+  ).toBe(false);
+});
+
+test("a nested list and quote fence cannot qualify an example link", () => {
+  const text = [
+    "- > ~~~",
+    "  > > ~~~",
+    "  > " + ref("groups/7"),
+    "  > ~~~",
+    ref(),
+  ].join("\n");
+  expect(choose([entry("@new", text)], identity, "old").path).toBe(
+    "/v/@new.md",
+  );
+});
+
+test.each([
+  ["- Example\n\n", "    ", "    ", ""],
+  ["1. Item\n\n", "      ", "   ", ""],
+  ["- Item\n  - Nested\n\n", "       ", "     ", ""],
+  ["> - Item\n>\n", ">     ", ">    ", "> "],
+  ["- Item\n\n", "  ", "    ", ""],
+  ["- Item\n\n", "\t", "\t", ""],
+])(
+  "list continuation %j uses relative fence indentation (%j, %j)",
+  (lead, start, end, prefix) => {
+    const example =
+      lead +
+      start +
+      "~~~md\n" +
+      start +
+      ref() +
+      "\n" +
+      end +
+      "~~~\n" +
+      prefix +
+      "\n> [!info] Item\n> " +
+      ref("groups/7");
+    const item = entry("@old", example);
+    expect(item.links).toEqual(["groups/7/ABCD1234"]);
+    expect(() => choose([item], identity, "old")).toThrow();
+    expect(choose([item], "groups/7/ABCD1234", "old").fallback).toBe(false);
+  },
+);
+
+test.each(["* * *", "- - -", "_  _ _", "  *  *   *   * ", "*\t*\t*"])(
+  "thematic break %j cannot create list parents",
+  (line) => {
+    for (const prefix of ["", "> ", "> > "]) {
+      const header =
+        prefix +
+        line +
+        "\n" +
+        prefix.trimEnd() +
+        "\n" +
+        prefix +
+        "    " +
+        ref() +
+        "\n\n" +
+        ref("groups/7");
+      expect(entry("@sample", header).links).toEqual(["groups/7/ABCD1234"]);
     }
-    for (const body of [
-      "> " +
-        fence +
-        "\n> " +
-        ref("groups/42") +
-        "\n> " +
-        fence +
-        "\n> " +
-        ref(),
-      "> > " + fence + "\n> > " + ref("groups/42") + "\n> " + ref(),
-      "> " + fence + "\n> " + ref("groups/42") + "\n\n" + ref(),
-      "    " + fence + "\n\n" + ref(),
-    ])
-      expect(
-        choose([entry("actual", body), real], identity, "paper").path,
-      ).toBe("/v/actual.md");
   },
 );
-test("conflicting or malformed callout identities cannot authorize fallback", () => {
-  for (const text of [
-    "> " + ref() + "\n> " + ref("groups/42"),
-    "> " + ref() + "\n> [Other](zotero://select/groups/42/items/ABCD1234)",
-    "> [Open in Zotero](zotero://select/library/items/BAD)",
-    "> [Reference](zotero://select/groups/42/items/ABCD1234)",
-  ])
-    expect(() => choose([entry("@paper", text)], identity, "paper")).toThrow();
+test("a fence swallowing the automatic boundary cannot enable filename fallback", () => {
+  const text = [
+    "Header - Example",
+    "",
+    "  ~~~md",
+    "  Code",
+    "    ~~~",
+    "",
+    "> [!info] Reference",
+    "> " + ref("groups/7"),
+    doc("Initial"),
+  ].join("\n");
+  expect(() => choose([entry("@old", text)], identity, "old")).toThrow();
 });
 
-test("multiline examples cannot promote a quoted link to a real identity", () => {
-  for (const example of [
-    "<!--\n> " + ref() + "\n-->",
-    "<pre>\n> " + ref() + "\n</pre>",
-    "<code>\n> " + ref() + "\n</code>",
+test("structured metadata survives code examples in independent containers", () => {
+  for (const quote of ["", "> ", "> > "])
+    for (const eol of ["\n", "\r\n"])
+      for (const example of [
+        ["Heading", "-", "  ~~~md", ref("groups/7"), "  ~~~"],
+        ["Part", "2) Detail", "", "    " + ref("groups/7")],
+        ["- Source", "", "      " + ref("groups/7")],
+        ["# Heading", "", "\t    " + ref("groups/7")],
+        ["* * *", "", "    " + ref("groups/7")],
+        ["See `source", ref("groups/7") + "`"],
+      ]) {
+        const lines = [...example, "", "[!info] Reference", "    " + ref()];
+        const text = lines.map((line) => quote + line).join(eol);
+        const item = entry("@new", text);
+        expect(item.links, text).toEqual([identity]);
+        expect(choose([entry("@old"), item], identity, "old").path).toBe(
+          item.path,
+        );
+      }
+});
+test("frontmatter aliases and protected links never supply identity", () => {
+  const body =
+    "\ufeff---\r\naliases: ['" + ref("groups/7") + "']\r\n---\r\n" + ref();
+  const real = entry("@new", body);
+  expect(real.aliases).toEqual([ref("groups/7")]);
+  expect(choose([real], identity, "old").path).toBe(real.path);
+  for (const name of ["overview", "questions", "other"]) {
+    const other = entry(
+      "@old",
+      "%% begin " + name + " %%" + ref() + "%% end " + name + " %%",
+    );
+    expect(other.links).toEqual([]);
+    expect(() => choose([other], identity, "old")).toThrow();
+  }
+});
+test("only actual, unambiguous metadata links qualify", () => {
+  for (const text of [
+    "!" + ref(),
+    "\\" + ref(),
+    "<!-- " + ref() + " -->",
+    "Sample <code>" + ref() + "</code>",
+    "<pre>\n" + ref() + "\n</pre>",
+    "---\ntitle: '" + ref() + "'\n---\n",
+    ref().replace("Open in Zotero", "Alias"),
+    "[Open in Zotero][source]\n\n[source]: zotero://select/library/items/ABCD1234",
+  ])
+    expect(entry("@example", text).links, text).toEqual([]);
+  const conflict = entry(
+    "@old",
+    ref() + "\n" + ref("groups/7").replace("Open in Zotero", "Alias"),
+  );
+  expect(() => choose([conflict], identity, "old")).toThrow();
+  expect(() =>
+    choose(
+      [entry("@old"), entry("@deep", "> ".repeat(120) + ref())],
+      identity,
+      "old",
+    ),
+  ).toThrow();
+});
+
+test("a tab is relative to the quote column", () => {
+  const item = entry("@new", "> # Heading\n>\n> \t" + ref());
+  expect(choose([entry("@old"), item], identity, "old").path).toBe(item.path);
+});
+test("a sample of the target alone cannot validate its own filename", () => {
+  const item = entry(
+    "@old",
+    "Heading\n-\n  ~~~md\n" + ref() + "\n  ~~~\n" + doc("Initial"),
+  );
+  expect(item.links).toEqual([]);
+  expect(() => choose([item], identity, "old")).toThrow();
+});
+
+test("MarkDB cannot match syntax synthesized by tokenization", () => {
+  const options = { ...cfg, strategy: "zotitemkey" };
+  const alias = ref().replace("Open in Zotero", "Source");
+  const item = (text: string, zot = options.zot) =>
+    record({ ...options, zot }, "/v/@item.md", text);
+  expect(choose([item(alias)], identity, "").path).toBe("/v/@item.md");
+  for (const candidate of [
+    item("[Source][id]\n\n[id]: zotero://select/library/items/ABCD1234"),
+    item(alias.replace(")", ' "title")')),
+    item("> identifier: ABCD1234", /^identifier: (\w+)/gi),
+    item("identifier: ABCD&#49;234", /identifier: (\w+)/gi),
+  ])
+    expect(() => choose([candidate], identity, "")).toThrow(/library/);
+});
+test("an unresolved reference destination cannot grant filename fallback", () => {
+  const unused = entry(
+    "@old",
+    "[source]: zotero://select/groups/7/items/ABCD1234",
+  );
+  expect(() => choose([unused], identity, "old")).toThrow(/library/);
+});
+
+test("HTML is veto evidence only, and code cannot supply a configured key", () => {
+  const anchor = '<a href="zotero://select/library/items/ABCD1234">Source</a>';
+  const real = entry("@old");
+  for (const text of [
+    anchor,
+    "<!-- note --> " + anchor,
+    "<div>\n" + anchor + "\n</div>",
+    "> " + anchor,
   ]) {
-    const real = entry("@paper");
-    expect(
-      choose([entry("example", example), real], identity, "paper").path,
-    ).toBe(real.path);
+    const other = entry("@new", text);
+    expect(other.links).toEqual([]);
+    expect(() => choose([real, other], identity, "old")).toThrow(/library/);
+  }
+  const config = {
+    ...cfg,
+    strategy: "zotitemkey",
+    zot: /## Item ID: ([A-Z0-9]+)/gi,
+  };
+  for (const wrap of [
+    "`SAMPLE`",
+    "~~~\nSAMPLE\n~~~",
+    "    SAMPLE",
+    "<code>SAMPLE</code>",
+  ]) {
+    const example = entry("@new", wrap.replace("SAMPLE", anchor));
+    expect(choose([real, example], identity, "old").path).toBe(real.path);
+    const note = record(
+      config,
+      "/v/@new.md",
+      wrap.replace("SAMPLE", "## Item ID: ABCD1234"),
+    );
+    expect(note.legacy).toEqual([]);
+    expect(() => choose([note], identity, "old")).toThrow();
   }
 });
 
-test("identity requires a parsed link, not its text or an image label", () => {
-  for (const sample of [
-    "\\" + ref(),
-    "!" + ref(),
-    "Sample <code>" + ref() + "</code>",
-    "[Open in Zotero](" +
-      "\x60zotero://select/library/items/ABCD1234\x60" +
-      ")",
+const itemConfig = {
+  ...cfg,
+  strategy: "zotitemkey",
+  zot: /identifier: ["']?([A-Z0-9]+)/gi,
+};
+const configured = (text: string, name = "@item") =>
+  record(itemConfig, "/v/" + name + ".md", text);
+const yaml = (fields: string) => "---\n" + fields + "\n---\n";
+
+test("only a literal configured scalar can identify an item in YAML", () => {
+  for (const value of ["ABCD1234", "'ABCD1234'", '"ABCD1234"']) {
+    const body = yaml("identifier: " + value + " # field");
+    for (const text of [body, "\ufeff" + body.replaceAll("\n", "\r\n")]) {
+      const note = configured(text);
+      expect(choose([note], identity, "")).toEqual({
+        path: note.path,
+        fallback: false,
+      });
+      expect(() => choose([note], "groups/7/ABCD1234", "")).toThrow(/library/);
+    }
+  }
+  for (const fields of [
+    "# identifier: ABCD1234",
+    "aliases: ['identifier: ABCD1234']",
+    "title: 'identifier: ABCD1234'",
+    "title: |\n  identifier: ABCD1234",
   ]) {
-    expect(entry("example", sample).links).toEqual([]);
-    expect(() =>
-      choose([entry("example", sample)], identity, "paper"),
+    const example = configured(yaml(fields));
+    expect(example.legacy).toEqual([]);
+    expect(choose([entry("@old"), example], identity, "old").path).toBe(
+      "/v/@old.md",
+    );
+  }
+});
+
+test("each definition supplies its own veto, independent of label resolution", () => {
+  const uri = "zotero://select/library/items/ABCD1234";
+  for (const text of [
+    "[src]: https://example.org\n[SRC]: <" + uri + ">",
+    "> [a b]: /url\n> [A   B]:\n>   " + uri.replace(":", "&#58;"),
+    "[src]: /first\n[src]: /second\n[src]: " + uri,
+    yaml("source: '" + uri + "'"),
+  ]) {
+    const other = entry("@other", text);
+    expect(other.links).toEqual([]);
+    for (const notes of [[other], [entry("@old"), other]])
+      expect(() => choose(notes, identity, "old")).toThrow(/library/);
+  }
+  for (const text of [
+    "[src]: /first\n[src]: /second",
+    "~~~\n[src]: /first\n[src]: " + uri + "\n~~~",
+    "    [src]: " + uri,
+    "%% begin questions %%\n\n[src]: " + uri,
+  ])
+    expect(
+      choose([entry("@old"), entry("@example", text)], identity, "old").path,
+    ).toBe("/v/@old.md");
+});
+
+test("configured keys and selection destinations cannot mask one another", () => {
+  const wrong = "identifier: EFGH5678";
+  for (const text of [
+    yaml(wrong) + ref(),
+    ref() + "\n" + wrong,
+    yaml(wrong) + "identifier: ABCD1234",
+    yaml("identifier: ABCD1234") + ref("groups/7", "EFGH5678"),
+    "identifier: ABCD1234\nzotero://select/library/items/EFGH5678",
+    "identifier: ABCD1234\n\n[src]: zotero://select/library/items/EFGH5678",
+  ]) {
+    const mixed = configured(text);
+    expect(() => choose([mixed], identity, ""), text).toThrow(/library/);
+    expect(
+      () =>
+        choose(
+          [mixed, entry("@old")],
+          text.includes("groups/7") ? "groups/7/EFGH5678" : "library/EFGH5678",
+          "old",
+        ),
+      text,
     ).toThrow();
   }
-});
-
-test("CommonMark preserves legitimate resumed links after nested examples", () => {
-  for (const source of [
-    "2) Example\n\n   -\n       ~~~md\n     EXAMPLE\n       ~~~",
-    "> 1. Header\n>\n>    ---\n>\n>        EXAMPLE",
-    "  *\n\t~~~md\n\tEXAMPLE\n\t~~~",
-    "_  _  _\n\n\tEXAMPLE",
-    "Paragraph\n---\n\n    EXAMPLE",
-  ]) {
-    const example = source.replace("EXAMPLE", ref("groups/42"));
-    const real = entry("actual", example + "\n\n> [!info] Source\n> " + ref());
-    expect(real.links).toEqual([identity]);
-    expect(choose([real, entry("@paper")], identity, "paper").path).toBe(
+  for (const lib of ["library", "groups/7"]) {
+    const real = configured(
+      yaml("identifier: ABCD1234") + "> [!info]\n> " + ref(lib),
+    );
+    expect(choose([real, entry("@old")], lib + "/ABCD1234", "old").path).toBe(
       real.path,
     );
-    expect(() => choose([real], "groups/42/ABCD1234", "other")).toThrow();
   }
 });
 
-function markEntry(text: string, pattern: string) {
-  const c = settings((k) =>
-    k === "mdbc.sourcedir"
-      ? "/v"
-      : k === "mdbc.matchstrategy"
-        ? "zotitemkey"
-        : k === "mdbc.zotkeyregexp"
-          ? pattern
-          : undefined,
+test("a pattern cannot detach a qualified key from its library", () => {
+  const options = { ...cfg, strategy: "zotitemkey" };
+  const group = record(
+    options,
+    "/v/@team.md",
+    "> [!info] `Example`\n> " + ref("groups/7"),
   );
-  return record(c, "/v/record.md", text);
-}
-const itemPattern = "(?:## Item ID:|[*][*]identifier:[*][*]) ([A-Z0-9]+)";
-test("item expressions use original syntax and exclude literal code, tags and protected text", () => {
-  for (const text of [
-    "## Item ID: ABCD1234",
-    "**identifier:** ABCD1234",
-    "> ## Item ID: ABCD1234",
-    "**identifier:** ABCD1234 and \x60**identifier:** BAD00000\x60",
-  ]) {
-    const e = markEntry(text, itemPattern);
-    expect(e.legacy).toEqual(["ABCD1234"]);
-    expect(choose([e], identity, "paper").path).toBe(e.path);
-  }
-  for (const text of [
-    "---\ntitle: '## Item ID: ABCD1234'\n---",
-    "~~~\n## Item ID: ABCD1234\n~~~",
-    "    ## Item ID: ABCD1234",
-    "\x60**identifier:** ABCD1234\x60",
-    "<code>**identifier:** ABCD1234</code>",
-    '<a title="## Item ID: ABCD1234">link</a>',
-    "<!-- ## Item ID: ABCD1234 -->",
-    "%% begin custom %%\n## Item ID: ABCD1234\n%% end custom %%",
-  ])
-    expect(markEntry(text, itemPattern).legacy).toEqual([]);
-});
-test("reference resolution and URL normalization cannot manufacture item evidence", () => {
-  for (const text of [
-    "[Article][ref]\n\n[ref]: https://example.org/items/ABCD1234",
-    "[Article](https://example.org/items/ABCD1234 'source')",
-    "[Article](https://example.org/items/ABCD123&#52;)",
-    "[Article](https://example.org/a&#32;b/items/ABCD1234)",
-  ]) {
-    const e = markEntry(text, "example.org/(?:a%20b/)?items/([A-Z0-9]+)[)]");
-    expect(e.legacy).toEqual([]);
-    expect(() => choose([e], identity, "paper")).toThrow();
-  }
-  for (const text of [
-    "[Open in Zotero][ref]\n\n[ref]: zotero://select/library/items/ABCD1234",
-    ref().replace("ABCD1234", "ABCD123&#52;"),
-    ref().replace("library", "librar&#121;"),
-  ]) {
-    const e = entry("@paper", text);
-    expect(e.links).toEqual([]);
-    expect(() => choose([e], identity, "paper")).toThrow();
-  }
-});
-test("HTML conflicts are detected without interpreting examples as destination links", () => {
-  const uri = "zotero://select/groups/42/items/ABCD1234";
-  for (const value of [
-    '<a href="' + uri + '">Link</a>',
-    "<A HREF='" + uri + "'>Link</A>",
-    "<a href=" + uri + ">Link</a>",
-    '<a title=">" href = "' + uri.replace(":", "&#58;") + '">Link</a>',
-    "<div>\n<a\nhref='" + uri + "'>Source</a>\n</div>",
-  ]) {
-    const e = entry("@paper", value);
-    expect(e.references).toContain("groups/42/ABCD1234");
-    expect(e.links).toEqual([]);
-    expect(() => choose([e], identity, "paper")).toThrow();
-    expect(() =>
-      choose([entry("@paper", ref() + "\n\n" + value)], identity, "paper"),
-    ).toThrow();
-    for (const example of [
-      "~~~html\n" + value + "\n~~~",
-      "<pre>" + value + "</pre>",
-      "<!-- " + value + " -->",
-    ]) {
-      expect(
-        choose([entry("@paper", example)], identity, "paper").fallback,
-      ).toBe(true);
-    }
-  }
-});
-test("a direct link cannot override conflicting explicit YAML or a configured item key", () => {
-  const yaml = "---\ncitekey: other\n---\n";
-  expect(() =>
-    choose([entry("document", yaml + ref())], identity, "paper"),
-  ).toThrow();
-  const e = markEntry("## Item ID: ZX987654\n\n" + ref(), itemPattern);
-  expect(() => choose([e], identity, "paper")).toThrow();
+  const personal = record(
+    options,
+    "/v/@old.md",
+    yaml("source: zotero://select/library/items/ABCD1234") + ref(),
+  );
+  for (const [owner, file] of [
+    [identity, personal],
+    ["groups/7/ABCD1234", group],
+  ] as const)
+    expect(choose([personal, group], owner, "old").path).toBe(file.path);
+  const other = configured(yaml("identifier: ABCD1234"));
+  expect(() => choose([personal, other], identity, "old")).toThrow(
+    /duplicates/,
+  );
+  expect(
+    choose([personal, { ...other, eligible: false }], identity, "old").path,
+  ).toBe(personal.path);
 });
 
-test("a configured item key cannot cancel a conflicting destination", () => {
-  for (const target of [
-    "[Source](zotero://select/library/items/ZX987654)",
-    "[Source][ref]\n\n[ref]: zotero://select/library/items/ZX987654",
-    "[Source](zotero://select/library/items/ZX98765&#52;)",
-  ]) {
-    const e = markEntry("## Item ID: ABCD1234\n\n" + target, itemPattern);
-    expect(() => choose([e], identity, "paper")).toThrow();
-  }
-});
-test("encoded HTML destinations block a duplicate without supplying identity", () => {
-  const e = entry(
-    "other",
-    '<a href="zotero://select/library/items/%41BCD1234">Reference</a>',
-  );
-  expect(e.links).toEqual([]);
-  expect(() => choose([entry("@paper"), e], identity, "paper")).toThrow();
-});
-
-test("unused definitions and YAML are vetoes only, and literal examples remain inert", () => {
-  const uri = "zotero://select/library/items/ABCD1234";
-  for (const s of [
-    "[ref]: " + uri,
-    "[ref]: https://example.org\n[REF]: <" + uri + ">",
-    "---\nsource: '" + uri + "'\n---\n",
-  ]) {
-    const e = entry("document", s);
-    expect(e.links).toEqual([]);
-    expect(() => choose([e, entry("@paper")], identity, "paper")).toThrow();
-  }
-  const expression = "identifier: ([A-Z0-9]+)";
-  const e = markEntry("---\nidentifier: ABCD1234\n---\nDocument", expression);
-  expect(e.legacy).toEqual([]);
-  expect(() => choose([e], identity, "paper")).toThrow();
-  expect(() => choose([e, entry("@paper")], identity, "paper")).toThrow();
-  for (const s of [
-    "~~~md\n[ref]: " + uri + "\n~~~",
-    "    [ref]: " + uri,
-    "---\ntitle: 'Example " + uri + "'\n---\n",
-    "[ref]: https://example.org",
-  ])
-    expect(choose([entry("@paper", s)], identity, "paper").fallback).toBe(true);
-});
-
-test("quoting a configured YAML identifier keeps its conflict visible", () => {
-  const row = markEntry(
-    '---\ncitekey: paper\nidentifier: "ZX987654"\n---\nSource',
-    "identifier: ([A-Z0-9]+)",
-  );
-  expect(row.legacy).toEqual([]);
-  expect(() => choose([row], identity, "paper")).toThrow();
-});
-
-const destinationPattern = "https://example[.]org/items/([A-Z0-9]{8})";
-const itemURL = "https://example.org/items/ABCD1234";
-test.each([
-  '[Source](URL "Title")',
-  "[Source](URL 'Title')",
-  "[Source](URL (Title))",
-  "[Source]( URL )",
-  "[Source](<URL>)",
-  "[Source](\n  URL\n  'Title'\n)",
-  "<URL>",
-  "[Source][id]\n\n[id]: URL",
-  "[Source][]\n\n[Source]: <URL> 'Title'",
-  "[Source]\n\n[Source]: URL",
-  "[id]: URL",
-  "[id]: https://example.org\n[ID]: URL",
-  "> - [id]:\n>     <URL>\n>     'Title'",
-  '<a href="URL" title="Title">Source</a>',
-  '<div><a href="URL">Source</a></div>',
-  "![Preview](URL)",
-])("indirect destination can only block a match: %s", (sample) => {
-  const source = sample.replace("URL", itemURL);
-  const e = markEntry(source, destinationPattern);
-  expect(e.legacy).toEqual([]);
-  expect(() => choose([e], identity, "paper")).toThrow();
-  expect(() => choose([entry("@paper"), e], identity, "paper")).toThrow();
-  const other = markEntry(
-    "---\ncitekey: paper\n---\n" + source.replace("ABCD1234", "ZX987654"),
-    destinationPattern,
-  );
-  expect(() => choose([other], identity, "paper")).toThrow();
-});
-test("a literal direct destination remains eligible but aliases and titles never grant ownership", () => {
-  const e = markEntry("[Source](" + itemURL + ")", destinationPattern);
-  expect(choose([e], identity, "paper").path).toBe(e.path);
-  for (const text of [
-    "[identifier: ABCD1234](https://example.org)",
-    "[[Paper|identifier: ABCD1234]]",
-    '<a href="https://example.org">identifier: ABCD1234</a>',
-    '[Source](https://example.org "identifier: ABCD1234")',
-    "[id]: https://example.org 'identifier: ABCD1234'",
-    "![identifier: ABCD1234](https://example.org)",
-    "[identifier: ABCD1234][link]\n\n[link]: https://example.org",
-  ]) {
-    const alias = markEntry(text, "identifier: ([A-Z0-9]+)");
-    expect(alias.legacy).toEqual([]);
-    expect(() => choose([alias], identity, "paper")).toThrow();
-  }
-});
-test("a raw expression surrounding a destination can veto without qualifying it", () => {
-  const e = markEntry(
-    "[x](<" + itemURL + '> "Source")',
-    "\\[x\\]\\(<https://example[.]org/items/([A-Z0-9]{8})>",
-  );
-  expect(e.legacy).toEqual([]);
-  expect(() => choose([entry("@paper"), e], identity, "paper")).toThrow();
-});
-test("destination examples and non-destination title text stay inert", () => {
-  for (const src of [
-    "~~~\n[id]: URL\n~~~",
-    "    [Source](URL 'Title')",
-    "\x60[Source](URL)\x60",
-    "<pre><a href='URL'>Source</a></pre>",
-    "<!-- <a href='URL'>Source</a> -->",
-    "[Source](https://example.org 'URL')",
-    "[src]: https://example.org 'URL'",
-    "%% begin notes %%\n[Source](URL 'Title')\n%% end notes %%",
-  ]) {
-    const sample = markEntry(src.replace("URL", itemURL), destinationPattern);
-    expect(choose([entry("@paper"), sample], identity, "paper").fallback).toBe(
-      true,
+test("configured scalar captures may have a literal prefix, but cannot come from a sequence", () => {
+  const options = { ...itemConfig, zot: /\nidentifier: \[?([A-Z0-9]+)/gi };
+  const note = (value: string) =>
+    record(options, "/v/@new.md", yaml("identifier: " + value));
+  expect(choose([note("ABCD1234")], identity, "").path).toBe("/v/@new.md");
+  for (const value of ["[ABCD1234]", "ABCD1234-extra"]) {
+    expect(note(value).legacy).toEqual([]);
+    expect(() => choose([entry("@old"), note(value)], identity, "old")).toThrow(
+      /library/,
     );
   }
 });
 
-test.each(["https://", "https&#58;//", "https&#x3a;//", "https\\://"])(
-  "every unused %s definition is checked, including a shadowed label",
-  (scheme) => {
-    for (const preceding of ["", "[SRC]: https://example.org\n"]) {
-      const e = markEntry(
-        preceding + "[src]: <" + scheme + "example.org/items/ABCD1234> 'Title'",
-        destinationPattern,
+test("nested metadata can warn of another owner without granting an identity", () => {
+  for (const text of [
+    yaml("source:\n  uri: zotero://select/library/items/ABCD1234"),
+    yaml("- identifier: ABCD1234"),
+    yaml("source:\n  identifier: ABCD1234"),
+  ]) {
+    const note = configured(text);
+    expect(note.legacy).toEqual([]);
+    expect(() => choose([entry("@old"), note], identity, "old")).toThrow(
+      /library/,
+    );
+  }
+});
+
+test("configured reference destinations can only veto, including shadowed labels", () => {
+  const url = "https://example.org/items/ABCD1234";
+  const note = (
+    body: string,
+    zot = /^https:\/\/example\.org\/items\/([A-Z0-9]+)$/gi,
+  ) => record({ ...itemConfig, zot }, "/v/@other.md", body);
+  for (const text of [
+    "[src]: " + url,
+    "[src]: <" + url.replace(":", "&colon;") + '> "title"',
+    "[source][src]\n\n[src]: /first\n[SRC]: " + url.replace(":", "\\:"),
+    "> [a b]: /first\r\n> [A   B]:\r\n>   " + url.replace("1", "&#x31;"),
+    "- [src]:\n    " + url.replace(":", "&#58;"),
+    "[x\\]:y]: " + url.replace(":", "&#x3a;"),
+    yaml("aliases: [Source]") + "[src]: " + url,
+  ]) {
+    const other = note(text);
+    expect(other.legacy, text).toEqual([]);
+    expect(other.uncertainKeys, text).toContain("ABCD1234");
+    for (const candidates of [[other], [entry("@old"), other]])
+      expect(() => choose(candidates, identity, "old"), text).toThrow(
+        /library/,
       );
-      expect(e.legacy).toEqual([]);
-      expect(() => choose([entry("@paper"), e], identity, "paper")).toThrow();
+  }
+  const mixed = note(
+    "[src]: " + url.replace("1", "&#49;"),
+    /items\/([A-Z0-9]+)/gi,
+  );
+  expect(mixed.uncertainKeys).toEqual(
+    expect.arrayContaining(["ABCD", "ABCD1234"]),
+  );
+  const normalized = note(
+    "[src]: <https://example.org/a b/ABCD1234>",
+    /a%20b\/([A-Z0-9]+)/gi,
+  );
+  expect(normalized.uncertainKeys).toContain("ABCD1234");
+});
+
+test("inactive definitions and unrelated text leave qualified callouts usable", () => {
+  const options = { ...itemConfig, zot: /example\.org\/items\/([A-Z0-9]+)/gi };
+  const definition = "[src]: https&#58;//example.org/items/ABCD1234";
+  for (const example of [
+    "    " + definition,
+    "`" + definition + "`",
+    "- Example\n\n    ~~~\n    " + definition + "\n    ~~~",
+    "[src]: https&#58;//example.org/other/ABCD1234",
+    "%% begin questions %%\n\n" + definition,
+  ]) {
+    const other = record(options, "/v/@other.md", example);
+    expect(other.uncertainKeys, example).toEqual([]);
+    expect(other.legacy).toEqual([]);
+    for (const lib of ["library", "groups/7"]) {
+      const real = record(options, "/v/@real.md", "> [!info]\n> " + ref(lib));
+      expect(choose([other, real], lib + "/ABCD1234", "").path).toBe(real.path);
     }
-  },
-);
-
-test("normalized URLs and literal capture syntax can only veto a competing fallback", () => {
-  for (const src of [
-    "[Item](https://example.org/items/ABCD123&#52;)",
-    "[Item](https://example.org/items/%41BCD1234)",
-    "[Item](https://example.org/items/ABCD1234 'Title')",
-    '[Item](https://example.org/items/ABCD1234\n"Source")',
-  ]) {
-    const signal = markEntry(src, destinationPattern);
-    expect(signal.legacy).toEqual([]);
-    expect(() =>
-      choose([signal, entry("@paper")], identity, "paper"),
-    ).toThrow();
   }
 });
 
-test.each([
-  [
-    "Item ID: [ABCD1234](URL)",
-    "Item ID: \\[([A-Z0-9]{8})\\]\\(https://example[.]org/items/\\1\\)",
-  ],
-  ["[identifier: ABCD1234](URL 'Source')", "identifier: ([A-Z0-9]{8})"],
-  [
-    "[identifier: ABCD1234][source]\n\n[source]: URL",
-    "identifier: ([A-Z0-9]{8})",
-  ],
-  ['<a href="URL">identifier: ABCD1234</a>', "identifier: ([A-Z0-9]{8})"],
-  [
-    '<div><a href="URL"><b>identifier: ABCD1234</b></a></div>',
-    "identifier: ([A-Z0-9]{8})",
-  ],
-])(
-  "only conflict evidence comes from a label corroborated by its destination: %s",
-  (form, pattern) => {
-    const sample = form.replace("URL", itemURL);
-    const e = markEntry(sample, pattern);
-    expect(e.legacy).toEqual([]);
-    expect(e.destinationKeys.has("ABCD1234")).toBe(true);
-    expect(() => choose([e], identity, "paper")).toThrow();
-    expect(() => choose([e, entry("@paper")], identity, "paper")).toThrow();
-    const example = markEntry("~~~\n" + sample + "\n~~~", pattern);
-    expect(choose([example, entry("@paper")], identity, "paper").fallback).toBe(
-      true,
+test("a configured capture cannot borrow ownership from a definition", () => {
+  const url = "https://example.org/items/ABCD1234";
+  const body = "Source\n\n[src]: " + url;
+  const zot = /Source(?=\s+\[src\]: https:\/\/example\.org\/items\/(\w+))/gi;
+  const note = record({ ...itemConfig, zot }, "/v/@other.md", body);
+  expect(note.legacy).toEqual([]);
+  expect(() => choose([note], identity, "")).toThrow(/library/);
+});
+
+test("an earlier YAML capture and a qualified link cannot hide a conflicting definition", () => {
+  const zot = /(?:identifier: |example\.org\/items\/)(\w+)/gi;
+  const header = yaml("identifier: ABCD1234\naliases: [Example]");
+  const other = "[src]: https://example.org/items/EFGH&#53;678";
+  for (const link of ["", "> [!info]\n> " + ref() + "\n\n"]) {
+    const note = record(
+      { ...itemConfig, zot },
+      "/v/@other.md",
+      header + link + other,
     );
-  },
-);
-test("labels cannot borrow corroboration from unrelated links or titles", () => {
-  const pattern = "identifier: ([A-Z0-9]{8})";
-  for (const s of [
-    '[identifier: ABCD1234](https://example.org "ABCD1234") [other](' +
-      itemURL +
-      ")",
-    '<a href="https://example.org">identifier: ABCD1234</a> <a href="' +
-      itemURL +
-      '">other</a>',
-    '<div><a href="https://example.org">identifier: ABCD1234</a> <a href="' +
-      itemURL +
-      '">other</a></div>',
-    "[source](" + itemURL + ' "identifier: ABCD1234")',
-  ]) {
-    const e = markEntry(s, pattern);
-    expect(e.legacy).toEqual([]);
-    expect(e.destinationKeys.size).toBe(0);
-    expect(choose([e, entry("@paper")], identity, "paper").fallback).toBe(true);
+    for (const key of [identity, "groups/7/EFGH5678"])
+      expect(() => choose([note], key, "")).toThrow(/library/);
   }
 });
-test.each([
-  "https://example[.]org/open[?]source=zotero&item=([A-Z0-9]+)",
-  "https://example[.]org/open[?]source=zotero&amp;item=([A-Z0-9]+)",
-])("HTML source and decoded href are veto-only for %s", (pattern) => {
-  const href = "https://example.org/open?source=zotero&amp;item=ABCD1234";
-  for (const body of [
-    '<a href="' + href + '">Source</a>',
-    "<div><a href='" + href + "'>Source</a></div>",
+
+test("a matching web reference agrees only with its qualified library in the same file", () => {
+  const options = {
+    ...itemConfig,
+    personalID: "1",
+    zot: /zotero\.org\/(?:users|groups)\/\d+\/items\/(\w+)/gi,
+  };
+  const file = (text: string) => record(options, "/v/@new.md", text);
+  for (const lib of ["library", "groups/7"]) {
+    const id = lib + "/ABCD1234";
+    const owner = lib === "library" ? "users/1" : lib;
+    const definition = (who: string) =>
+      "[src]: https&#58;//www.zotero.org/" + who + "/items/ABCD1234";
+    const link = "> [!info]\n> " + ref(lib) + "\n\n";
+    for (const use of ["", "[Source][src]\n\n"]) {
+      const note = file(link + use + definition(owner));
+      expect(choose([entry("@old"), note], id, "old").path).toBe(note.path);
+      expect(() =>
+        choose([note, file(definition(owner))], id, "old"),
+      ).toThrow();
+      for (const other of [
+        "groups/8",
+        lib === "library" ? "groups/7" : "users/1",
+      ]) {
+        expect(() =>
+          choose([file(link + use + definition(other))], id, "old"),
+        ).toThrow();
+        expect(() =>
+          choose(
+            [
+              file(
+                link +
+                  '<a href="' +
+                  definition(other).slice(7) +
+                  '">Source</a>',
+              ),
+            ],
+            id,
+            "old",
+          ),
+        ).toThrow();
+      }
+    }
+  }
+});
+
+test("unrelated callout syntax does not hide a literal item field", () => {
+  for (const tail of ["", "\n> See [[Methods]]"]) {
+    const note = configured(
+      "> [!info] Metadata\n> identifier: ABCD1234" + tail,
+    );
+    expect(choose([note], identity, "")).toEqual({
+      path: note.path,
+      fallback: false,
+    });
+  }
+});
+
+test("a web source must agree with the whole personal item beside a link", () => {
+  const opts = { ...itemConfig, personalID: "7" };
+  const file = (owner: string) =>
+    record(
+      opts,
+      "/v/@new.md",
+      yaml(
+        'title: "A < B, $$ and %%"\nsource: https://www.zotero.org/' + owner,
+      ) + "identifier: ABCD1234 [docs](/docs)",
+    );
+  const same = file("users/7/items/ABCD1234");
+  expect(choose([same], identity, "").path).toBe(same.path);
+  for (const owner of [
+    "users/7/items/EFGH5678",
+    "users/8/items/ABCD1234",
+    "groups/7/items/EFGH5678",
+  ])
+    expect(() => choose([file(owner)], identity, "")).toThrow(/library/);
+});
+
+test("configured labels and arbitrary links cannot grant authority", () => {
+  const url = "https://example.org/items/ABCD1234";
+  for (const [source, zot] of [
+    [
+      "Item ID: [ABCD1234](" + url + ")",
+      /Item ID: \[([A-Z0-9]{8})\]\(https:\/\/example\.org\/items\/\1\)/gi,
+    ],
+    ["[identifier: ABCD1234](" + url + ")", itemConfig.zot],
+    ["identifier: [ABCD1234](/docs)", /identifier: (?=\[(\w+)\])/gi],
+    ["[label](" + url + ")", cfg.zot],
+    ['<a href="' + url + '">identifier: ABCD1234</a>', itemConfig.zot],
+  ] as const) {
+    const note = record({ ...itemConfig, zot }, "/v/@other.md", source);
+    expect(note.legacy).toEqual([]);
+    expect(note.uncertainKeys).toContain("ABCD1234");
+    expect(() => choose([entry("@old"), note], identity, "old")).toThrow();
+  }
+});
+
+test("raw, escaped and decoded HTML vetoes are independent of earlier matches and inactive examples", () => {
+  const options = {
+    ...itemConfig,
+    zot: /(?:identifier: |https:\/\/example\.org\/items\/)([A-Z0-9]{8})/gi,
+  };
+  const file = (s: string) => record(options, "/v/@other.md", s);
+  const anchor =
+    '<a title=">" href="https://example.org/items/ABCD1234">Item</a>';
+  for (const wrap of [
+    "<!-- X -->",
+    "<code>X</code>",
+    "<pre>\nX\n</pre>",
+    "~~~\nX\n~~~",
+    "`X`",
   ]) {
-    const e = markEntry(body, pattern);
-    expect(e.legacy).toEqual([]);
-    expect(e.destinationKeys.has("ABCD1234")).toBe(true);
+    const inactive = file(wrap.replace("X", anchor));
+    expect(choose([entry("@old"), inactive], identity, "old").path).toBe(
+      "/v/@old.md",
+    );
+  }
+  for (const url of [
+    "https&colon;//example.org/items/EFGH5678",
+    "https://example.org/items/EFGH&#53;678",
+    "https://example.org/items/EFGH%35678",
+    "https\\://example.org/items/EFGH5678",
+  ]) {
+    const active = file(
+      yaml("identifier: ABCD1234") +
+        ref() +
+        "\n\n<div>\n<!-- " +
+        anchor +
+        " -->" +
+        anchor.replace(/https:.*?"/, url + '"') +
+        "\n</div>",
+    );
+    expect(active.uncertainKeys).toContain("EFGH5678");
+    expect(() => choose([active], identity, "")).toThrow();
+  }
+});
+
+test("bare web identities preserve owner type and number even with the same key", () => {
+  const options = {
+    ...itemConfig,
+    personalID: "7",
+    zot: /zotero\.org\/(?:users|groups)\/\d+\/items\/(\w+)/gi,
+  };
+  const url = (owner: string) =>
+    "https://www.zotero.org/" + owner + "/items/ABCD1234";
+  for (const library of ["library", "groups/7"]) {
+    const id = library + "/ABCD1234";
+    const real = library === "library" ? "users/7" : library;
+    const file = (value: string) =>
+      record(options, "/v/@new.md", ref(library) + "\n\n" + value);
+    expect(choose([file(url(real))], id, "").path).toBe("/v/@new.md");
+    for (const owner of ["groups/7", "groups/8", "users/7", "users/8"]) {
+      if (owner === real) continue;
+      for (const value of [
+        url(owner),
+        url(real) + "\n" + url(owner),
+        url(owner).replace("/7/", "/%37/").replace("/8/", "/%38/"),
+        url(owner).replace("s/", "&#115;/"),
+      ])
+        expect(() => choose([file(value)], id, "")).toThrow(/library/);
+    }
   }
 });

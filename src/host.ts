@@ -2,7 +2,14 @@ import { msg } from "./native/locale";
 import { mount } from "./native";
 import type { Command } from "./native/export";
 
-declare const Zotero: any;
+import { exportAccess } from "./native/access";
+
+declare const Zotero: any, IOUtils: any, renderTemplate: (s: string) => string;
+let access: ReturnType<typeof exportAccess> | undefined;
+export function initialize() {
+  access = exportAccess(Zotero, IOUtils, renderTemplate);
+  Zotero.ObsidianLiveExport = access;
+}
 const windows = new Map<any, ReturnType<typeof mount>>();
 let menu: string | undefined;
 let queue = Promise.resolve();
@@ -83,6 +90,9 @@ export function unload(w: any) {
   windows.delete(w);
 }
 export async function shutdown() {
+  access?.close();
+  if (Zotero.ObsidianLiveExport === access) delete Zotero.ObsidianLiveExport;
+  access = undefined;
   for (const w of windows.keys()) unload(w);
   if (menu) Zotero.MenuManager.unregisterMenu(menu);
   menu = undefined;
