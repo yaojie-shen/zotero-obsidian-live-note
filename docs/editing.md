@@ -6,11 +6,11 @@ Use a note attached to a regular Zotero item in the library or PDF reader. Stand
 
 ## Choose what to enable
 
-Markdown shortcuts, slash commands, callouts, Minimal task markers, math, and built-in snippets work without a vault. The editing features have separate switches under **Settings → Obsidian Live Note**. **One-way export** starts off. Leave it off if you only want editing and navigation.
+Markdown shortcuts, slash commands, callouts, alternate checkboxes, math, and built-in snippets work without a vault. The editing features have separate switches under **Settings → Obsidian Live Note**. **One-way export** starts off. Leave it off if you only want editing and navigation.
 
 For vault search, opening links in Obsidian, LaTeX Suite snippets, or export, choose the root folder containing `.obsidian`, even when your notes live in a subfolder. You can also enable **Use MarkDB** to inherit the directory. A locally selected folder takes priority. See [vault options](export.md#vault-options).
 
-[Writing shortcuts](#writing-in-zotero-notes) · [Slash commands](#slash-commands) · [Formulas](#dollars-and-formulas) · [Callouts](#callouts) · [Tasks](#minimal-task-markers) · [Wikilinks](#reading-and-following-wikilinks)
+[Writing shortcuts](#writing-in-zotero-notes) · [Slash commands](#slash-commands) · [Formulas](#dollars-and-formulas) · [Callouts](#callouts) · [Alternate checkboxes](#alternate-checkboxes) · [Wikilinks](#reading-and-following-wikilinks)
 
 ## Writing in Zotero Notes
 
@@ -73,15 +73,33 @@ To wrap existing text, put the caret in a paragraph or plain quote, or select si
 
 You can also type `> ` and begin its first paragraph with `[!tldr] Title` for a teal abstract callout (omit `Title` to show the type name). Existing and nested quotes support all [Obsidian callout types and aliases](https://help.obsidian.md/callouts), with unknown types using the note style. Use `[!tip]+` for initially expanded folding or `[!tip]-` for collapsed. Click the chevron, or focus it and press Space or Enter, to fold or expand. Entering a folded body by typing, caret movement, or search opens enclosing folds automatically. Collapsing over a selection moves the caret to the end of the title. Folding stays local to the open editor and reopening uses the note's sign. With **Preview math while typing** on, callout prose renders simple inline source like `$f$` and `$h_{seg}$` in math italics with a subscript (one letter with an optional braced alphanumeric subscript in one text run). Use native math for complex TeX. Opening a note leaves source unchanged.
 
-### Minimal task markers
+### Alternate checkboxes
 
-Type `- ` for a bullet list, then type a marker and Space before text, such as `[b] Read later` for an amber bookmark. All 22 [Minimal checklist markers](https://minimal.guide/checklists) work, and case matters (`[i]` is information, `[I]` is idea). After `- [l]`, a blinking caret sits beside the location icon. Press Space to separate marker and label (the caret also works before Space). With no separator, `[l]word` stays literal. Click a task icon to select the bracketed character and type a replacement (Space gives an empty checkbox). Nothing toggles automatically. Numbered lists keep numbers and export literal brackets, though a nested bullet under a numbered row can hold a task marker.
+Type `-` and press Space to start a bullet list. Then type a marker and press Space before the text. For example, `[b] Read later` shows an amber bookmark. The 22 markers are case-sensitive. Use `[i]` for information and `[I]` for an idea.
+
+| Marker | Meaning | Marker | Meaning |
+| --- | --- | --- | --- |
+| `[ ]` | To do | `[b]` | Bookmark |
+| `[/]` | In progress | `[i]` | Information |
+| `[x]` | Done | `[I]` | Idea |
+| `[-]` | Canceled | `[S]` | Savings |
+| `[>]` | Forwarded | `[p]` | Pro |
+| `[<]` | Scheduled | `[c]` | Con |
+| `[?]` | Question | `[f]` | Fire |
+| `[!]` | Important | `[k]` | Key |
+| `[*]` | Star | `[w]` | Win |
+| `["]` | Quote | `[u]` | Up |
+| `[l]` | Location | `[d]` | Down |
+
+Click an icon to select the character inside the brackets, then type a replacement. Press Space for an empty checkbox. Clicking alone leaves the marker unchanged.
+
+The caret appears beside the icon as soon as you type a complete marker such as `[l]`. Without a space, `[l]word` stays literal. Numbered lists keep their numbers and export literal brackets. A nested bullet under a numbered item can use a checkbox.
 
 ### Marker rules and raw source
 
-Keep each callout or task marker in one plain-text run followed by whitespace or line end. Format titles or task text separately. Bold, linked, code-formatted, or split markers stay literal. To edit raw markers directly, disable **Obsidian callouts** or **Minimal task markers** in **Settings → Obsidian Live Note → Editing and Formatting**. Disabling **Obsidian callouts** also removes callout commands and editing shortcuts. Opening a note or toggling either setting leaves existing content untouched.
+Keep each callout or task marker in one plain-text run followed by whitespace or line end. Format titles or task text separately. Bold, linked, code-formatted, or split markers stay literal. To edit raw markers directly, disable **Obsidian callouts** or **Alternate checkboxes** in **Settings → Obsidian Live Note → Editing and Formatting**. Disabling **Obsidian callouts** also removes callout commands and editing shortcuts. Opening a note or toggling either setting leaves existing content untouched.
 
-With **Minimal task markers** on, typing a straight quote after a bullet's initial `[` keeps it straight, and typing the first prose `*` after `[*]` preserves the marker, even with **Markdown shortcuts** off. Both callout and task settings protect leading markers when finishing a Markdown link like `[paper](https://example.org)`. Only the last complete label and target convert into a link, leaving earlier raw text literal, and an incomplete or ambiguous destination keeps the closing parenthesis as typed. Markers stay in Zotero and export to Markdown. If an older export has escaped brackets, follow the [recovery steps](export.md#automatic-export-and-recovery) first.
+With **Alternate checkboxes** on, typing a straight quote after a bullet's initial `[` keeps it straight, and typing the first prose `*` after `[*]` preserves the marker, even with **Markdown shortcuts** off. Both callout and task settings protect leading markers when finishing a Markdown link like `[paper](https://example.org)`. Only the last complete label and target convert into a link, leaving earlier raw text literal, and an incomplete or ambiguous destination keeps the closing parenthesis as typed. Markers stay in Zotero and export to Markdown. If an older export has escaped brackets, follow the [recovery steps](export.md#automatic-export-and-recovery) first.
 
 ## Reading and following wikilinks
 

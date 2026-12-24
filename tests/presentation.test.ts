@@ -9,7 +9,7 @@ const { createWindow } = createRequire(import.meta.url)("@mixmark-io/domino");
 const states = Array.from(' /x-><?!*"lbiSIpcfkwud');
 
 test.each(states)(
-  "export a Minimal marker [%s] without changing case",
+  "export an alternate checkbox marker [%s] without changing case",
   (state) => {
     const row = "[" + state + "] Read <strong>this</strong>";
     for (const html of [row, "<p>" + row + "</p>"])

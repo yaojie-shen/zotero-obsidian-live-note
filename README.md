@@ -28,12 +28,12 @@
     </tr>
     <tr>
       <td>
-        <strong>Use Minimal’s Alternate Checkboxes</strong>
-        <p>Type <kbd>-</kbd> <kbd>Space</kbd> <kbd>[</kbd> <kbd>b</kbd> <kbd>]</kbd> <kbd>Space</kbd> to mark the original pixel values with a bookmark. Use <code>- [ ]</code> for the follow-up task. These markers work without a vault.</p>
-        <a href="docs/editing.md#minimal-task-markers">See the checklist shortcuts</a>
+        <strong>Use alternate checkboxes</strong>
+        <p>Type <kbd>-</kbd> <kbd>Space</kbd> <kbd>[</kbd> <kbd>b</kbd> <kbd>]</kbd> <kbd>Space</kbd> to mark the original pixel values with a bookmark. Use <code>- [ ]</code> for the follow-up task. All 22 markers work without a vault.</p>
+        <a href="docs/editing.md#alternate-checkboxes">See all 22 markers</a>
       </td>
       <td align="center">
-        <a href="assets/minimal-bookmark.png"><img src="assets/minimal-bookmark.png" width="410" alt="The note shows an amber bookmark beside Figure 1. The blue tutorial panel says to press minus and Space for a bullet, then type [b] and press Space to mark it as a bookmark."></a>
+        <a href="assets/checkbox-bookmark.png"><img src="assets/checkbox-bookmark.png" width="410" alt="The note shows an amber bookmark beside Figure 1. The blue tutorial panel says to press minus and Space for a bullet, then type [b] and press Space to mark it as a bookmark."></a>
       </td>
     </tr>
     <tr>
@@ -111,7 +111,7 @@ Type the shortcuts by hand. Pasting uses Zotero’s own formatting rules.
 3. In the callout, write *The input is a 3. Check the gap on the left.* Press Enter twice to leave the callout.
 4. Type `-`, press Space, then type `[ ] Check the image after resizing.` to add a task.
 
-Zotero keeps the note as rich text and handles citations, annotations, undo, and autosave. Try `$x_i$` followed by Space for a formula. The [editing guide](docs/editing.md) covers more shortcuts, LaTeX Suite snippets, and Minimal task markers.
+Zotero keeps the note as rich text and handles citations, annotations, undo, and autosave. Try `$x_i$` followed by Space for a formula. The [editing guide](docs/editing.md) covers more shortcuts, LaTeX Suite snippets, and alternate checkboxes.
 
 ## Link the paper to your vault
 

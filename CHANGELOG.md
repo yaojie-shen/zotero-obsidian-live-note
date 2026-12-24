@@ -12,7 +12,7 @@
 
 ## 1.2.0
 
-- Render Obsidian callouts and Minimal task markers in native Notes. Fold nested callouts, edit task markers, and preserve their Markdown on export.
+- Render Obsidian callouts and alternate checkboxes in native Notes. Fold nested callouts, edit task markers, and preserve their Markdown on export.
 - Match Zotero's timing for manual inline and display math, use `\$` for literal dollars, and stop slash and wiki completion from inferring prices.
 - Type `/` at a line start or after whitespace in library and PDF reader child notes to filter formatting, math, and link commands in English. Apply by keyboard or mouse and undo in one step.
 - Toggle the slash menu independently, keep cancelled queries literal, and let Zotero handle typing in links, code, and formulas.
