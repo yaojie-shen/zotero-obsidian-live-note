@@ -168,6 +168,7 @@ test("release host never registers a sidebar, iframe editor or custom tab", () =
     "Open in Obsidian",
     "Create Obsidian Note…",
     "Refresh Entire Note from Zotero…",
+    "Export now",
     "Obsidian note · ",
     "Shown as ",
     "Edit",

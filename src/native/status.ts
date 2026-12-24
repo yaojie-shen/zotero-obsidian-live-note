@@ -16,6 +16,7 @@ export type Status = {
   target?: NoteTarget;
   preview?: string;
   missing?: boolean;
+  exportable?: boolean;
 };
 
 export function bindStatus(
@@ -25,6 +26,7 @@ export function bindStatus(
   copy: (text: string) => void,
   openNote?: (target: NoteTarget, visible: () => boolean) => Promise<void>,
   createNote?: () => void,
+  exportNow?: () => void,
 ) {
   const w = doc.defaultView!;
   const button = doc.createElement("button");
@@ -216,6 +218,13 @@ export function bindStatus(
         if (!open || read() !== snapshot) return;
         hide(true);
         createNote();
+      });
+    if (open && value.kind === "paused" && value.exportable && exportNow)
+      action("Export now", () => {
+        const snapshot = value;
+        if (!open || read() !== snapshot) return;
+        hide(true);
+        exportNow();
       });
     if (
       open &&

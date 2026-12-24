@@ -8,6 +8,7 @@ import {
   optionsKey,
   ExportPaused,
   NoMatch,
+  PendingSave,
   safePath,
 } from "./catalog";
 import { matchingPrefs } from "./access";
@@ -105,8 +106,8 @@ export function mount(
       parent.key === key &&
       optionsKey(config(Zotero)) === binding;
   }
-  function schedule(parent: any, note?: any) {
-    const save = !!note;
+  function schedule(parent: any, note?: any, immediate = false) {
+    const save = !!note || immediate;
     if (!enabled("export") || !parent?.isRegularItem() || !config(Zotero).root)
       return;
     const id = parent.id,
@@ -147,7 +148,7 @@ export function mount(
       filename: status.get(id)?.filename,
       text: save ? msg("Export pending…") : msg("Checking…"),
     });
-    void Zotero.Promise.delay(save ? 2500 : 30).then(() => {
+    void Zotero.Promise.delay(note ? 2500 : immediate ? 0 : 30).then(() => {
       if (!valid()) return;
       return serial(async () => {
         if (!valid()) return;
@@ -204,6 +205,10 @@ export function mount(
               preview: sameVault() && !token.stale ? preview : undefined,
               missing:
                 e instanceof NoMatch && sameVault() && !token.stale
+                  ? true
+                  : undefined,
+              exportable:
+                e instanceof PendingSave && sameVault() && !token.stale
                   ? true
                   : undefined,
             });
@@ -361,6 +366,23 @@ export function mount(
             )
               return;
             command(parent, "create", false);
+          },
+          () => {
+            const sameVault = vaultGuard(parent);
+            if (
+              !sameVault() ||
+              win.closed ||
+              !enabled("export") ||
+              !status.get(parent.id)?.exportable ||
+              views.get(editor)?.doc !== d ||
+              editor._iframe?.contentDocument !== d ||
+              editor.getCurrentInstance?.()?.instanceID !== instance ||
+              editor.item !== child ||
+              child.parentItem !== parent ||
+              child.deleted
+            )
+              return;
+            schedule(parent, undefined, true);
           },
         )
       : undefined;

@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { afterEach, expect, test, vi } from "vitest";
 import type { NoteTarget } from "../src/native/export";
-import { NoMatch } from "../src/native/catalog";
+import { NoMatch, PendingSave } from "../src/native/catalog";
 import { mount } from "../src/native";
 import { bindStatus } from "../src/native/status";
 import { bindReading } from "../src/native/reading";
@@ -1040,6 +1040,40 @@ test("library menu create and refresh schedule a status recheck after succeeding
   run.mockResolvedValueOnce("Verified · paper.md");
   await f.queue.shift()!();
   expect(run.mock.calls.map((c) => c[1])).toEqual(["create", "check"]);
+});
+
+test("PendingSave exposes Export now which immediately runs a save and updates to Exported", async () => {
+  const f = await editor(true, true);
+  run.mockRejectedValueOnce(
+    new PendingSave("Changes pending the next native save."),
+  );
+  f.setExport(true);
+  await new Promise((ok) => setTimeout(ok, 0));
+  await f.queue.shift()!();
+  const [, read, , , , , exportNow] = vi.mocked(bindStatus).mock.calls.at(-1)!;
+  expect(read()).toMatchObject({
+    kind: "paused",
+    text: "Paused · Changes pending the next native save.",
+    exportable: true,
+    preview: undefined,
+  });
+
+  run.mockResolvedValueOnce("Exported · paper.md");
+  exportNow!();
+  await new Promise((ok) => setTimeout(ok, 0));
+  await f.queue.shift()!();
+  expect(run).toHaveBeenLastCalledWith(
+    f.parent,
+    "save",
+    expect.any(Function),
+    expect.any(Function),
+    expect.any(Function),
+  );
+  expect(read()).toMatchObject({
+    kind: "exported",
+    text: "Exported · paper.md",
+  });
+  expect(read()?.exportable).toBeUndefined();
 });
 
 test("escaped title Enter moves to an existing paragraph with no generic split", async () => {

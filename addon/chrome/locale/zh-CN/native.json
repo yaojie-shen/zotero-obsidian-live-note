@@ -16,6 +16,7 @@
   "Choose a vault in Settings.": "请在插件设置中选择 Vault",
   "Back up edits, then compare the text between the two persist blocks.": "先备份手改内容，再核对两个 persist 区块之间的导入区。",
   "Copy proposed text": "复制建议导入区",
+  "Export now": "立即导出",
   "Recheck": "重新核对",
   "Check both persist block names, markers and their order.": "请检查两个 persist 区块的名称、标记和顺序。",
   "Empty or inconsistent template output.": "模板输出为空或不符合子笔记内容",

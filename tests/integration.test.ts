@@ -4485,3 +4485,20 @@ test.each(["save", "refresh"] as const)(
     expect(f.disk.get(note)).toContain("Updated in iCloud");
   },
 );
+
+test("read-only check on pending Zotero changes skips conflict preview, while external edits still emit preview", async () => {
+  const f = automaticFixture();
+  await f.run("create");
+  await f.gate.recheck();
+  await f.gate.set(true);
+  child(f, "<p>Unsaved to Obsidian yet</p>");
+  f.preview.mockClear();
+
+  await expect(f.run("check")).rejects.toThrow(/Changes pending/);
+  expect(f.preview).not.toHaveBeenCalled();
+
+  // Real external edit in Obsidian still emits conflict preview.
+  f.disk.set(path, f.disk.get(path)!.replace("First", "External Obsidian edit"));
+  await expect(f.run("check")).rejects.toThrow(/External edit/);
+  expect(f.preview).toHaveBeenCalledOnce();
+});

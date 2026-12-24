@@ -18,6 +18,7 @@ import {
   choose,
   record,
   NoMatch,
+  PendingSave,
   ExportPaused,
 } from "./catalog";
 
@@ -108,7 +109,7 @@ export function plan(
   if (!children.length || base.children.some((k) => !children.includes(k)))
     throw new ExportPaused(msg("Child removed, moved or excluded."));
   if (!write)
-    throw new ExportPaused(msg("Changes pending the next native save."));
+    throw new PendingSave(msg("Changes pending the next native save."));
   return (
     before +
     next.replace(/\r?\n/g, body.includes("\r\n") ? "\r\n" : "\n") +
@@ -644,7 +645,11 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
           review,
         );
       } catch (error) {
-        if (proposal !== undefined && error instanceof ExportPaused) {
+        if (
+          proposal !== undefined &&
+          error instanceof ExportPaused &&
+          !(error instanceof PendingSave)
+        ) {
           await verifyRead();
           preview?.(proposal);
         }

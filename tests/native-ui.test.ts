@@ -1698,6 +1698,52 @@ test("No match status offers Create Obsidian Note… before Recheck and guards s
   toolbar.clean();
 });
 
+test("PendingSave status offers Export now without conflict copy prompt and guards stale clicks", () => {
+  const { doc, find } = fixture();
+  let state: Status = {
+    kind: "paused",
+    text: "Paused · Changes pending the next native save.",
+    exportable: true,
+  };
+  const recheck = vi.fn(),
+    copy = vi.fn(),
+    exportNow = vi.fn();
+  const toolbar = bindStatus(
+    doc,
+    () => state,
+    recheck,
+    copy,
+    undefined,
+    undefined,
+    exportNow,
+  );
+  const b = find(".olv-status");
+  b.click();
+  const panel = find('[role="dialog"]');
+  const labels = Array.from(panel.querySelectorAll("button")).map(
+    (el: any) => el.textContent,
+  );
+  expect(labels).toEqual(["Export now", "Recheck"]);
+  expect(panel.textContent).not.toContain("Copy proposed text");
+  expect(panel.textContent).not.toContain("Back up edits");
+
+  const staleBtn = panel.querySelector("button");
+  state = { kind: "exported", text: "Exported · paper.md" };
+  staleBtn.click();
+  expect(exportNow).not.toHaveBeenCalled();
+
+  state = {
+    kind: "paused",
+    text: "Paused · Changes pending the next native save.",
+    exportable: true,
+  };
+  toolbar.paint();
+  find('[role="dialog"]').querySelector("button").click();
+  expect(exportNow).toHaveBeenCalledOnce();
+  expect(find('[role="dialog"]')).toBeNull();
+  toolbar.clean();
+});
+
 test("unconfigured vault skips wikilink completion and leaves Escape to Zotero", async () => {
   const e = liveInput();
   e.catalog.configured = () => false;

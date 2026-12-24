@@ -661,6 +661,7 @@ export type Reference = Pick<Entry, "path" | "rel" | "name">;
 // A known safety stop can be resolved by reviewing the note or its match.
 export class ExportPaused extends Error {}
 export class NoMatch extends ExportPaused {}
+export class PendingSave extends ExportPaused {}
 export function choose(entries: Entry[], identity: string, cite: string) {
   entries = entries.filter((e) => e.eligible);
   const key = identity.split("/").pop()!;
