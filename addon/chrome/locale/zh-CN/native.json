@@ -72,6 +72,8 @@
   "Obsidian Vault": "Obsidian 仓库",
   "Choose folder…": "选择目录…",
   "Use MarkDB": "沿用 MarkDB",
+  "Clear": "清除",
+  "Choose an Obsidian vault above to enable vault links.": "请先在上方选择 Obsidian 仓库以启用双链功能。",
   "Install and enable MarkDB-Connect in Zotero, then try again.": "请先在 Zotero 中安装并启用 MarkDB-Connect，然后重试。",
   "Choose a vault folder in MarkDB-Connect first.": "请先在 MarkDB-Connect 中选择 Obsidian 仓库目录。",
   "In MarkDB-Connect, choose a readable vault containing .obsidian. Avoid symbolic links.": "请在 MarkDB-Connect 中选择包含 .obsidian 的可读仓库目录，路径中不能有符号链接。",

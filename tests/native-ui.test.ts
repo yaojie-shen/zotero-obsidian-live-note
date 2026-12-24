@@ -1642,3 +1642,69 @@ test("the open shortcut guards stale UI, retains recovery actions and reports fa
   expect(find('[role="dialog"]')).toBeNull();
   toolbar.clean();
 });
+
+test("No match status offers Create Obsidian Note… before Recheck and guards stale clicks", () => {
+  const { doc, find } = fixture();
+  let state: Status = {
+    kind: "paused",
+    text: "Paused · No match. Check Open in Zotero and MarkDB.",
+    missing: true,
+  };
+  const recheck = vi.fn(),
+    copy = vi.fn(),
+    create = vi.fn();
+  const toolbar = bindStatus(
+    doc,
+    () => state,
+    recheck,
+    copy,
+    undefined,
+    create,
+  );
+  const b = find(".olv-status");
+  b.click();
+  const panel = find('[role="dialog"]');
+  const labels = Array.from(panel.querySelectorAll("button")).map(
+    (el: any) => el.textContent,
+  );
+  expect(labels).toEqual(["Create Obsidian Note…", "Recheck"]);
+
+  // Stale snapshot must not run create.
+  const createBtn = panel.querySelector("button");
+  state = { kind: "verified", text: "Verified · paper.md" };
+  createBtn.click();
+  expect(create).not.toHaveBeenCalled();
+
+  // Active No match closes the dialog and triggers create once.
+  state = {
+    kind: "paused",
+    text: "Paused · No match. Check Open in Zotero and MarkDB.",
+    missing: true,
+  };
+  toolbar.paint();
+  const freshBtn = find('[role="dialog"]').querySelector("button");
+  freshBtn.click();
+  expect(create).toHaveBeenCalledOnce();
+  expect(find('[role="dialog"]')).toBeNull();
+
+  // Other paused or failed states must not offer Create.
+  state = { kind: "paused", text: "Paused · Conflict" };
+  toolbar.paint();
+  b.click();
+  expect(find('[role="dialog"]').textContent).not.toContain(
+    "Create Obsidian Note…",
+  );
+  expect(find('[role="dialog"]').textContent).toContain("Recheck");
+  toolbar.clean();
+});
+
+test("unconfigured vault skips wikilink completion and leaves Escape to Zotero", async () => {
+  const e = liveInput();
+  e.catalog.configured = () => false;
+  e.setText("[[abc");
+  e.emit("input");
+  await new Promise((ok) => setTimeout(ok, 0));
+  expect(e.catalog.entries).not.toHaveBeenCalled();
+  expect(e.emit("keydown", { key: "Escape" })).toBe(false);
+  e.unbind();
+});

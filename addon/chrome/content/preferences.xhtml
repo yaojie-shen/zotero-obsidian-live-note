@@ -8,6 +8,7 @@
       <hbox class="preferences-button-group">
         <button id="olv-browse" label="Choose folder…"/>
         <button id="olv-clear" aria-describedby="olv-markdb-status" label="Use MarkDB"/>
+        <button id="olv-disconnect" label="Clear"/>
       </hbox>
       <description id="olv-markdb-status" aria-live="polite" hidden="true"/>
     </groupbox>
@@ -37,9 +38,10 @@
 
     <groupbox aria-labelledby="olv-links-title">
       <label><html:h2 id="olv-links-title">Wikilinks</html:h2></label>
+      <description id="olv-links-help" hidden="true">Choose an Obsidian vault above to enable vault links.</description>
       <vbox>
-        <checkbox native="true" label="Show [[ note links and search by filename or alias" preference="extensions.zotero.obsidianlive.links"/>
-        <checkbox native="true" label="Show [[@ paper links and search by citation key or frontmatter" preference="extensions.zotero.obsidianlive.papers"/>
+        <checkbox id="olv-links" native="true" label="Show [[ note links and search by filename or alias" preference="extensions.zotero.obsidianlive.links"/>
+        <checkbox id="olv-papers" native="true" label="Show [[@ paper links and search by citation key or frontmatter" preference="extensions.zotero.obsidianlive.papers"/>
       </vbox>
     </groupbox>
 

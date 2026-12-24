@@ -818,3 +818,61 @@ test.each([
   expect(h.model).toMatchObject({ anchor: 28, head: 25 });
   h.dispose();
 });
+
+test("unconfigured vault leaves wikilinks plain and skips native link vault lookups", () => {
+  const z = {
+    Prefs: { get: () => "" },
+    File: { pathToFile: () => ({ isSymlink: () => false }) },
+  };
+  const io = {
+    getChildren: vi.fn(async () => [path]),
+    stat: async () => ({ type: "regular", lastModified: 0, size: 1 }),
+    readUTF8: vi.fn(async () => ""),
+  };
+  const files = catalog(z, io);
+  expect(files.configured()).toBe(false);
+  vi.stubGlobal("Zotero", { ...z, debug: vi.fn() });
+  vi.stubGlobal("into", (v: object) => ({ wrappedJSObject: v }));
+  vi.stubGlobal("expose", (fn: Function) => fn);
+  const w = createWindow("<body><div class='primary-editor'></div></body>");
+  const doc = w.document;
+  const spans: any[] = [];
+  class FakeDecoration {
+    static inline(a: number, b: number, attrs: object) {
+      spans.push([a, b, attrs]);
+      return { a, b, attrs };
+    }
+  }
+  const view: any = {
+    dom: doc.querySelector(".primary-editor"),
+    editable: true,
+    docView: { outerDeco: [new FakeDecoration()] },
+    props: {},
+    setProps(p: any) {
+      view.props = p;
+    },
+    state: {
+      search$: { decorations: { constructor: { create: (_m: any, s: any) => s } } },
+      doc: {
+        descendants(fn: (node: any, pos: number, parent: any) => void) {
+          fn(
+            {
+              type: { name: "text", spec: {} },
+              isText: true,
+              text: "See [[Topic]] and [[@paper]]",
+              marks: [],
+            },
+            1,
+            {},
+          );
+        },
+      },
+    },
+  };
+  w.wrappedJSObject = { _currentEditorInstance: { _editorCore: { view } }, Array };
+  const dispose = bindReading(doc, files, () => true, vi.fn());
+  view.props.decorations();
+  expect(spans).toEqual([]);
+  expect(io.getChildren).not.toHaveBeenCalled();
+  dispose();
+});

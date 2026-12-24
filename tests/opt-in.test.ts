@@ -715,3 +715,72 @@ test.each(["source", "local", "picker", "unload", "shutdown"])(
     expect(f.values[localDir]).toBe(change === "local" ? "/new" : "/vault");
   },
 );
+
+test.each(["en-US", "zh-CN"])(
+  "Clear disconnects both local and MarkDB vaults and disables vault-linked controls in %s",
+  async (locale) => {
+    const f = markDBFixture();
+    const zh = locale === "zh-CN";
+    const { controls, toggle, reason } = openSettings(f, locale);
+    const disconnect = controls.get("olv-disconnect"),
+      links = controls.get("olv-links"),
+      papers = controls.get("olv-papers"),
+      linksHelp = controls.get("olv-links-help");
+    await f.gate.recheck();
+    await f.gate.set(true);
+    expect(disconnect.label).toBe(zh ? "清除" : "Clear");
+    expect(disconnect.disabled).toBe(false);
+    expect(links.disabled).toBe(false);
+    expect(papers.disabled).toBe(false);
+    expect(linksHelp.hidden).toBe(true);
+
+    disconnect.command();
+    expect(f.values[localDir]).toBe("");
+    expect(f.values[markDir]).toBe("/other");
+    expect(controls.get("olv-path").value).toBe("");
+    expect(disconnect.disabled).toBe(true);
+    expect(links.disabled).toBe(true);
+    expect(papers.disabled).toBe(true);
+    expect(linksHelp.hidden).toBe(false);
+    expect(toggle).toMatchObject({ checked: false, disabled: true });
+    expect(f.gate.active()).toBe(false);
+    expect(reason.textContent).toMatch(zh ? /选择 Vault/ : /Choose a vault/);
+
+    // External MarkDB changes stay ignored while cleared.
+    f.set(markDir, "/vault");
+    expect(controls.get("olv-path").value).toBe("");
+    expect(disconnect.disabled).toBe(true);
+
+    // Explicitly clicking Use MarkDB reconnects and re-enables vault controls.
+    await controls.get("olv-clear").command();
+    expect(f.values[localDir]).toBeUndefined();
+    expect(controls.get("olv-path").value).toBe("/vault");
+    expect(disconnect.disabled).toBe(false);
+    expect(links.disabled).toBe(false);
+    expect(papers.disabled).toBe(false);
+    expect(linksHelp.hidden).toBe(true);
+  },
+);
+
+test("Clear cancels an in-flight Use MarkDB validation so it cannot reconnect", async () => {
+  const f = markDBFixture();
+  const { controls } = openSettings(f, "en-US");
+  let release!: (v: string[]) => void;
+  f.io.getChildren.mockImplementation(async (p) =>
+    p === "/other"
+      ? new Promise((ok) => {
+          release = ok;
+        })
+      : [],
+  );
+  const pending = controls.get("olv-clear").command();
+  await vi.waitFor(() => expect(release).toBeDefined());
+  controls.get("olv-disconnect").command();
+  expect(f.values[localDir]).toBe("");
+  expect(controls.get("olv-clear").disabled).toBe(false);
+  release([]);
+  await pending;
+  expect(f.z.Prefs.clear).not.toHaveBeenCalled();
+  expect(f.values[localDir]).toBe("");
+  expect(controls.get("olv-path").value).toBe("");
+});

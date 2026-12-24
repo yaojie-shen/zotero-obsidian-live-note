@@ -1,3 +1,4 @@
+import { config } from "./native/catalog";
 import { msg } from "./native/locale";
 import { mount } from "./native";
 import type { Command } from "./native/export";
@@ -58,7 +59,7 @@ function registerMenu() {
         menuType: "submenu",
         onShowing(_: Event, ctx: Context) {
           label(ctx, "actions");
-          ctx.setVisible(!!selectedParent(ctx.items));
+          ctx.setVisible(!!config(Zotero).root && !!selectedParent(ctx.items));
         },
         menus: (Object.keys(commands) as Command[]).map((command) => ({
           menuType: "menuitem",

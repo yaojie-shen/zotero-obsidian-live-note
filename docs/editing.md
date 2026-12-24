@@ -6,9 +6,9 @@ Use a note attached to a regular Zotero item in the library or PDF reader. Stand
 
 ## Choose what to enable
 
-Markdown shortcuts, slash commands, callouts, alternate checkboxes, math, and built-in snippets work without a vault. The editing features have separate switches under **Settings → Obsidian Live Note**. **One-way export** starts off. Leave it off if you only want editing and navigation.
+Markdown shortcuts, slash commands, callouts, alternate checkboxes, math, and built-in snippets work without a vault. The editing features have separate switches under **Settings → Obsidian Live Note**. Leave the vault unconfigured, or click **Clear** in Settings, to disable all Obsidian vault integration (wikilink rendering, vault search, vault LaTeX snippets, library menu actions, and export) while keeping the standalone editor active.
 
-For vault search, opening links in Obsidian, LaTeX Suite snippets, or export, choose the root folder containing `.obsidian`, even when your notes live in a subfolder. You can also enable **Use MarkDB** to inherit the directory. A locally selected folder takes priority. See [vault options](export.md#vault-options).
+For vault search, opening links in Obsidian, LaTeX Suite snippets, or export, choose the root folder containing `.obsidian`, even when your notes live in a subfolder. You can also click **Use MarkDB** to inherit the directory. A locally selected folder takes priority, and **Clear** disconnects both local and MarkDB vaults until you choose one again. See [vault options](export.md#vault-options).
 
 [Writing shortcuts](#writing-in-zotero-notes) · [Slash commands](#slash-commands) · [Formulas](#dollars-and-formulas) · [Callouts](#callouts) · [Alternate checkboxes](#alternate-checkboxes) · [Wikilinks](#reading-and-following-wikilinks)
 

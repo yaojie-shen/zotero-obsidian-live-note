@@ -156,12 +156,14 @@ test("release host never registers a sidebar, iframe editor or custom tab", () =
     /sidenav|Zotero_Tabs|iframe|ResizeObserver|MutationObserver|addEventListener/,
   );
   expect(host).toContain('target: "main/library/item"');
+  expect(host).toContain("config(Zotero).root");
   const prefs = readFileSync("addon/chrome/content/preferences.xhtml", "utf8");
   const zh = JSON.parse(
     readFileSync("addon/chrome/locale/zh-CN/native.json", "utf8"),
   );
   for (const label of prefs.matchAll(/(?:label|placeholder)="([^"]+)"/g))
     expect(zh[label[1]]).toBeTruthy();
+  expect(zh["Choose an Obsidian vault above to enable vault links."]).toBeTruthy();
   for (const label of [
     "Open in Obsidian",
     "Create Obsidian Note…",

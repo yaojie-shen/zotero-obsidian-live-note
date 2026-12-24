@@ -967,7 +967,79 @@ test("a declared safety stop pauses and preserves its recovery message", async (
   expect(vi.mocked(bindStatus).mock.calls.at(-1)![1]()).toMatchObject({
     kind: "paused",
     text: "Paused · No match. Check Open in Zotero and MarkDB.",
+    missing: true,
   });
+});
+
+test("toolbar Create Obsidian Note… creates once, refreshes status without extra alert, and alerts on error", async () => {
+  const f = await editor(true, true);
+  const alert = vi.fn();
+  (globalThis as any).Zotero.alert = alert;
+  run.mockRejectedValueOnce(
+    new NoMatch("No match. Check Open in Zotero and MarkDB."),
+  );
+  f.setExport(true);
+  await new Promise((ok) => setTimeout(ok, 0));
+  await f.queue.shift()!();
+  const [, read, , , , create] = vi.mocked(bindStatus).mock.calls.at(-1)!;
+  expect(read()?.missing).toBe(true);
+
+  run.mockResolvedValueOnce("Created · paper.md");
+  create!();
+  // Concurrent click while creation is queued must not queue a second prompt.
+  create!();
+  expect(f.queue).toHaveLength(1);
+  await f.queue.shift()!();
+  expect(run).toHaveBeenLastCalledWith(
+    f.parent,
+    "create",
+    expect.any(Function),
+  );
+  expect(alert).not.toHaveBeenCalled();
+  // Creation triggers a read-only recheck so toolbar transitions to Verified.
+  await new Promise((ok) => setTimeout(ok, 0));
+  run.mockResolvedValueOnce("Verified · paper.md");
+  await f.queue.shift()!();
+  expect(read()).toMatchObject({
+    kind: "verified",
+    text: "Verified · paper.md",
+  });
+
+  // Errors from toolbar create still alert clearly.
+  run.mockRejectedValueOnce(new NoMatch("No match. Check Open in Zotero and MarkDB."));
+  vi.mocked(bindStatus).mock.calls.at(-1)![2]();
+  await new Promise((ok) => setTimeout(ok, 0));
+  await f.queue.shift()!();
+  run.mockRejectedValueOnce(new Error("A valid citation key is required."));
+  create!();
+  await f.queue.shift()!();
+  expect(alert).toHaveBeenCalledWith(
+    expect.anything(),
+    "Obsidian Live Note",
+    "A valid citation key is required.",
+  );
+});
+
+test("library menu create and refresh schedule a status recheck after succeeding", async () => {
+  const f = await editor(true, true);
+  const alert = vi.fn();
+  (globalThis as any).Zotero.alert = alert;
+  f.setExport(true);
+  await new Promise((ok) => setTimeout(ok, 0));
+  await f.queue.shift()!();
+  run.mockClear();
+  run.mockResolvedValueOnce("Created · paper.md");
+  f.host.command(f.parent, "create");
+  await f.queue.shift()!();
+  expect(alert).toHaveBeenCalledWith(
+    expect.anything(),
+    "Obsidian Live Note",
+    "Created · paper.md",
+  );
+  await new Promise((ok) => setTimeout(ok, 0));
+  run.mockResolvedValueOnce("Verified · paper.md");
+  await f.queue.shift()!();
+  expect(run.mock.calls.map((c) => c[1])).toEqual(["create", "check"]);
 });
 
 test("escaped title Enter moves to an existing paragraph with no generic split", async () => {

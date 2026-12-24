@@ -140,8 +140,8 @@ export function exportAccess(...args: Parameters<typeof readiness>) {
     if (next === rules && dir === root) return;
     rules = next;
     root = dir;
-    off(msg(changed));
-    if (panes) void check();
+    off(dir ? msg(changed) : msg("Choose a vault in Settings."));
+    if (panes && dir) void check();
   }
   let panes = 0;
   const observers: unknown[] = [];

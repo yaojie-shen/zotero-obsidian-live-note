@@ -21,7 +21,11 @@ var ObsidianLiveSettings = {
     }
     const path = document.getElementById("olv-path");
     const markDB = document.getElementById("olv-clear");
+    const disconnect = document.getElementById("olv-disconnect");
     const feedback = document.getElementById("olv-markdb-status");
+    const links = document.getElementById("olv-links");
+    const papers = document.getElementById("olv-papers");
+    const linksHelp = document.getElementById("olv-links-help");
     let selection = 0;
     function report(text) {
       feedback.textContent = strings[text] || text;
@@ -33,6 +37,9 @@ var ObsidianLiveSettings = {
     const stop = gate.subscribe(({ root, checked, ready, reason }) => {
       if (path.value !== root) report("");
       path.title = path.value = root;
+      disconnect.disabled = !root;
+      links.disabled = papers.disabled = !root;
+      linksHelp.hidden = !!root;
       toggle.checked = checked;
       toggle.disabled = !checked && !ready;
       status.textContent = strings[reason] || reason;
@@ -72,6 +79,13 @@ var ObsidianLiveSettings = {
           Zotero.Prefs.set("obsidianlive.sourcedir", picker.file);
         }
       });
+    disconnect.addEventListener("command", () => {
+      if (disconnect.disabled) return;
+      selection++;
+      report("");
+      markDB.disabled = false;
+      Zotero.Prefs.set("obsidianlive.sourcedir", "");
+    });
     async function enabled() {
       const { AddonManager } = ChromeUtils.importESModule(
         "resource://gre/modules/AddonManager.sys.mjs",

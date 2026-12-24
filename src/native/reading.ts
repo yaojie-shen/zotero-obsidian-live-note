@@ -19,7 +19,7 @@ declare const Zotero: any;
 
 // Use the editor's own Decoration classes. Inline decorations are transient
 // views of the original Markdown. They never participate in saves or undo.
-function decorate(view: any, w: any, enabled: Enabled) {
+function decorate(view: any, w: any, enabled: Enabled, vaultLinks: boolean) {
   const Decoration = view.docView?.outerDeco?.[0]?.constructor;
   const SetType = view.state.search$?.decorations?.constructor;
   if (!Decoration?.inline || !SetType?.create || view.props.decorations)
@@ -52,6 +52,7 @@ function decorate(view: any, w: any, enabled: Enabled) {
           );
           if (hidden) next.push(hidden);
         }
+        if (!vaultLinks) return;
         if (node.type.spec.code || node.type.name.startsWith("math"))
           return false;
         if (
@@ -166,8 +167,9 @@ export function bindReading(
   const w: any = doc.defaultView;
   const view = w.wrappedJSObject._currentEditorInstance._editorCore.view;
   let clean = () => {};
+  const vaultLinks = files.configured();
   try {
-    clean = decorate(view, w, enabled);
+    clean = decorate(view, w, enabled, vaultLinks);
     if (enabled("callouts") && view.editable) {
       const clear = clean;
       const menu = bindCalloutMenu(doc, view, log);
@@ -179,7 +181,7 @@ export function bindReading(
   } catch (e) {
     log("decorations: " + e);
   }
-  if (!enabled("links") && !enabled("papers")) return clean;
+  if (!vaultLinks || (!enabled("links") && !enabled("papers"))) return clean;
   const popup = doc.createElement("div");
   popup.className = "olv-card";
   popup.setAttribute("role", "group");

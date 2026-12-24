@@ -348,7 +348,13 @@ export function bindInput(
     );
   }
   function wiki(p: Point) {
-    if (p.math || p.from !== p.to || !p.before.includes("[[")) return;
+    if (
+      !catalog.configured() ||
+      p.math ||
+      p.from !== p.to ||
+      !p.before.includes("[[")
+    )
+      return;
     if (
       p.schema.marks.link.isInSet(
         p.view.state.storedMarks || p.selection.$from.marks(),

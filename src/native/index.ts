@@ -2,7 +2,14 @@ import { citation } from "../core/locator";
 import { bindCalloutInput } from "./callout-input";
 import { bindReading } from "./reading";
 import { localize, msg } from "./locale";
-import { catalog, config, optionsKey, ExportPaused, safePath } from "./catalog";
+import {
+  catalog,
+  config,
+  optionsKey,
+  ExportPaused,
+  NoMatch,
+  safePath,
+} from "./catalog";
 import { matchingPrefs } from "./access";
 import { exporter, type Command, type NoteTarget } from "./export";
 import { bindStatus, type Status } from "./status";
@@ -195,6 +202,10 @@ export function mount(
               filename,
               target: sameVault() && !token.stale ? target : undefined,
               preview: sameVault() && !token.stale ? preview : undefined,
+              missing:
+                e instanceof NoMatch && sameVault() && !token.stale
+                  ? true
+                  : undefined,
             });
           }
         } finally {
@@ -334,6 +345,23 @@ export function mount(
               await run(parent, { open: target }, valid);
             });
           },
+          () => {
+            const sameVault = vaultGuard(parent);
+            if (
+              !sameVault() ||
+              win.closed ||
+              !enabled("export") ||
+              !status.get(parent.id)?.missing ||
+              views.get(editor)?.doc !== d ||
+              editor._iframe?.contentDocument !== d ||
+              editor.getCurrentInstance?.()?.instanceID !== instance ||
+              editor.item !== child ||
+              child.parentItem !== parent ||
+              child.deleted
+            )
+              return;
+            command(parent, "create", false);
+          },
         )
       : undefined;
     editors.set(instance, { id: child.id, system: false, owner: win });
@@ -348,14 +376,19 @@ export function mount(
       if (info) info.system = !!e.data.message.system;
     };
     d.defaultView!.addEventListener("message", track, true);
-    const unbindReading = ["links", "papers", "checkboxes", "callouts"].some(
-      enabled,
-    )
+    const vault = files.configured();
+    const unbindReading = (
+      vault
+        ? ["links", "papers", "checkboxes", "callouts"]
+        : ["checkboxes", "callouts"]
+    ).some(enabled)
       ? bindReading(d, files, enabled, log)
       : () => {};
-    const shortcuts = ["slash", "markdown", "latex", "links", "papers"].some(
-      enabled,
-    );
+    const shortcuts = (
+      vault
+        ? ["slash", "markdown", "latex", "links", "papers"]
+        : ["slash", "markdown", "latex"]
+    ).some(enabled);
     const unbind =
       shortcuts || enabled("checkboxes") || enabled("callouts")
         ? bindInput(d, files, enabled, () => suite, log, shortcuts)
@@ -523,18 +556,26 @@ export function mount(
   }
   win.addEventListener("message", initialized, true);
   const timer = win.setInterval(() => refresh(), 250);
-  function command(parent: any, action: Command) {
+  const creating = new Set<number>();
+  function command(parent: any, action: Command, notify = true) {
+    if (action === "create" && creating.has(parent.id)) return;
     const title = "Obsidian Live Note";
     const sameVault = vaultGuard(parent);
     const valid = () => sameVault() && !win.closed;
+    if (action === "create") creating.add(parent.id);
     void serial(async () => {
-      if (!valid()) return;
       try {
+        if (!valid()) return;
         const text = await run(parent, action, valid);
-        if (text && valid()) Zotero.alert(win, title, text);
+        if (text && valid()) {
+          if (action === "create" || action === "refresh") schedule(parent);
+          if (notify || !enabled("export")) Zotero.alert(win, title, text);
+        }
       } catch (error) {
         if (valid())
           Zotero.alert(win, title, String(error).replace(/^Error: /, ""));
+      } finally {
+        if (action === "create") creating.delete(parent.id);
       }
     });
   }

@@ -15,6 +15,7 @@ export type Status = {
   filename?: string;
   target?: NoteTarget;
   preview?: string;
+  missing?: boolean;
 };
 
 export function bindStatus(
@@ -23,6 +24,7 @@ export function bindStatus(
   recheck: () => void,
   copy: (text: string) => void,
   openNote?: (target: NoteTarget, visible: () => boolean) => Promise<void>,
+  createNote?: () => void,
 ) {
   const w = doc.defaultView!;
   const button = doc.createElement("button");
@@ -208,6 +210,13 @@ export function bindStatus(
         action("Copy proposed text", () => copy(preview));
       }
     }
+    if (open && value.kind === "paused" && value.missing && createNote)
+      action("Create Obsidian Note…", () => {
+        const snapshot = value;
+        if (!open || read() !== snapshot) return;
+        hide(true);
+        createNote();
+      });
     if (
       open &&
       (openFailed || value.kind === "paused" || value.kind === "failed")

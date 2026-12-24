@@ -30,7 +30,7 @@ Turning off **One-way export** cancels pending automatic exports. Turning it bac
 
 Export runs locally inside Zotero from your first Zotero Integration format using a compatible single-file Nunjucks template. Export itself needs no running Obsidian window and never calls Zotero Integration's import command. Clicking a link title or **Open in Obsidian** may launch Obsidian. Edits made to the Markdown file in Obsidian never sync back into Zotero.
 
-With **One-way export** on, a document icon sits beside **…** in the formatting toolbar (or in the left slot when narrow). Hover or focus it for status and matched filename. A check means **Verified**, an up arrow means **Exported**, dots mean a check or save is pending, a question mark means a vault is needed, an exclamation mark means **Paused**, and a cross means failure. Click it (or use toolbar arrow keys and Enter) for details and recovery actions, then press `Esc` to return. After a failure, fix the reported issue and choose **Recheck**.
+With **One-way export** on, a document icon sits beside **…** in the formatting toolbar (or in the left slot when narrow). Hover or focus it for status and matched filename. A check means **Verified**, an up arrow means **Exported**, dots mean a check or save is pending, a question mark means a vault is needed, an exclamation mark means **Paused**, and a cross means failure. Click it (or use toolbar arrow keys and Enter) for details and recovery actions, then press `Esc` to return. When paused with **No match**, the panel also offers **Create Obsidian Note…** (using the same confirmation dialog as the library menu) and refreshes status automatically after creation. After a failure, fix the reported issue and choose **Recheck**.
 
 When the panel shows **Open in Obsidian**, click the filename or the action below it to open the matched note. You can also hold `⌘` on macOS or `Ctrl` on Windows and Linux while clicking the toolbar icon. With the panel open, press `Tab` to focus the action and `Enter` to open the note. Zotero may ask you to confirm **Open Link** before switching apps. Opening a note checks the match again without changing the file or resuming a paused export. If the match has moved or become ambiguous, choose **Recheck** before trying again.
 
@@ -40,7 +40,7 @@ Select one regular item, child note, or child attachment in the library. Right-c
 | --- | --- | --- | --- |
 | Automatic export | Eligible native save | Matched file | Updates only the verified child-note section between the two named persist blocks. Never creates the Markdown note automatically, though it can copy missing images and write local backups. |
 | **Open in Obsidian** | Library item menu | Matched file | Opens the file in Obsidian via configured URI mode. Writes nothing. |
-| **Create Obsidian Note…** | Library item menu (Cancel default) | Unmatched item with citekey | Creates one new Markdown file after confirmation. Stops on existing match, collision, or unsafe path. |
+| **Create Obsidian Note…** | Library item menu or `No match` toolbar panel (Cancel default) | Unmatched item with citekey | Creates one new Markdown file after confirmation and refreshes export status. Stops on existing match, collision, or unsafe path. |
 | **Refresh Entire Note from Zotero…** | Library item menu (Cancel default) | Matched file with citekey | Replaces **everything outside named persist blocks**, including metadata and personal text outside blocks. Verifies a backup before replacement and preserves the contents of named blocks byte-for-byte. |
 
 ### Set up export
