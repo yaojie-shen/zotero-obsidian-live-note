@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.3
+
+- Open the verified Obsidian paper note directly from the note toolbar popover (or `⌘`/`Ctrl`-click the toolbar icon).
+- Add **Create Obsidian Note…** directly to the `Paused · No match` toolbar popover, and automatically recheck status after creating or refreshing a note.
+- Add a **Clear** button in Settings to disconnect the vault (including MarkDB inheritance) and disable all vault-linked features (wikilinks, vault search, Obsidian library menu actions, vault LaTeX snippets, and export) when using the editor standalone.
+- Match Zotero's native Settings layout, group editing preferences, validate MarkDB settings before switching vaults, and rename alternate checkboxes in settings and docs.
+
 ## 1.2.2
 
 - One-way export now starts off, including after upgrades from versions without vault-specific consent. Check the setup in Settings, then opt in for that vault. Manual commands remain available while automatic export is off.
