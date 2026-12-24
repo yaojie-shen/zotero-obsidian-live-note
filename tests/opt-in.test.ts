@@ -29,6 +29,7 @@ function fixture(prefs: Record<string, unknown> = {}) {
     Prefs: {
       get: (k: string) => values[k],
       set,
+      clear: vi.fn((key: string) => set(key, undefined)),
       registerObserver(k: string, f: () => void) {
         observers.set(k, f);
         return k;
@@ -385,53 +386,74 @@ test.each(["template", "first format", "replacement directory", "access loss"])(
   },
 );
 
+function openSettings(f: Setup, locale: string, active: boolean | null = true) {
+  const strings = readFileSync(
+    "addon/chrome/locale/" + locale + "/native.json",
+    "utf8",
+  );
+  const controls = new Map<string, any>();
+  const pane = readFileSync("addon/chrome/content/preferences.xhtml", "utf8");
+  for (const [, id, label] of pane.matchAll(
+    /id="(olv-[^"]+)"[^>]*?(?:label="([^"]*)")?\s*\/?>/g,
+  )) {
+    controls.set(id, {
+      label,
+      hasAttribute: (k: string) => k === "label" && !!label,
+      getAttribute: () => label,
+      setAttribute(k: string, val: string) {
+        Object.assign(this, { [k]: val });
+      },
+      addEventListener(k: string, fn: () => void) {
+        Object.assign(this, { [k]: fn });
+      },
+    });
+  }
+  const toggle = controls.get("olv-export"),
+    reason = controls.get("olv-export-status"),
+    retry = controls.get("olv-export-recheck");
+  const unload = vi.fn();
+  runInNewContext(
+    readFileSync("addon/chrome/content/preferences.js", "utf8") +
+      "\nObsidianLiveSettings.init()",
+    {
+      ChromeUtils: {
+        importESModule: () => ({
+          AddonManager: {
+            getAddonByID: async (id: string) =>
+              id === "daeda@mit.edu" && active !== null
+                ? { isActive: active }
+                : null,
+          },
+          FilePicker: class {
+            returnOK = 1;
+            init() {}
+            async show() {
+              return 0;
+            }
+          },
+        }),
+      },
+      document: {
+        querySelectorAll: () => controls.values(),
+        getElementById: (id: string) => controls.get(id),
+      },
+      window: { addEventListener: unload },
+      Zotero: {
+        ...f.z,
+        ObsidianLiveExport: f.gate,
+        File: { getContentsFromURL: () => strings },
+      },
+    },
+  );
+  return { controls, toggle, reason, retry, unload };
+}
 test.each(["en-US", "zh-CN"])(
   "Settings pane requires explicit consent and localizes recheck in %s",
   async (locale) => {
     const f = fixture();
-    const zh = locale === "zh-CN";
-    const strings = readFileSync(
-      "addon/chrome/locale/" + locale + "/native.json",
-      "utf8",
-    );
-    const controls = new Map<string, any>();
-    const pane = readFileSync("addon/chrome/content/preferences.xhtml", "utf8");
-    for (const [, id, label] of pane.matchAll(
-      /id="(olv-[^"]+)"[^>]*?(?:label="([^"]*)")?\s*\/?>/g,
-    )) {
-      controls.set(id, {
-        label,
-        hasAttribute: (k: string) => k === "label" && !!label,
-        getAttribute: () => label,
-        setAttribute(k: string, val: string) {
-          Object.assign(this, { [k]: val });
-        },
-        addEventListener(k: string, fn: () => void) {
-          Object.assign(this, { [k]: fn });
-        },
-      });
-    }
-    const toggle = controls.get("olv-export"),
-      reason = controls.get("olv-export-status"),
-      retry = controls.get("olv-export-recheck");
     delete f.disk["template.txt"];
-    const unload = vi.fn();
-    runInNewContext(
-      readFileSync("addon/chrome/content/preferences.js", "utf8") +
-        "\nObsidianLiveSettings.init()",
-      {
-        document: {
-          querySelectorAll: () => controls.values(),
-          getElementById: (id: string) => controls.get(id),
-        },
-        window: { addEventListener: unload },
-        Zotero: {
-          ...f.z,
-          ObsidianLiveExport: f.gate,
-          File: { getContentsFromURL: () => strings },
-        },
-      },
-    );
+    const zh = locale === "zh-CN";
+    const { controls, toggle, reason, retry, unload } = openSettings(f, locale);
     expect(toggle.disabled).toBe(true);
     expect(retry.label).toBe(zh ? "重新核对" : "Recheck");
     await vi.waitFor(() =>
@@ -534,3 +556,162 @@ test("a stale failed read cannot revoke a newer explicit opt-in", async () => {
   expect(() => old.revoke(Error("stale template"))).toThrow("stale template");
   expect(f.gate.active()).toBe(true);
 });
+
+const localDir = "obsidianlive.sourcedir",
+  markDir = "mdbc.sourcedir";
+function markDBFixture(prefs: Record<string, unknown> = {}) {
+  const f = fixture({ [localDir]: "/vault", [markDir]: "/other", ...prefs });
+  const stat = f.io.stat.getMockImplementation()!;
+  f.io.stat.mockImplementation(async (p) =>
+    p === "/other/.obsidian" || p === "/vault/.obsidian"
+      ? { ...(await stat(p)), type: "directory" }
+      : stat(p),
+  );
+  return f;
+}
+test.each(["en-US", "zh-CN"])(
+  "Use MarkDB preserves the approved vault on failure and follows a repaired source in %s",
+  async (locale) => {
+    const f = markDBFixture({ [markDir]: "" });
+    const { controls } = openSettings(f, locale);
+    await f.gate.recheck();
+    await f.gate.set(true);
+    const previous = f.values[binding];
+    const button = controls.get("olv-clear");
+    await button.command();
+    expect(f.values[localDir]).toBe("/vault");
+    expect(f.z.Prefs.clear).not.toHaveBeenCalled();
+    expect(f.values[binding]).toBe(previous);
+    expect(f.gate.active()).toBe(true);
+    const status = controls.get("olv-markdb-status");
+    expect(status.textContent).toMatch(
+      locale === "en-US" ? /choose.*MarkDB/i : /MarkDB.*选择/,
+    );
+    f.set(markDir, "/other/");
+    delete f.disk[configFile];
+    await button.command();
+    expect(f.values[localDir]).toBeUndefined();
+    expect(controls.get("olv-path").value).toBe("/other");
+    expect(f.gate.active()).toBe(false);
+    expect(f.values[flag]).toBe(false);
+    expect(status.textContent).toMatch(
+      locale === "en-US" ? /Using MarkDB/ : /已沿用/,
+    );
+    f.set(markDir, "/vault");
+    expect(controls.get("olv-path").value).toBe("/vault");
+    await f.gate.recheck();
+    expect(f.gate.active()).toBe(false);
+  },
+);
+test.each([
+  "disabled",
+  "uninstalled",
+  "MarkDB disabled by preference",
+  "empty",
+  "bad type",
+  "relative",
+  "parent",
+  "symlink",
+  "no access",
+  "not a directory",
+  "missing .obsidian",
+  "listing failed",
+  "invalid matching",
+])(
+  "Use MarkDB refuses %s without disturbing a local choice",
+  async (condition) => {
+    const f = markDBFixture();
+    if (condition === "MarkDB disabled by preference")
+      f.set("mdbc.enable", false);
+    if (condition === "empty") f.set(markDir, "  ");
+    if (condition === "bad type") f.set(markDir, true);
+    if (condition === "relative") f.set(markDir, "folder");
+    if (condition === "parent") f.set(markDir, "/tmp/../other");
+    if (condition === "symlink")
+      f.z.File.pathToFile = (p) => ({
+        ...f.file,
+        isSymlink: () => p === "/other/.obsidian",
+      });
+    if (condition === "no access")
+      f.z.File.pathToFile = (p) => ({
+        ...f.file,
+        isReadable: () => p !== "/other",
+      });
+    if (condition === "not a directory" || condition === "missing .obsidian") {
+      const stat = f.io.stat.getMockImplementation()!;
+      f.io.stat.mockImplementation(async (p) =>
+        p === (condition === "not a directory" ? "/other" : "/other/.obsidian")
+          ? { ...(await stat(p)), type: "regular" }
+          : stat(p),
+      );
+    }
+    if (condition === "listing failed")
+      f.io.getChildren.mockImplementation(async (p) => {
+        if (p === "/other") throw Error("denied");
+        return [];
+      });
+    if (condition === "invalid matching") f.set("mdbc.matchstrategy", "bad");
+    const { controls } = openSettings(
+      f,
+      "en-US",
+      condition === "uninstalled" ? null : condition !== "disabled",
+    );
+    await controls.get("olv-clear").command();
+    expect(f.values[localDir]).toBe("/vault");
+    expect(f.z.Prefs.clear).not.toHaveBeenCalled();
+    expect(controls.get("olv-markdb-status").textContent).toMatch(/MarkDB/);
+    expect(controls.get("olv-clear").disabled).toBe(false);
+  },
+);
+test("Use MarkDB allows a readable vault for links without requiring write access or a connector", async () => {
+  const f = markDBFixture();
+  delete f.disk[configFile];
+  f.file.isWritable = () => false;
+  const { controls } = openSettings(f, "en-US");
+  await controls.get("olv-clear").command();
+  expect(f.values[localDir]).toBeUndefined();
+  expect(controls.get("olv-path").value).toBe("/other");
+  expect(f.gate.active()).toBe(false);
+});
+test("Use MarkDB on the same vault retains consent and repeated clicks are harmless", async () => {
+  const f = markDBFixture({ [markDir]: "/vault/" });
+  const { controls } = openSettings(f, "en-US");
+  await f.gate.recheck();
+  await f.gate.set(true);
+  const previous = f.values[binding];
+  for (let i = 0; i < 2; i++) await controls.get("olv-clear").command();
+  expect(f.z.Prefs.clear).toHaveBeenCalledTimes(1);
+  expect(f.values[localDir]).toBeUndefined();
+  expect(f.values[binding]).toBe(previous);
+  expect(f.gate.active()).toBe(true);
+});
+test.each(["source", "local", "picker", "unload", "shutdown"])(
+  "Use MarkDB cannot commit a stale check after %s",
+  async (change) => {
+    const f = markDBFixture();
+    const { controls, unload } = openSettings(f, "en-US");
+    let release!: (v: string[]) => void;
+    f.io.getChildren.mockImplementation(async (p) =>
+      p === "/other"
+        ? new Promise((ok) => {
+            release = ok;
+          })
+        : [],
+    );
+    const pending = controls.get("olv-clear").command();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    expect(controls.get("olv-clear").disabled).toBe(true);
+    if (change === "source") {
+      f.set(markDir, "/new");
+      f.set(markDir, "/other");
+    }
+    if (change === "local") f.set(localDir, "/new");
+    if (change === "picker") await controls.get("olv-browse").command();
+    if (change === "unload") unload.mock.calls[0][1]();
+    if (change === "shutdown") f.gate.close();
+    release([]);
+    await pending;
+    expect(f.z.Prefs.clear).not.toHaveBeenCalled();
+    expect(f.values[localDir]).toBe(change === "local" ? "/new" : "/vault");
+  },
+);

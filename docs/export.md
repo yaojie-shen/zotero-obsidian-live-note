@@ -124,6 +124,8 @@ Opening or selecting an item can trigger a read-only export check. Keep personal
 <details>
 <summary>Config Editor and MarkDB matching options</summary>
 
+**Use MarkDB** checks that MarkDB-Connect is enabled, its folder is a readable vault containing `.obsidian`, and the effective matching rules are valid. If the check fails, your selected folder stays in place. After correcting the problem, click **Use MarkDB** again. Switching to a different vault turns off automatic export. Search and links can work without an export template.
+
 Configure MarkDB-Connect or set `extensions.zotero.obsidianlive.sourcedir` to an absolute vault path in Zotero's Config Editor. Each option checks `extensions.zotero.obsidianlive.` first, then `extensions.zotero.mdbc.`. With **Use MarkDB** active, changing the inherited directory reloads the vault index and LaTeX settings and cancels queued exports and manual commands for the old directory. A local directory override takes precedence. Manual commands scan the vault on each run.
 
 | Option | Behavior |

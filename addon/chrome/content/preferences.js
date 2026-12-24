@@ -20,16 +20,31 @@ var ObsidianLiveSettings = {
       }
     }
     const path = document.getElementById("olv-path");
+    const markDB = document.getElementById("olv-clear");
+    const feedback = document.getElementById("olv-markdb-status");
+    let selection = 0;
+    function report(text) {
+      feedback.textContent = strings[text] || text;
+      feedback.hidden = !text;
+    }
     const toggle = document.getElementById("olv-export");
     const status = document.getElementById("olv-export-status");
     const gate = Zotero.ObsidianLiveExport;
     const stop = gate.subscribe(({ root, checked, ready, reason }) => {
+      if (path.value !== root) report("");
       path.title = path.value = root;
       toggle.checked = checked;
       toggle.disabled = !checked && !ready;
       status.textContent = strings[reason] || reason;
     }, true);
-    window.addEventListener("unload", stop, { once: true });
+    window.addEventListener(
+      "unload",
+      () => {
+        selection++;
+        stop();
+      },
+      { once: true },
+    );
     toggle.addEventListener("command", () => gate.set(toggle.checked));
     document
       .getElementById("olv-export-recheck")
@@ -38,6 +53,9 @@ var ObsidianLiveSettings = {
     document
       .getElementById("olv-browse")
       .addEventListener("command", async () => {
+        const version = ++selection;
+        report("");
+        markDB.disabled = false;
         const { FilePicker } = ChromeUtils.importESModule(
           "chrome://zotero/content/modules/filePicker.mjs",
         );
@@ -47,12 +65,38 @@ var ObsidianLiveSettings = {
           strings["Choose an Obsidian vault"] || "Choose an Obsidian vault",
           picker.modeGetFolder,
         );
-        if ((await picker.show()) === picker.returnOK) {
+        if (
+          (await picker.show()) === picker.returnOK &&
+          version === selection
+        ) {
           Zotero.Prefs.set("obsidianlive.sourcedir", picker.file);
         }
       });
-    document.getElementById("olv-clear").addEventListener("command", () => {
-      Zotero.Prefs.clear("obsidianlive.sourcedir");
+    async function enabled() {
+      const { AddonManager } = ChromeUtils.importESModule(
+        "resource://gre/modules/AddonManager.sys.mjs",
+      );
+      return (
+        (await AddonManager.getAddonByID("daeda@mit.edu"))?.isActive === true
+      );
+    }
+    markDB.addEventListener("command", async () => {
+      if (markDB.disabled) return;
+      const version = ++selection;
+      const current = () => version === selection;
+      markDB.disabled = true;
+      report("Checking…");
+      try {
+        const message = await gate.useMarkDB(enabled, current);
+        if (current()) report(message);
+      } catch {
+        if (current())
+          report(
+            "Could not switch to MarkDB. Check your settings and try again.",
+          );
+      } finally {
+        if (current()) markDB.disabled = false;
+      }
     });
   },
 };

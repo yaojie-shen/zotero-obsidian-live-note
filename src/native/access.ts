@@ -1,5 +1,6 @@
 import { config } from "./catalog";
 import { msg } from "./locale";
+import { useMarkDB } from "./markdb";
 import { matching, readiness } from "./readiness";
 
 const flag = "obsidianlive.export",
@@ -19,7 +20,7 @@ export const matchingPrefs = [
 // One authority for every window, including the preferences pane. The old
 // boolean (even a saved true) carries no evidence of an approved target.
 export function exportAccess(...args: Parameters<typeof readiness>) {
-  const [z] = args;
+  const [z, io] = args;
   const prefs = z.Prefs;
   const listeners = new Set<(state: State) => void>();
   let revision = 0,
@@ -129,7 +130,11 @@ export function exportAccess(...args: Parameters<typeof readiness>) {
         off(e instanceof Error ? e.message : msg(changed));
     }
   }
+  // A masked MarkDB change can invalidate a pending switch even when
+  // the current vault and its approved export jobs are unaffected.
+  let sourceVersion = 0;
   function invalidate() {
+    sourceVersion++;
     const next = matching(z),
       dir = config(z).root;
     if (next === rules && dir === root) return;
@@ -163,6 +168,15 @@ export function exportAccess(...args: Parameters<typeof readiness>) {
       };
     },
     recheck: () => check(),
+    useMarkDB(enabled: () => Promise<boolean>, valid: () => boolean) {
+      const version = ++sourceVersion;
+      return useMarkDB(
+        z,
+        io,
+        enabled,
+        () => !closed && sourceVersion === version && valid(),
+      );
+    },
     async set(value: boolean) {
       if (closed) return;
       if (value !== true) off();

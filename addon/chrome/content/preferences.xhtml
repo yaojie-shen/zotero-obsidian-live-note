@@ -7,8 +7,9 @@
                   style="min-width: 0; margin-inline: 0; text-overflow: ellipsis; background-image: url('chrome://zotero/skin/16/universal/folder.svg'); -moz-context-properties: fill; fill: currentColor"/>
       <hbox class="preferences-button-group">
         <button id="olv-browse" label="Choose folder…"/>
-        <button id="olv-clear" label="Use MarkDB"/>
+        <button id="olv-clear" aria-describedby="olv-markdb-status" label="Use MarkDB"/>
       </hbox>
+      <description id="olv-markdb-status" aria-live="polite" hidden="true"/>
     </groupbox>
 
     <groupbox aria-labelledby="olv-notes-title">
