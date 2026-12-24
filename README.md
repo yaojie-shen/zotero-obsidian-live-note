@@ -38,7 +38,7 @@
     </tr>
     <tr>
       <td>
-        <strong>Enter formulas with LaTeX Suite shortcuts</strong>
+        <strong>Enter formulas with <a href="https://github.com/artisticat1/obsidian-latex-suite">LaTeX Suite</a> shortcuts</strong>
         <p>In the Zotero editor, type <kbd>mk</kbd> to start inline math, <kbd>x/</kbd> to make a fraction, then <kbd>255</kbd> for the denominator. Type the keys in order without spaces. Press <kbd>Tab</kbd> twice to return to text. This sequence uses the built-in shortcuts. You can also connect a vault to reuse supported LaTeX Suite snippets.</p>
         <a href="docs/editing.md#latex-suite-snippets">See the formula shortcuts</a>
       </td>
