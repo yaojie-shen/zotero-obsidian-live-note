@@ -186,3 +186,39 @@ test("automatic export defaults off and has no direct preference binding", () =>
   );
   expect(pane).toMatch(/<checkbox id="olv-export" disabled="true"/);
 });
+
+test("Settings uses Zotero's native sections and keeps every preference binding", () => {
+  const pane = readFileSync("addon/chrome/content/preferences.xhtml", "utf8");
+  const headings = [
+    ...pane.matchAll(
+      /<groupbox aria-labelledby="([^"]+)">\s*<label><html:h2 id="\1">([^<]+)<\/html:h2><\/label>/g,
+    ),
+  ];
+  expect(headings.map(([, , title]) => title)).toEqual([
+    "Obsidian Vault",
+    "Editing and Formatting",
+    "LaTeX Suite",
+    "Wikilinks",
+    "One-way export",
+  ]);
+  const controls = pane.match(/<checkbox\b[^>]+>/g) ?? [];
+  expect(controls).toHaveLength(13);
+  for (const control of controls) expect(control).toContain('native="true"');
+  const bound = [
+    ...pane.matchAll(/preference="extensions\.zotero\.obsidianlive\.(\w+)"/g),
+  ];
+  expect(bound.map(([, key]) => key).sort()).toEqual([
+    "brackets",
+    "callouts",
+    "checkboxes",
+    "fraction",
+    "latex",
+    "links",
+    "markdown",
+    "matrix",
+    "papers",
+    "preview",
+    "slash",
+    "style",
+  ]);
+});

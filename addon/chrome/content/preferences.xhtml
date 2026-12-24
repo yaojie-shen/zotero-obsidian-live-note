@@ -1,40 +1,55 @@
 <vbox xmlns:html="http://www.w3.org/1999/xhtml" id="olv-settings" onload="Zotero_Preferences.getScope('obsidian-live-settings').ObsidianLiveSettings.init()">
   <vbox class="main-section">
-    <html:h2>Obsidian Vault</html:h2>
-    <hbox align="center">
-      <html:input id="olv-path" readonly="readonly" placeholder="Not configured" style="flex:1;min-width:0"/>
-      <button id="olv-browse" label="Choose folder…"/>
-      <button id="olv-clear" label="Use MarkDB"/>
-    </hbox>
-    <groupbox>
-      <html:h2>Native child notes</html:h2>
-      <checkbox label="Obsidian typography" preference="extensions.zotero.obsidianlive.style"/>
-      <checkbox label="Minimal task markers" preference="extensions.zotero.obsidianlive.checkboxes"/>
-      <checkbox label="Obsidian callouts" preference="extensions.zotero.obsidianlive.callouts"/>
-      <checkbox label="Slash command menu" preference="extensions.zotero.obsidianlive.slash"/>
-      <checkbox label="Markdown shortcuts for headings, emphasis and highlights" preference="extensions.zotero.obsidianlive.markdown"/>
+    <groupbox aria-labelledby="olv-vault-title">
+      <label><html:h2 id="olv-vault-title">Obsidian Vault</html:h2></label>
+      <html:input id="olv-path" type="text" class="directory-path" readonly="readonly"
+                  aria-labelledby="olv-vault-title" placeholder="Not configured"
+                  style="min-width: 0; margin-inline: 0; text-overflow: ellipsis; background-image: url('chrome://zotero/skin/16/universal/folder.svg'); -moz-context-properties: fill; fill: currentColor"/>
+      <hbox class="preferences-button-group">
+        <button id="olv-browse" label="Choose folder…"/>
+        <button id="olv-clear" label="Use MarkDB"/>
+      </hbox>
     </groupbox>
-    <groupbox>
-      <html:h2>LaTeX Suite</html:h2>
-      <checkbox label="Enable snippets · mk inline, dm display, Tab to advance" preference="extensions.zotero.obsidianlive.latex"/>
-      <checkbox label="Automatic fractions" preference="extensions.zotero.obsidianlive.fraction"/>
-      <checkbox label="Matrix shortcuts" preference="extensions.zotero.obsidianlive.matrix"/>
-      <checkbox label="Bracket pairs" preference="extensions.zotero.obsidianlive.brackets"/>
-      <checkbox label="Preview math while typing" preference="extensions.zotero.obsidianlive.preview"/>
+
+    <groupbox aria-labelledby="olv-notes-title">
+      <label><html:h2 id="olv-notes-title">Editing and Formatting</html:h2></label>
+      <vbox>
+        <checkbox native="true" label="Obsidian typography" preference="extensions.zotero.obsidianlive.style"/>
+        <checkbox native="true" label="Minimal task markers" preference="extensions.zotero.obsidianlive.checkboxes"/>
+        <checkbox native="true" label="Obsidian callouts" preference="extensions.zotero.obsidianlive.callouts"/>
+        <checkbox native="true" label="Slash command menu" preference="extensions.zotero.obsidianlive.slash"/>
+        <checkbox native="true" label="Markdown shortcuts for headings, emphasis and highlights" preference="extensions.zotero.obsidianlive.markdown"/>
+      </vbox>
     </groupbox>
-    <groupbox>
-      <html:h2>Wikilinks</html:h2>
-      <checkbox label="[[ Search and display vault notes and aliases" preference="extensions.zotero.obsidianlive.links"/>
-      <checkbox label="[[@ Display paper links and search by citation key and frontmatter" preference="extensions.zotero.obsidianlive.papers"/>
+
+    <groupbox aria-labelledby="olv-latex-title">
+      <label><html:h2 id="olv-latex-title">LaTeX Suite</html:h2></label>
+      <checkbox native="true" label="Enable math snippets" aria-describedby="olv-latex-help" preference="extensions.zotero.obsidianlive.latex"/>
+      <vbox class="indented-pref">
+        <description id="olv-latex-help">Type mk for inline math or dm for display math. Press Tab to advance.</description>
+        <checkbox native="true" label="Automatic fractions" preference="extensions.zotero.obsidianlive.fraction"/>
+        <checkbox native="true" label="Matrix shortcuts" preference="extensions.zotero.obsidianlive.matrix"/>
+        <checkbox native="true" label="Bracket pairs" preference="extensions.zotero.obsidianlive.brackets"/>
+        <checkbox native="true" label="Preview math while typing" preference="extensions.zotero.obsidianlive.preview"/>
+      </vbox>
     </groupbox>
-    <groupbox>
-      <html:h2>One-way export</html:h2>
-      <checkbox id="olv-export" disabled="true" aria-describedby="olv-export-status" label="Update the matching import area when Zotero saves a note"/>
-      <hbox align="center">
-        <description id="olv-export-status" flex="1" aria-live="polite" style="min-width:0">Checking…</description>
+
+    <groupbox aria-labelledby="olv-links-title">
+      <label><html:h2 id="olv-links-title">Wikilinks</html:h2></label>
+      <vbox>
+        <checkbox native="true" label="Show [[ note links and search by filename or alias" preference="extensions.zotero.obsidianlive.links"/>
+        <checkbox native="true" label="Show [[@ paper links and search by citation key or frontmatter" preference="extensions.zotero.obsidianlive.papers"/>
+      </vbox>
+    </groupbox>
+
+    <groupbox aria-labelledby="olv-export-title">
+      <label><html:h2 id="olv-export-title">One-way export</html:h2></label>
+      <description id="olv-export-help">Only existing Markdown notes are updated. Edits to the import area pause export. Changes never sync back to Zotero. Backups are in the obsidian-live folder in your Zotero profile.</description>
+      <checkbox id="olv-export" disabled="true" native="true" aria-describedby="olv-export-help olv-export-status" label="Update the matching import area when Zotero saves a note"/>
+      <hbox class="preferences-button-group" align="center">
+        <description id="olv-export-status" aria-live="polite" style="min-width: 0">Checking…</description>
         <button id="olv-export-recheck" label="Recheck"/>
       </hbox>
     </groupbox>
-    <description>No automatic note creation or reverse sync. Edits in the import area pause export. Backups are in the obsidian-live folder in your Zotero profile.</description>
   </vbox>
 </vbox>
