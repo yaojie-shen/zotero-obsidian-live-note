@@ -1,6 +1,6 @@
 # Obsidian Live Note
 
-**Obsidian Live Note** brings Obsidian’s writing shortcuts and wikilinks to Zotero’s native Notes panel. Write beside the PDF. If you use Zotero Integration, you can also keep your paper note in Obsidian up to date as you write.
+**Obsidian Live Note** brings Obsidian-style typography, Markdown shortcuts, callouts, and wikilinks to Zotero’s native Notes panel. You can read and write without switching apps. If you use Zotero Integration, you can also keep your paper note in Obsidian up to date as you write.
 
 <p align="center">
   <a href="assets/reader-note.png"><img src="assets/reader-note.png" width="850" alt="A sample PDF shows a 28 × 28 handwritten digit and the values of nine highlighted pixels. Beside it, a Zotero note links to Image classification and asks why the model predicted 8."></a>
@@ -18,8 +18,8 @@
   <tbody>
     <tr>
       <td width="50%">
-        <strong>Write beside the PDF</strong>
-        <p>Why did the model read a handwritten 3 as an 8? Type <code>/question</code> to capture the question while the figure is in view.</p>
+        <strong>Write like you’re in Obsidian</strong>
+        <p>Stay in Zotero and use familiar shortcuts to create styled headings, highlights, and callouts. Type <code>/question</code> and press <kbd>Enter</kbd> to add a Question callout for “Why did the model read a handwritten 3 as an 8?”</p>
         <a href="#try-it-in-zotero">Try it without a vault</a>
       </td>
       <td width="50%" align="center">
