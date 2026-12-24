@@ -147,7 +147,7 @@ export function mount(
       filename: status.get(id)?.filename,
       text: save ? msg("Export pending…") : msg("Checking…"),
     });
-    void Zotero.Promise.delay(save ? 850 : 30).then(() => {
+    void Zotero.Promise.delay(save ? 2500 : 30).then(() => {
       if (!valid()) return;
       return serial(async () => {
         if (!valid()) return;

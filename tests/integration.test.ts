@@ -4160,7 +4160,7 @@ test.each(["before", "during"])(
     Object.assign(f.z, {
       Notifier: { registerObserver, unregisterObserver: vi.fn() },
       Promise: {
-        delay: (ms: number) => (ms === 850 ? debounce : Promise.resolve()),
+        delay: (ms: number) => (ms === 2500 ? debounce : Promise.resolve()),
       },
       debug: vi.fn(),
     });
@@ -4439,5 +4439,49 @@ test.each([
     }
     expect(f.z.Prompt.confirm).not.toHaveBeenCalled();
     untouched(f, before);
+  },
+);
+
+test.each(["save", "refresh"] as const)(
+  "iCloud Drive updates (%s) overwrite in place without temp files or move while keeping backups and checks",
+  async (action) => {
+    const icloud =
+      "/Users/example/Library/Mobile Documents/com~apple~CloudDocs/Vault";
+    const note = icloud + "/Box/item-paper.md";
+    const icloudConnector =
+      icloud + "/.obsidian/plugins/obsidian-zotero-desktop-connector/data.json";
+    const f = automaticFixture();
+    for (const [k, v] of [...f.disk]) {
+      if (k.startsWith("/v/")) {
+        f.disk.delete(k);
+        f.disk.set(icloud + k.slice(2), v);
+      }
+    }
+    const baseStat = f.io.stat;
+    f.io.stat = async (p: string) =>
+      p === icloud ? { type: "directory", lastModified: 1, size: 1 } : baseStat(p);
+    f.set("obsidianlive.sourcedir", icloud);
+    f.disk.set(icloudConnector, settings(format));
+    await f.run("create");
+    expect(f.disk.has(note)).toBe(true);
+    await f.gate.recheck();
+    await f.gate.set(true);
+    expect(f.gate.active()).toBe(true);
+    child(f, "<p>Updated in iCloud</p>");
+    vi.clearAllMocks();
+
+    const text = await f.run(action);
+    expect(text).toMatch(/Exported/);
+    expect(f.io.move).not.toHaveBeenCalled();
+    expect(f.io.writeUTF8).toHaveBeenCalledWith(
+      note,
+      expect.stringContaining("Updated in iCloud"),
+      { mode: "overwrite", flush: true },
+    );
+    expect([...f.disk.keys()].some((k) => k.includes(".zon-tmp-"))).toBe(
+      false,
+    );
+    expect(f.io.write).toHaveBeenCalledOnce();
+    expect(f.disk.get(note)).toContain("Updated in iCloud");
   },
 );

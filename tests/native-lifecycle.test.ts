@@ -102,7 +102,7 @@ async function editor(
     Notifier: { registerObserver: vi.fn(), unregisterObserver: vi.fn() },
     Promise: {
       delay: async (ms: number) => {
-        if (ms === 850) await debounce.promise;
+        if (ms === 2500) await debounce.promise;
       },
     },
     Items: { get: () => editor.item },

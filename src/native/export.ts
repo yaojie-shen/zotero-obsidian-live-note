@@ -126,7 +126,9 @@ export interface Disk extends CatalogIO {
   writeUTF8(
     path: string,
     text: string,
-    options: { mode: "create"; flush: true } | { tmpPath: string; flush: true },
+    options:
+      | { mode: "create" | "overwrite"; flush: true }
+      | { tmpPath: string; flush: true },
   ): Promise<unknown>;
   makeDirectory(
     path: string,
@@ -700,6 +702,7 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     }
     const original = initial && (await digest(initial));
     const backup = dir + "/" + key + "-" + original + ".md";
+    const inPlace = !create && /\/Library\/Mobile Documents\//.test(root);
     const temp = file + ".zon-tmp-" + win.crypto.randomUUID();
     const stagedHash = await digest(result);
     // Only destinations actually needed by this item matter. Check the
@@ -744,16 +747,18 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         )
           throw changed();
       }
-      const stagedFile = safePath(root, temp, catalog.symlink);
       const target = safePath(root, file, catalog.symlink);
       await checkFolders(io, target);
       await writable(target);
-      if (
-        commit
-          ? (await fileDigest(stagedFile)) !== stagedHash
-          : await io.exists(stagedFile)
-      )
-        throw changed();
+      if (!inPlace) {
+        const stagedFile = safePath(root, temp, catalog.symlink);
+        if (
+          commit
+            ? (await fileDigest(stagedFile)) !== stagedHash
+            : await io.exists(stagedFile)
+        )
+          throw changed();
+      }
       await verifySelection();
       await verifyState();
       const unchanged = await beforeWrite();
@@ -813,12 +818,14 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         });
         created.set(to, hash);
       }
-      await beforeWrite();
-      await io.writeUTF8(safePath(root, temp, catalog.symlink), result, {
-        mode: "create",
-        flush: true,
-      });
-      created.set(temp, stagedHash);
+      if (!inPlace) {
+        await beforeWrite();
+        await io.writeUTF8(safePath(root, temp, catalog.symlink), result, {
+          mode: "create",
+          flush: true,
+        });
+        created.set(temp, stagedHash);
+      }
       if (create && verified) {
         // Reserve an exclusive, flushed guard before publishing the note.
         // Keep it across failures until the new state is durable.
@@ -839,11 +846,20 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         if (unchanged()) break;
         await beforeWrite();
       }
-      await io.move(
-        safePath(root, temp, catalog.symlink),
-        safePath(root, file, catalog.symlink),
-        create ? { noOverwrite: true } : undefined,
-      );
+      // Update existing files in iCloud Drive in place to preserve inode and
+      // document ID and avoid iCloud conflict copies from temp-file renames.
+      if (inPlace) {
+        await io.writeUTF8(safePath(root, file, catalog.symlink), result, {
+          mode: "overwrite",
+          flush: true,
+        });
+      } else {
+        await io.move(
+          safePath(root, temp, catalog.symlink),
+          safePath(root, file, catalog.symlink),
+          create ? { noOverwrite: true } : undefined,
+        );
+      }
       moved = true;
       if (create) catalog.invalidateLinks();
       if (verified) {
