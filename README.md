@@ -67,12 +67,12 @@ With [one-way export](#send-reading-notes-to-obsidian) enabled, Live Note conver
   <a href="assets/export-workflow.svg">
     <picture>
       <source media="(max-width: 740px)" srcset="assets/export-workflow-mobile.svg">
-      <img src="assets/export-workflow.svg" width="850" alt="Zotero saves a question about a handwritten 3. The template puts the question and its Image classification link under Reading notes in @digit-classification.md. In Image classification.md, Pandoc Reference List displays links to two papers as [1] and [2] using IEEE style.">
+      <img src="assets/export-workflow.svg" width="850" alt="Zotero saves a question about a handwritten 3. The template puts the question and its Image classification link under Reading notes in @digit-classification.md. In Image classification.md, Source Code shows the two paper links. Reading View shows [1] and [2] with Pandoc Reference List and IEEE style.">
     </picture>
   </a>
 </p>
 
-Open `Image classification.md` in Obsidian. The exported `[[Image classification]]` link has added the paper to **Backlinks**. As you write, type `[[@digit-classification]]` to link back to the paper. With [Pandoc Reference List](https://github.com/community-archive/obsidian-pandoc-reference-list) configured, that same link can appear as `[1]` in your draft. [Set up numbered citations](#show-numbered-citations-in-obsidian)
+Open `Image classification.md` in Obsidian. The exported `[[Image classification]]` link has added the paper to **Backlinks**. As you write, type `[[@digit-classification]]` to link back to the paper. With [Pandoc Reference List](https://github.com/community-archive/obsidian-pandoc-reference-list) configured, that same link can appear as `[1]` in Reading View. [Set up numbered citations](#show-numbered-citations-in-obsidian)
 
 ## How the plugins work together
 
@@ -151,8 +151,8 @@ If export is **Paused**, [compare the changes](docs/export.md#automatic-export-a
 Name each paper note after its citation key, with an `@` prefix. For example, `@digit-classification.md` matches the bibliography key `digit-classification`.
 
 1. Set up [Pandoc Reference List](https://github.com/community-archive/obsidian-pandoc-reference-list) in Obsidian with your bibliography. Under **Citation style**, choose [IEEE](https://github.com/citation-style-language/styles/blob/master/ieee.csl) for bracketed numbers.
-2. Enable **Process citations in links** and **Render live preview inline citations**.
-3. In another note, cite your papers with `[[@digit-classification]]` and `[[@image-resizing]]`. Replace the example keys with your own. In Live Preview, the first two distinct papers appear as `[1]` and `[2]` in citation order. The Markdown keeps both links.
+2. Enable **Process citations in links** and **Render reading mode inline citations**.
+3. In another note, cite your papers with `[[@digit-classification]]` and `[[@image-resizing]]`. Replace the example keys with your own. Switch to **Reading View** to see `[1]` and `[2]` in citation order. The Markdown source keeps both links.
 
 To show the reading notes themselves, [embed the section](https://obsidian.md/help/embeds) with `![[@digit-classification#Reading notes]]`. The embed follows changes to the paper note.
 

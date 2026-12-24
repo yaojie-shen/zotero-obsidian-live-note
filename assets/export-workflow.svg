@@ -93,8 +93,8 @@
     <path class="line" stroke="#6947b6" d="M9 13a5 5 0 0 0 7 .3l4-4a5 5 0 0 0-7-7L10.5 5M13 9a5 5 0 0 0-7-.3l-4 4a5 5 0 0 0 7 7l2.5-2.7"/>
     <text x="33" y="18" class="head">Cite the paper in another note</text>
     <text x="343" y="18" class="code link">Image classification.md</text>
-    <text y="54" class="sub bold">What you type</text>
-    <text x="488" y="54" class="sub bold">Live Preview · Pandoc Reference List + IEEE</text>
+    <text y="54" class="sub bold">Source Code</text>
+    <text x="488" y="54" class="sub bold">Reading View<tspan class="sub" font-weight="400"> · Pandoc Reference List + IEEE</tspan></text>
     <text y="85" class="code">The model misread a 3 <tspan class="code link bold">[[@digit-classification]]</tspan>.</text>
     <text y="117" class="code">Resizing can blur gaps <tspan class="code link bold">[[@image-resizing]]</tspan>.</text>
     <use href="#arrow" x="425" y="80"/>

@@ -73,13 +73,13 @@
   <g transform="translate(20 603)">
     <path class="line" stroke="#6947b6" d="M9 13a5 5 0 0 0 7 .3l4-4a5 5 0 0 0-7-7L10.5 5M13 9a5 5 0 0 0-7-.3l-4 4a5 5 0 0 0 7 7l2.5-2.7"/>
     <text x="32" y="18" class="head">Cite the paper in another note</text>
-    <text y="48" class="sub bold">What you type in Image classification.md</text>
+    <text y="48" class="sub bold">Source Code<tspan class="sub" font-weight="400"> · Image classification.md</tspan></text>
     <text y="73" class="code">The model misread a 3</text>
     <text y="93" class="code"><tspan class="code link bold">[[@digit-classification]]</tspan>.</text>
     <text y="122" class="code">Resizing can blur gaps</text>
     <text y="142" class="code"><tspan class="code link bold">[[@image-resizing]]</tspan>.</text>
     <use href="#down" x="175" y="166"/>
-    <text y="199" class="sub bold">Live Preview · Pandoc Reference List + IEEE</text>
+    <text y="199" class="sub bold">Reading View<tspan class="sub" font-weight="400"> · Pandoc Reference List + IEEE</tspan></text>
     <text y="226">The model misread a 3 <tspan class="link bold">[1]</tspan>.</text>
     <text y="250">Resizing can blur gaps <tspan class="link bold">[2]</tspan>.</text>
   </g>
