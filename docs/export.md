@@ -59,12 +59,17 @@ Keep the template in a single Nunjucks file. The setup check rejects `include`, 
 
 For automatic export, use exactly two Nunjucks `persist` blocks with distinct names. The existing Markdown file must have the same names, capitalization and order as the rendered template. Keep both pairs of markers in the Markdown body, outside frontmatter and code examples. Existing names work without renaming.
 
-This example uses `summary` and `ideas`. Place the child-note loop and any required image embeds between the two blocks.
+The [export example](../README.md#take-notes-in-zotero-cite-papers-in-obsidian) uses `summary` and `ideas` to protect your outline and commentary. The template adds a **Reading notes** heading when the paper has child notes. Place the child-note loop and any required image embeds between the two blocks.
 
 ```jinja
 {% persist "summary" %}{% endpersist %}
 
-{% for child in notes %}{{ child.note }}{% endfor %}
+{% if notes.length %}
+## Reading notes
+{% for child in notes %}
+{{ child.note }}
+{% endfor %}
+{% endif %}
 {% for image in annotations %}![[{{ image.imageRelativePath }}]]{% endfor %}
 
 {% persist "ideas" %}{% endpersist %}
@@ -76,6 +81,8 @@ The matching Markdown file has this layout.
 %% begin summary %%
 Personal outline
 %% end summary %%
+
+## Reading notes
 
 Generated child notes
 

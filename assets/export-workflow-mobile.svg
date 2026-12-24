@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="880" viewBox="0 0 390 880" role="img" aria-labelledby="title desc">
+  <title id="title">From Zotero to a linked citation in Obsidian</title>
+  <desc id="desc">A saved question becomes Markdown under Reading notes in @digit-classification.md. In Image classification.md, Pandoc Reference List can display links to two papers as numbered citations.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; font-size: 16px; fill: #212631 }
+    .head { font-size: 19px; font-weight: 650; letter-spacing: -.3px }
+    .sub { font-size: 14px; fill: #535e70 }
+    .code { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 14px }
+    .link { fill: #6646b7 }
+    .blue { fill: #255b9f }
+    .amber { fill: #9a540d }
+    .bold { font-weight: 600 }
+    .small { font-size: 13px; font-weight: 600 }
+    .line { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8 }
+  </style>
+  <defs>
+    <g id="down" class="line" stroke="#577293"><path d="M0-10v20m-6-6 6 6 6-6"/></g>
+    <g id="lock" class="line" stroke="#687587">
+      <rect x="1" y="7" width="12" height="9" rx="2"/>
+      <path d="M3.5 7V4a3.5 3.5 0 0 1 7 0v3"/>
+    </g>
+  </defs>
+  <rect x=".5" y=".5" width="389" height="879" rx="14" fill="#fff" stroke="#d3dae4"/>
+  <path d="M16 164h158m42 0h158M16 355h158m42 0h158M1 585h388" stroke="#d3dae4"/>
+  <use href="#down" x="195" y="164"/>
+  <use href="#down" x="195" y="355"/>
+
+  <g transform="translate(20 19)">
+    <g class="line" stroke="#bf3638">
+      <rect x="2" y="1" width="18" height="21" rx="3"/>
+      <path d="M7 7h8l-8 9h8"/>
+    </g>
+    <text x="31" y="18" class="head">Zotero</text>
+    <text x="350" y="18" class="sub" text-anchor="end">Saved child note</text>
+    <text y="51" class="link" text-decoration="underline">Image classification</text>
+    <rect y="65" width="350" height="64" rx="7" fill="#fcf4e9"/>
+    <text x="13" y="90" class="amber bold">?  Why did it predict 8?</text>
+    <text x="13" y="115">The 3 has a gap on the left.</text>
+  </g>
+
+  <g transform="translate(20 184)">
+    <path class="line" stroke="#2961ad" d="m7 5-6 6 6 6M18 5l6 6-6 6M15 1l-5 20"/>
+    <text x="33" y="18" class="head">Your template</text>
+    <text x="350" y="18" class="sub" text-anchor="end">Zotero Integration</text>
+    <text y="45" class="sub">This excerpt puts each note under a heading.</text>
+    <rect y="57" width="350" height="98" rx="7" fill="#eef4ff"/>
+    <text x="14" y="79" class="code blue bold">## Reading notes</text>
+    <text x="14" y="100" class="code">{% for child in notes %}</text>
+    <text x="14" y="121" class="code blue bold">{{ child.note }}</text>
+    <text x="14" y="142" class="code">{% endfor %}</text>
+  </g>
+
+  <g transform="translate(20 375)">
+    <path class="line" stroke="#6947b6" d="M3 1h10l6 6v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1ZM13 1v6h6M6 12h9M6 16h6"/>
+    <text x="31" y="18" class="head">Obsidian</text>
+    <text x="350" y="18" class="code link bold" text-anchor="end">@digit-classification.md</text>
+    <use href="#lock" x="3" y="37"/>
+    <text x="27" y="51" class="sub">My outline</text>
+    <text x="348" y="51" text-anchor="end" class="sub small">Kept</text>
+    <rect y="63" width="350" height="103" rx="7" fill="#eef4ff"/>
+    <path d="M2 69v91" stroke="#3872ba" stroke-width="4" stroke-linecap="round"/>
+    <text x="14" y="84" class="code blue bold">## Reading notes</text>
+    <text x="338" y="84" text-anchor="end" class="small blue">Updated</text>
+    <text x="14" y="103" class="code link">[[Image classification]]</text>
+    <text x="14" y="122" class="code amber">&gt; [!question] Why did it predict 8?</text>
+    <text x="14" y="139" class="code">&gt;</text>
+    <text x="14" y="156" class="code">&gt; The 3 has a gap on the left.</text>
+    <use href="#lock" x="3" y="176"/>
+    <text x="27" y="190" class="sub">My ideas</text>
+    <text x="348" y="190" text-anchor="end" class="sub small">Kept</text>
+  </g>
+
+  <g transform="translate(20 603)">
+    <path class="line" stroke="#6947b6" d="M9 13a5 5 0 0 0 7 .3l4-4a5 5 0 0 0-7-7L10.5 5M13 9a5 5 0 0 0-7-.3l-4 4a5 5 0 0 0 7 7l2.5-2.7"/>
+    <text x="32" y="18" class="head">Cite the paper in another note</text>
+    <text y="48" class="sub bold">What you type in Image classification.md</text>
+    <text y="73" class="code">The model misread a 3</text>
+    <text y="93" class="code"><tspan class="code link bold">[[@digit-classification]]</tspan>.</text>
+    <text y="122" class="code">Resizing can blur gaps</text>
+    <text y="142" class="code"><tspan class="code link bold">[[@image-resizing]]</tspan>.</text>
+    <use href="#down" x="175" y="166"/>
+    <text y="199" class="sub bold">Live Preview · Pandoc Reference List + IEEE</text>
+    <text y="226">The model misread a 3 <tspan class="link bold">[1]</tspan>.</text>
+    <text y="250">Resizing can blur gaps <tspan class="link bold">[2]</tspan>.</text>
+  </g>
+</svg>

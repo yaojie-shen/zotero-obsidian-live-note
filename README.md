@@ -1,6 +1,6 @@
 # Obsidian Live Note
 
-**Obsidian Live Note** brings Obsidian-style typography, Markdown shortcuts, callouts, and wikilinks to Zotero’s native Notes panel. You can read and write without switching apps. If you use Zotero Integration, you can also keep your paper note in Obsidian up to date as you write.
+**Obsidian Live Note** brings Obsidian-style typography, Markdown shortcuts, callouts, and wikilinks to Zotero’s native Notes panel. Take notes as you read without switching apps. When you draft in Obsidian, link back to those notes and cite the papers you read.
 
 <p align="center">
   <a href="assets/reader-note.png"><img src="assets/reader-note.png" width="850" alt="A sample PDF shows a 28 × 28 handwritten digit and the values of nine highlighted pixels. Beside it, a Zotero note links to Image classification and asks why the model predicted 8."></a>
@@ -56,18 +56,23 @@
         <a href="assets/link-completion.png"><img src="assets/link-completion.png" width="410" alt="Vault search results for [[Ima with Image classification selected."></a>
       </td>
     </tr>
-    <tr>
-      <td>
-        <strong>Update your notes without reimporting the paper</strong>
-        <p>With a compatible <a href="https://github.com/community-archive/obsidian-zotero-integration">Zotero Integration</a> template, turn on one-way export. When you save a correction in Zotero, only the reading notes in the matching Markdown file change. Your outline and commentary stay in place.</p>
-        <a href="#send-reading-notes-to-obsidian">Set up one-way export</a>
-      </td>
-      <td align="center">
-        <a href="assets/export-status.png"><img src="assets/export-status.png" width="410" alt="The document icon in Zotero reports Exported for @digit-classification.md."></a>
-      </td>
-    </tr>
   </tbody>
 </table>
+
+### Take notes in Zotero, cite papers in Obsidian
+
+With [one-way export](#send-reading-notes-to-obsidian) enabled, Live Note converts your saved Zotero notes to Markdown. It uses your [Zotero Integration](https://github.com/community-archive/obsidian-zotero-integration) template to update the matching paper note in Obsidian. In the example below, Live Note updates only the **Reading notes** section of `@digit-classification.md`. Your outline and ideas stay in place.
+
+<p align="center">
+  <a href="assets/export-workflow.svg">
+    <picture>
+      <source media="(max-width: 740px)" srcset="assets/export-workflow-mobile.svg">
+      <img src="assets/export-workflow.svg" width="850" alt="Zotero saves a question about a handwritten 3. The template puts the question and its Image classification link under Reading notes in @digit-classification.md. In Image classification.md, Pandoc Reference List displays links to two papers as [1] and [2] using IEEE style.">
+    </picture>
+  </a>
+</p>
+
+Open `Image classification.md` in Obsidian. The exported `[[Image classification]]` link has added the paper to **Backlinks**. As you write, type `[[@digit-classification]]` to link back to the paper. With [Pandoc Reference List](https://github.com/community-archive/obsidian-pandoc-reference-list) configured, that same link can appear as `[1]` in your draft. [Set up numbered citations](#show-numbered-citations-in-obsidian)
 
 ## How the plugins work together
 
@@ -77,9 +82,10 @@ Live Note runs in **Zotero**, where you read and write. For the full workflow, u
 | --- | --- | --- |
 | Zotero Integration | Obsidian | Import a paper into your vault and define its Markdown template. Live Note uses the first export format configured there for one-way export. [Zotero Integration](https://github.com/community-archive/obsidian-zotero-integration) |
 | Better BibTeX | Zotero | Zotero Integration uses it for its import workflow. Live Note also accepts Zotero’s native citation key when matching a paper to its Markdown file. [Better BibTeX](https://retorque.re/zotero-better-bibtex/) |
+| Pandoc Reference List | Obsidian | Optional. Format paper links as inline citations and show the cited references in the sidebar. [Pandoc Reference List](https://github.com/community-archive/obsidian-pandoc-reference-list) |
 | MarkDB-Connect | Zotero | Optional. If you already use it to find your paper notes, turn on **Use MarkDB** in Live Note to reuse its vault and matching settings. [MarkDB-Connect](https://github.com/daeh/zotero-markdb-connect) |
 
-Point both plugins at the same vault and import one test paper with a compatible template. Follow the export setup steps to turn on automatic updates and verify the test paper before editing it. [Connect your vault](#link-the-paper-to-your-vault) · [Set up export](#send-reading-notes-to-obsidian)
+Point Live Note and Zotero Integration at the same vault and import one test paper with a compatible template. Follow the export setup steps to turn on automatic updates and verify the test paper before editing it. [Connect your vault](#link-the-paper-to-your-vault) · [Set up export](#send-reading-notes-to-obsidian)
 
 ## Install
 
@@ -139,6 +145,16 @@ Try an automatic update with your test paper.
 3. Add a sentence, wait for Zotero to save, and look for **Exported**. Open **Image classification** in Obsidian and check **Backlinks** for the paper note.
 
 If export is **Paused**, [compare the changes](docs/export.md#automatic-export-and-recovery) and choose **Recheck** from the document icon. Manual commands still work when automatic export is off.
+
+### Show numbered citations in Obsidian
+
+Name each paper note after its citation key, with an `@` prefix. For example, `@digit-classification.md` matches the bibliography key `digit-classification`.
+
+1. Set up [Pandoc Reference List](https://github.com/community-archive/obsidian-pandoc-reference-list) in Obsidian with your bibliography. Under **Citation style**, choose [IEEE](https://github.com/citation-style-language/styles/blob/master/ieee.csl) for bracketed numbers.
+2. Enable **Process citations in links** and **Render live preview inline citations**.
+3. In another note, cite your papers with `[[@digit-classification]]` and `[[@image-resizing]]`. Replace the example keys with your own. In Live Preview, the first two distinct papers appear as `[1]` and `[2]` in citation order. The Markdown keeps both links.
+
+To show the reading notes themselves, [embed the section](https://obsidian.md/help/embeds) with `![[@digit-classification#Reading notes]]`. The embed follows changes to the paper note.
 
 ## Limits
 
