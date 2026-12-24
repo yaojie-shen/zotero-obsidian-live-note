@@ -1,3 +1,4 @@
+import type { NoteTarget } from "./export";
 import { msg } from "./locale";
 
 const symbols = {
@@ -12,6 +13,7 @@ export type Status = {
   kind: keyof typeof symbols;
   text: string;
   filename?: string;
+  target?: NoteTarget;
   preview?: string;
 };
 
@@ -20,6 +22,7 @@ export function bindStatus(
   read: () => Status | undefined,
   recheck: () => void,
   copy: (text: string) => void,
+  openNote?: (target: NoteTarget, visible: () => boolean) => Promise<void>,
 ) {
   const w = doc.defaultView!;
   const button = doc.createElement("button");
@@ -45,6 +48,18 @@ export function bindStatus(
   let open = false,
     timer = 0;
   let previous: HTMLElement | null = null;
+  let attempt = 0,
+    opening = false,
+    openFailed = false;
+  function resetAction() {
+    attempt++;
+    opening = false;
+    openFailed = false;
+  }
+  const mac = /Mac/.test(w.navigator.platform);
+  const shortcut = mac
+    ? msg("⌘-click to open in Obsidian")
+    : msg("Ctrl-click to open in Obsidian");
 
   function position() {
     const box = button.getBoundingClientRect();
@@ -59,6 +74,7 @@ export function bindStatus(
     w.clearTimeout(timer);
     timer = 0;
     open = false;
+    resetAction();
     button.setAttribute("aria-expanded", "false");
     panel.remove();
     const target = previous;
@@ -72,6 +88,7 @@ export function bindStatus(
   }
   function action(label: string, run: () => void) {
     const el = doc.createElement("button");
+    el.type = "button";
     el.textContent = msg(label);
     el.onclick = run;
     panel.append(el);
@@ -80,6 +97,64 @@ export function bindStatus(
     return value.filename && !value.text.endsWith(value.filename)
       ? value.filename
       : "";
+  }
+  function canOpen() {
+    return (
+      openNote && value.target && value.filename && value.kind !== "pending"
+    );
+  }
+  async function launch() {
+    const snapshot = value;
+    if (
+      !openNote ||
+      !snapshot.target ||
+      !open ||
+      opening ||
+      read() !== snapshot
+    )
+      return;
+    const id = ++attempt;
+    const current = () =>
+      open &&
+      id === attempt &&
+      button.isConnected &&
+      panel.isConnected &&
+      read() === snapshot;
+    opening = true;
+    openFailed = false;
+    render();
+    try {
+      await openNote(snapshot.target, current);
+      if (current()) hide(true);
+    } catch {
+      if (!current()) return;
+      opening = false;
+      openFailed = true;
+      render();
+    }
+  }
+  function noteButton() {
+    const el = doc.createElement("button");
+    el.type = "button";
+    el.className = "olv-open-note";
+    el.disabled = opening;
+    const file = doc.createElement("span");
+    file.textContent = value.filename!;
+    const label = doc.createElement("span");
+    label.textContent = msg(opening ? "Opening…" : "Open in Obsidian");
+    const arrow = doc.createElementNS(svg, "svg");
+    arrow.setAttribute("viewBox", "0 0 16 16");
+    arrow.setAttribute("aria-hidden", "true");
+    const line = doc.createElementNS(svg, "path");
+    line.setAttribute("d", "M4 12 12 4M5 4h7v7");
+    arrow.append(line);
+    label.append(arrow);
+    el.append(file, label);
+    el.setAttribute("aria-label", label.textContent + " · " + file.textContent);
+    el.onclick = () => {
+      if (el.isConnected) void launch();
+    };
+    panel.append(el);
   }
   function render() {
     const focused = panel.contains(doc.activeElement);
@@ -91,15 +166,36 @@ export function bindStatus(
     title.textContent =
       "Obsidian · " + (open ? msg("One-way export") : value.text);
     panel.append(title);
-    if (open) {
+    const showNote = open && canOpen();
+    if (showNote && (value.kind === "verified" || value.kind === "exported")) {
+      const badge = doc.createElement("span");
+      badge.className = "olv-status-result";
+      badge.textContent = msg(
+        value.kind === "verified" ? "Verified" : "Exported",
+      );
+      if (!openFailed) title.append(badge);
+    } else if (open) {
       const state = doc.createElement("div");
       state.textContent = value.text;
       panel.append(state);
     }
-    if (extraFilename()) {
+    if (showNote) noteButton();
+    else if (extraFilename()) {
       const file = doc.createElement("div");
       file.textContent = extraFilename();
       panel.append(file);
+    }
+    if (!open && canOpen()) {
+      const hint = doc.createElement("div");
+      hint.textContent = shortcut;
+      panel.append(hint);
+    }
+    if (open && openFailed) {
+      const failure = doc.createElement("div");
+      failure.textContent = msg(
+        "Could not open the note. Recheck the match and try again.",
+      );
+      panel.append(failure);
     }
     if (open && (value.kind === "paused" || value.kind === "failed")) {
       const preview = value.preview;
@@ -111,8 +207,12 @@ export function bindStatus(
         panel.append(hint);
         action("Copy proposed text", () => copy(preview));
       }
-      action("Recheck", recheck);
     }
+    if (
+      open &&
+      (openFailed || value.kind === "paused" || value.kind === "failed")
+    )
+      action("Recheck", recheck);
     if (!panel.isConnected) doc.body.append(panel);
     position();
     if (focused) panel.focus({ preventScroll: true });
@@ -120,6 +220,7 @@ export function bindStatus(
   function paint() {
     const next = read() ?? fallback;
     if (value === next && button.dataset.state) return;
+    resetAction();
     value = next;
     button.dataset.state = value.kind;
     button.setAttribute(
@@ -200,8 +301,13 @@ export function bindStatus(
     if (!open) hide();
   };
   button.onmousedown = (e) => e.preventDefault();
-  button.onclick = () => {
-    if (open) return hide(true);
+  button.onclick = (event) => {
+    const direct = (mac ? event.metaKey : event.ctrlKey) && canOpen();
+    if (open) {
+      if (direct) void launch();
+      else hide(true);
+      return;
+    }
     w.clearTimeout(timer);
     const editor = (w as any).wrappedJSObject?._currentEditorInstance
       ?._editorCore;
@@ -212,6 +318,7 @@ export function bindStatus(
     button.setAttribute("aria-expanded", "true");
     render();
     panel.focus({ preventScroll: true });
+    if (direct) void launch();
   };
   function outside(e: Event) {
     const node = e.target as Node;

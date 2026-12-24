@@ -4,7 +4,7 @@ import { bindReading } from "./reading";
 import { localize, msg } from "./locale";
 import { catalog, config, optionsKey, ExportPaused, safePath } from "./catalog";
 import { matchingPrefs } from "./access";
-import { exporter, type Command } from "./export";
+import { exporter, type Command, type NoteTarget } from "./export";
 import { bindStatus, type Status } from "./status";
 import { bindInput } from "./input";
 import { fallback, snippets } from "./latex";
@@ -144,7 +144,9 @@ export function mount(
       if (!valid()) return;
       return serial(async () => {
         if (!valid()) return;
-        let preview: string | undefined, filename: string | undefined;
+        let preview: string | undefined,
+          filename: string | undefined,
+          target: NoteTarget | undefined;
         try {
           const current = () => valid() && sameVault() && !token.stale;
           if (
@@ -164,7 +166,10 @@ export function mount(
             save ? "save" : "check",
             current,
             (s) => (preview = s),
-            (name) => (filename = name),
+            (match) => {
+              target = match;
+              filename = match.path.split("/").pop();
+            },
           );
           if (!text)
             throw new ExportPaused(
@@ -177,6 +182,7 @@ export function mount(
                 : "verified",
               text,
               filename,
+              target,
             });
         } catch (e) {
           if (valid()) {
@@ -187,6 +193,7 @@ export function mount(
                 msg(failed ? "Export failed · " : "Paused · ") +
                 String(e).replace(/^Error: /, ""),
               filename,
+              target: sameVault() && !token.stale ? target : undefined,
               preview: sameVault() && !token.stale ? preview : undefined,
             });
           }
@@ -308,6 +315,25 @@ export function mount(
           () => status.get(parent.id),
           () => schedule(parent),
           (text) => Zotero.Utilities.Internal.copyTextToClipboard(text),
+          (target, visible) => {
+            const sameVault = vaultGuard(parent);
+            const valid = () =>
+              sameVault() &&
+              !win.closed &&
+              visible() &&
+              enabled("export") &&
+              status.get(parent.id)?.target === target &&
+              views.get(editor)?.doc === d &&
+              editor._iframe?.contentDocument === d &&
+              editor.getCurrentInstance?.()?.instanceID === instance &&
+              editor.item === child &&
+              child.parentItem === parent &&
+              !child.deleted;
+            return serial(async () => {
+              if (!valid()) return;
+              await run(parent, { open: target }, valid);
+            });
+          },
         )
       : undefined;
     editors.set(instance, { id: child.id, system: false, owner: win });

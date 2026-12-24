@@ -32,6 +32,8 @@ Export runs locally inside Zotero from your first Zotero Integration format usin
 
 With **One-way export** on, a document icon sits beside **…** in the formatting toolbar (or in the left slot when narrow). Hover or focus it for status and matched filename. A check means **Verified**, an up arrow means **Exported**, dots mean a check or save is pending, a question mark means a vault is needed, an exclamation mark means **Paused**, and a cross means failure. Click it (or use toolbar arrow keys and Enter) for details and recovery actions, then press `Esc` to return. After a failure, fix the reported issue and choose **Recheck**.
 
+When the panel shows **Open in Obsidian**, click the filename or the action below it to open the matched note. You can also hold `⌘` on macOS or `Ctrl` on Windows and Linux while clicking the toolbar icon. With the panel open, press `Tab` to focus the action and `Enter` to open the note. Zotero may ask you to confirm **Open Link** before switching apps. Opening a note checks the match again without changing the file or resuming a paused export. If the match has moved or become ambiguous, choose **Recheck** before trying again.
+
 Select one regular item, child note, or child attachment in the library. Right-click it and choose **Obsidian Live Note** for manual commands. All three act on the parent item and work regardless of **One-way export**.
 
 | Action | Trigger | Target | Scope and risk |

@@ -4373,3 +4373,71 @@ test("a recheck completed inside the final target read invalidates the captured 
   expect(f.disk.get(path)).toBe(original + "external");
   expect(f.io.move).not.toHaveBeenCalled();
 });
+
+test.each([
+  "open",
+  "renamed",
+  "same filename",
+  "gone",
+  "duplicate",
+  "stale editor",
+  "changed options",
+  "edited",
+  "late conflict",
+])(
+  "status navigation rechecks the exact matched file without writing (%s)",
+  async (change) => {
+    const f = fixture();
+    await f.run("create");
+    const run = exporter({
+      io: f.io,
+      z: f.z,
+      win: f.win,
+      catalog: catalog(f.z, f.io),
+      render,
+    });
+    const match = vi.fn();
+    await run(f.item, "check", () => true, undefined, match);
+    const [open] = match.mock.calls[0];
+    expect(open.path).toBe(path);
+    const original = f.disk.get(path)!;
+    if (change === "gone" || change === "renamed" || change === "same filename")
+      f.disk.delete(path);
+    if (change === "renamed") f.disk.set("/v/Box/tile-paper.md", original);
+    if (change === "duplicate" || change === "same filename")
+      f.disk.set("/v/Other/item-paper.md", original);
+    if (change === "changed options") {
+      const get = f.z.Prefs.get;
+      f.z.Prefs.get = (k) =>
+        k === "obsidianlive.obsidianvaultname" ? "Elsewhere" : get(k);
+    }
+    if (change === "edited")
+      f.disk.set(path, original.replace("Bold", "manual edit"));
+    let current = true;
+    const read = f.io.read;
+    f.io.read = async (p) => {
+      const bytes = await read(p);
+      if (p === path && change === "stale editor") current = false;
+      if (p === path && change === "late conflict")
+        return new TextEncoder().encode(
+          original.replace(f.item.key, "ZZZZ1234"),
+        );
+      return bytes;
+    };
+    f.disk.delete(connector);
+    vi.clearAllMocks();
+    const before = new Map(f.disk);
+    const result = run(f.item, { open }, () => current);
+    if (change === "open" || change === "edited") {
+      await result;
+      expect(f.z.launchURL).toHaveBeenCalledExactlyOnceWith(
+        "obsidian://open?path=" + encodeURIComponent(path),
+      );
+    } else {
+      await result.catch(() => {});
+      expect(f.z.launchURL).not.toHaveBeenCalled();
+    }
+    expect(f.z.Prompt.confirm).not.toHaveBeenCalled();
+    untouched(f, before);
+  },
+);

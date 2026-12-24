@@ -1544,3 +1544,101 @@ test("the focused editor identifies slash options and the type submenu only whil
   expect(dom.getAttribute("aria-controls")).toBe("host");
   expect(dom.getAttribute("aria-activedescendant")).toBe("host-option");
 });
+
+test.each(["verified", "exported", "paused", "failed"] as const)(
+  "the %s status opens one matched note only on explicit activation",
+  async (kind) => {
+    vi.useFakeTimers();
+    const { doc, find } = fixture();
+    const filename = "@long filename #1 中文.md";
+    const target = {
+      path: "/vault/notes/" + filename,
+      options: "opts",
+      identity: "library/ABC",
+    };
+    const state = {
+      kind,
+      text:
+        kind === "verified"
+          ? "Verified · " + filename
+          : kind === "exported"
+            ? "Exported · " + filename
+            : "Conflict",
+      filename,
+      target,
+    };
+    let finish!: () => void;
+    const launch = vi.fn(
+      () =>
+        new Promise<void>((ok) => {
+          finish = ok;
+        }),
+    );
+    const toolbar = bindStatus(doc, () => state, vi.fn(), vi.fn(), launch);
+    const b = find(".olv-status");
+    b.onmouseenter();
+    vi.advanceTimersByTime(270);
+    expect(find('[role="tooltip"] button')).toBeNull();
+    expect(launch).not.toHaveBeenCalled();
+    b.click();
+    const panel = find('[role="dialog"]');
+    const action = find(".olv-open-note");
+    expect(action.type).toBe("button");
+    expect(action.textContent).toContain("Open in Obsidian");
+    expect(action.textContent).toContain(filename);
+    expect(panel.textContent.split(filename)).toHaveLength(2);
+    expect(panel.textContent).not.toContain("/vault/");
+    expect(launch).not.toHaveBeenCalled();
+    action.click();
+    action.click();
+    expect(launch).toHaveBeenCalledOnce();
+    expect(launch).toHaveBeenCalledWith(target, expect.any(Function));
+    expect(find(".olv-open-note").disabled).toBe(true);
+    finish();
+    await Promise.resolve();
+    expect(find('[role="dialog"]')).toBeNull();
+    toolbar.clean();
+  },
+);
+test("the open shortcut guards stale UI, retains recovery actions and reports failed navigation inline", async () => {
+  const { w, doc, find } = fixture();
+  const target = { path: "/vault/n.md", options: "a", identity: "library/key" };
+  let state: Status = { kind: "pending", text: "Checking…", filename: "n.md" };
+  const recheck = vi.fn(),
+    copy = vi.fn();
+  const launch = vi.fn(async (_target: unknown, _current: () => boolean) => {
+    throw Error("private path");
+  });
+  const toolbar = bindStatus(doc, () => state, recheck, copy, launch);
+  const b = find(".olv-status");
+  b.click();
+  expect(find(".olv-open-note")).toBeNull();
+  state = { kind: "paused", text: "Paused · No match" };
+  toolbar.paint();
+  expect(find(".olv-open-note")).toBeNull();
+  b.click();
+  state = {
+    kind: "paused",
+    text: "Paused · Conflict",
+    filename: "n.md",
+    target,
+    preview: "copy me",
+  };
+  toolbar.paint();
+  b.onclick({ ctrlKey: true, metaKey: true });
+  expect(launch).toHaveBeenCalledOnce();
+  await Promise.resolve();
+  const panel = find('[role="dialog"]');
+  expect(panel.textContent).toMatch(/could not open/i);
+  expect(panel.textContent).not.toContain("private path");
+  expect(panel.textContent).toContain("Conflict");
+  expect(panel.textContent).toContain("Copy proposed text");
+  expect(panel.textContent).toContain("Recheck");
+  expect(recheck).not.toHaveBeenCalled();
+  const esc = new w.Event("keydown", { bubbles: true, cancelable: true });
+  Object.assign(esc, { key: "Escape" });
+  doc.dispatchEvent(esc);
+  expect(launch.mock.calls[0][1]()).toBe(false);
+  expect(find('[role="dialog"]')).toBeNull();
+  toolbar.clean();
+});

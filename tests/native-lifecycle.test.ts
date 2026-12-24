@@ -1,12 +1,21 @@
 import { createRequire } from "node:module";
 import { afterEach, expect, test, vi } from "vitest";
+import type { NoteTarget } from "../src/native/export";
 import { NoMatch } from "../src/native/catalog";
 import { mount } from "../src/native";
 import { bindStatus } from "../src/native/status";
 import { bindReading } from "../src/native/reading";
 
 const run = vi.hoisted(() =>
-  vi.fn(async (_item: unknown, _action: string, _valid: () => boolean) => ""),
+  vi.fn(
+    async (
+      _item: unknown,
+      _action: string | { open: NoteTarget },
+      _valid: () => boolean,
+      _preview?: (s: string) => void,
+      _matched?: (target: NoteTarget) => void,
+    ) => "",
+  ),
 );
 vi.mock("../src/native/export", () => ({ exporter: () => run }));
 // The lifecycle fixture has no formatting toolbar. Native UI tests cover its DOM.
@@ -294,6 +303,7 @@ async function editor(
     host,
     parent: editor.item.parentItem,
     note: editor.item,
+    instance,
     passive: (id: number) =>
       z.Notifier.registerObserver.mock.calls[0][0].notify(
         "modify",
@@ -1618,3 +1628,62 @@ test("off and back on during debounce cannot replay the original save", async ()
   for (const work of f.queue) await work();
   expect(run.mock.calls.map((c) => c[1])).toEqual(["check"]);
 });
+
+test.each([
+  "unchanged",
+  "closed",
+  "reused",
+  "switched back",
+  "off",
+  "detached",
+  "pending",
+])(
+  "queued status navigation is bound to the original editor and match (%s)",
+  async (change) => {
+    const f = await editor(true, true);
+    const target = {
+      path: "/vault/Notes/paper.md",
+      options: "test",
+      identity: "library/ABCD1234",
+    };
+    run.mockImplementationOnce(
+      async (_item, _action, _valid, _preview, matched) => {
+        matched?.(target);
+        return "Verified · paper.md";
+      },
+    );
+    f.setExport(true);
+    await new Promise((ok) => setTimeout(ok, 0));
+    await f.queue.shift()!();
+    const [, read, , , open] = vi.mocked(bindStatus).mock.calls.at(-1)!;
+    expect(read()).toMatchObject({ filename: "paper.md", target });
+    let visible = true;
+    await open!(target, () => visible);
+    const queued = f.queue.shift()!;
+    run.mockClear();
+    if (change === "closed") visible = false;
+    if (change === "reused") f.instance.instanceID = "different";
+    if (change === "switched back") {
+      f.setSource("/elsewhere", true);
+      f.setSource("/vault", true);
+    }
+    if (change === "off") f.setExport(false);
+    if (change === "pending") f.save();
+    if (change === "detached") {
+      f.host.detach();
+      detach = undefined;
+    }
+    await queued();
+    if (change === "unchanged") {
+      expect(run).toHaveBeenCalledExactlyOnceWith(
+        f.parent,
+        { open: target },
+        expect.any(Function),
+      );
+      const valid = run.mock.calls[0][2];
+      expect(valid()).toBe(true);
+      visible = false;
+      expect(valid()).toBe(false);
+    } else expect(run).not.toHaveBeenCalled();
+  },
+);

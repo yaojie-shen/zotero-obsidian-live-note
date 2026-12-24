@@ -153,6 +153,7 @@ type Inputs = {
   render: (s: string) => string;
 };
 export type Command = "open" | "create" | "refresh";
+export type NoteTarget = { path: string; options: string; identity: string };
 export function exporter({ z, io, win, catalog, render }: Inputs) {
   const memory = new Map<string, { base: Base; state?: string }>();
   // A legacy baseline knows only previously exported keys. Only a live
@@ -194,10 +195,10 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     );
   return async (
     parent: any,
-    action: "check" | "save" | Command,
+    action: "check" | "save" | Command | { open: NoteTarget },
     valid: () => boolean,
     preview?: (s: string) => void,
-    matched?: (filename: string) => void,
+    matched?: (target: NoteTarget) => void,
   ) => {
     const auto = action === "save" || action === "check";
     const access = z.ObsidianLiveExport;
@@ -250,7 +251,6 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
       if (create && e instanceof NoMatch) return undefined;
       return itemFailure(e);
     });
-    if (match) matched?.(match.path.split("/").pop()!);
     if (create && match)
       throw Error(msg("A matching note already exists. Use Open in Obsidian."));
     if (manual && (!cite || /[\\/:\x00-\x1f]/.test(cite)))
@@ -296,12 +296,16 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
     };
     await unique();
     if (!current()) return "";
-    if (action === "open" && match) {
-      await z.launchURL(
-        obsidianURI(c, safePath(root, match.path, catalog.symlink)),
-      );
-      return "";
-    }
+    // A toolbar action names the exact note shown when the user clicked.
+    // A fresh unique match elsewhere, even with the same basename, cannot
+    // silently redirect the click.
+    if (
+      typeof action === "object" &&
+      (match?.path !== action.open.path ||
+        options !== action.open.options ||
+        id !== action.open.identity)
+    )
+      throw changed();
     const initial = match
       ? await io.read(safePath(root, match.path, catalog.symlink))
       : undefined;
@@ -312,6 +316,14 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
         match!.fallback
     )
       throw new ExportPaused(msg("File or editor changed. Review and retry."));
+    if (!current()) return "";
+    if (match && (action === "open" || typeof action === "object")) {
+      await z.launchURL(
+        obsidianURI(c, safePath(root, match.path, catalog.symlink)),
+      );
+      return "";
+    }
+    if (match) matched?.({ path: match.path, options, identity: id });
     if (action === "refresh") {
       try {
         checkSync(text!);
