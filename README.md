@@ -59,7 +59,7 @@
     <tr>
       <td>
         <strong>Update your notes without reimporting the paper</strong>
-        <p>With a compatible Zotero Integration template, turn on one-way export. When you save a correction in Zotero, only the reading notes in the matching Markdown file change. Your outline and commentary stay in place.</p>
+        <p>With a compatible <a href="https://github.com/community-archive/obsidian-zotero-integration">Zotero Integration</a> template, turn on one-way export. When you save a correction in Zotero, only the reading notes in the matching Markdown file change. Your outline and commentary stay in place.</p>
         <a href="#send-reading-notes-to-obsidian">Set up one-way export</a>
       </td>
       <td align="center">
