@@ -94,13 +94,21 @@ function mock(group = false) {
     },
     3: { deleted: true },
     4: {
+      key: "PDF12345",
       isFileAttachment: () => true,
       isPDFAttachment: () => true,
       getFilePath: () => "/docs/A B.pdf",
       attachmentContentType: "application/pdf",
       getField: () => "Full text",
       getAnnotations: () => [
-        { key: "ANN12345", annotationType: "image" },
+        {
+          key: "ANN12345",
+          annotationType: "image",
+          annotationPosition: JSON.stringify({
+            pageIndex: 2,
+            rects: [[11.3, 22.2, 33, 44]],
+          }),
+        },
         { key: "NOTIMAGE", annotationType: "highlight" },
       ],
     },
@@ -241,7 +249,7 @@ test("configured template receives tagged notes and cached images", async () => 
     "zotero://select/library/items/AB123456",
     "%% begin reading_plan %%%% end reading_plan %%",
     "%% begin reflections %%\n\n%% end reflections %%",
-    "![[Pixels/paper/ANN12345.png]]",
+    "![[Pixels/paper/image-3-x11-y22.png]]",
   ])
     expect(text).toContain(part);
   expect(text).toMatch(importPattern);
@@ -660,8 +668,8 @@ test("manual and automatic updates retain a matched path across format changes",
   await run("create");
   const dest = "/v/Nest/Inside/tile-paper.md";
   expect(disk.get(dest)).toContain("Alternate");
-  expect(disk.get(dest)).toContain("![[Art/ANN12345.png]]");
-  expect(disk.get("/v/Art/ANN12345.png")).toBe("image");
+  expect(disk.get(dest)).toContain("![[Art/image-3-x11-y22.png]]");
+  expect(disk.get("/v/Art/image-3-x11-y22.png")).toBe("image");
   const changed = {
     templatePath: second.templatePath,
     imageOutputPathTemplate: "New/Color",
@@ -670,7 +678,7 @@ test("manual and automatic updates retain a matched path across format changes",
   fields.title = "Two";
   await run("refresh");
   expect(disk.get(dest)).toContain("Two");
-  expect(disk.get("/v/New/Color/ANN12345.png")).toBe("image");
+  expect(disk.get("/v/New/Color/image-3-x11-y22.png")).toBe("image");
   const original = disk
     .get(dest)!
     .replace("%% begin reflections %%", "%% begin reflections %%keep\r\n");
@@ -688,8 +696,8 @@ test("manual and automatic updates retain a matched path across format changes",
   fields.title = "Three";
   await expect(run("save")).resolves.toMatch(/Exported/);
   expect(disk.get(dest)).toContain("**Auto**");
-  expect(disk.get(dest)).toContain("![[More/ANN12345.png]]");
-  expect(disk.get("/v/More/ANN12345.png")).toBe("image");
+  expect(disk.get(dest)).toContain("![[More/image-3-x11-y22.png]]");
+  expect(disk.get("/v/More/image-3-x11-y22.png")).toBe("image");
   expect(disk.get(dest)).not.toContain("Three");
   expect(retained(disk.get(dest)!)).toEqual(retained(original));
   expect(disk.has("/v/Elsewhere.md")).toBe(false);
@@ -818,7 +826,7 @@ test.each(["template", "ancestor", "output", "symlink"] as const)(
         connector,
         settings({
           ...format,
-          outputPathTemplate: "Pixels/paper/ANN12345.png/one",
+          outputPathTemplate: "Pixels/paper/image-3-x11-y22.png/one",
         }),
       );
     if (kind === "symlink")
@@ -873,17 +881,20 @@ test("only the selected vault supplies the template, note and image destinations
   const before = new Map(f.disk);
   await f.run("create");
   expect(f.disk.get("/second/tile-paper.MD")).toMatch(/^Selected/);
-  expect(f.disk.get("/second/Paint pots/ANN12345.png")).toBe("image");
+  expect(f.disk.get("/second/Paint pots/image-3-x11-y22.png")).toBe("image");
   for (const [p, value] of before) expect(f.disk.get(p)).toBe(value);
   const [file, record] = state(f);
   expect(JSON.parse(record).children).toEqual(["NOTE", "TWO"]);
   expect(
     [...f.disk.keys()].filter((k) => !before.has(k) && k !== file),
-  ).toEqual(["/second/Paint pots/ANN12345.png", "/second/tile-paper.MD"]);
+  ).toEqual([
+    "/second/Paint pots/image-3-x11-y22.png",
+    "/second/tile-paper.MD",
+  ]);
 });
 
 const cache = "/cache/library/ANN12345.png";
-const image = "/v/Pixels/paper/ANN12345.png";
+const image = "/v/Pixels/paper/image-3-x11-y22.png";
 const embed = "![[{{a.imageRelativePath}}]]";
 const guard =
   '{% if not (n.tags | filterby("tag", "equals", "orange") | length) %}';
@@ -1161,11 +1172,272 @@ test.each([
   await expect(f.run(create ? "create" : "refresh")).rejects.toThrow();
   untouched(f, snapshot);
 });
-test("an already present nonempty image keeps its own reviewed bytes", async () => {
+test.each([
+  [undefined, 7, "image-8-x18-y25.png"],
+  ["", 7, "image-8-x18-y25.png"],
+  ["{{citekey}} - {{title}}", 7, "paper - Updated - Paper-8-x18-y25.png"],
+  ["shot", 0, "shot-undefined-x18-y25.png"],
+] as const)(
+  "Zotero Integration prefix %s on PDF page index %i",
+  async (prefix, pageIndex, expected) => {
+    const f = fixture();
+    f.disk.set(
+      connector,
+      settings(
+        { ...format, imageBaseNameTemplate: prefix },
+        { ...format, imageBaseNameTemplate: "wrong" },
+      ),
+    );
+    const current = {
+      key: "ANN12345",
+      annotationType: "image",
+      annotationPosition: "",
+      loadDataType(type: string) {
+        if (type === "annotationDeferred")
+          this.annotationPosition = JSON.stringify({
+            pageIndex,
+            rects: [[17.5, 25.49, 40, 60]],
+          });
+      },
+    };
+    Object.assign(f.children[4]!, { getAnnotations: () => [current] });
+    await f.run("create");
+    const name = "Pixels/paper/" + expected;
+    expect(f.disk.get(path)).toContain("![[" + name + "]]");
+    expect(f.disk.get("/v/" + name)).toBe("image");
+    // A second import by Zotero Integration copies the same source here.
+    f.disk.set("/v/" + name, "image");
+    child(f, html.replace("Bold", "Another edit"));
+    await f.run("save");
+    f.fields.title = "Updated: Paper";
+    await f.run("refresh");
+    expect(
+      [...f.disk.keys()].filter(
+        (p) => p.startsWith("/v/") && p.endsWith(".png"),
+      ),
+    ).toEqual(["/v/" + name]);
+    expect(f.io.copy).toHaveBeenCalledOnce();
+  },
+);
+
+test("image names use the PDF attachment and the latest first format on each operation", async () => {
+  const f = fixture();
+  const configure = (value: string) =>
+    f.disk.set(
+      connector,
+      settings({
+        ...format,
+        imageOutputPathTemplate: "Figures/{{path | replace('/docs/', '')}}",
+        imageBaseNameTemplate: value,
+      }),
+    );
+  configure("first");
+  await f.run("create");
+  expect(f.disk.get(path)).toContain(
+    "![[Figures/A B.pdf/first-3-x11-y22.png]]",
+  );
+  configure("second-{{citationKey}}");
+  await f.run("refresh");
+  expect(f.disk.get(path)).toContain(
+    "![[Figures/A B.pdf/second-paper-3-x11-y22.png]]",
+  );
+  configure("third");
+  child(f, html.replace("Bold", "Edited"));
+  await f.run("save");
+  expect(f.disk.get(path)).toContain(
+    "![[Figures/A B.pdf/third-3-x11-y22.png]]",
+  );
+});
+
+test("a PDF title in the configured image folder uses Zotero Integration filename cleanup", async () => {
+  const f = fixture();
+  f.disk.set(
+    connector,
+    settings({ ...format, imageOutputPathTemplate: "Figures/{{title}}/" }),
+  );
+  await f.run("create");
+  expect(f.disk.get(path)).toContain(
+    "![[Figures/Updated - Paper/image-3-x11-y22.png]]",
+  );
+});
+
+test("the proposed coordinate name never replaces a different existing image", async () => {
   const f = fixture();
   f.disk.set(image, "other");
+  const before = new Map(f.disk);
+  await expect(f.run("create")).rejects.toThrow(/image.*image-3-x11-y22/i);
+  untouched(f, before);
+});
+
+test("reuse the Zotero Integration image only after checking its source again at confirmation", async () => {
+  const f = fixture();
+  f.disk.set(image, "image");
+  f.z.Prompt.confirm.mockImplementationOnce(() => {
+    f.disk.set(cache, "other");
+    return 0;
+  });
+  await expect(f.run("create")).rejects.toThrow();
+  expect(f.disk.get(image)).toBe("image");
+  expect(f.disk.has(path)).toBe(false);
+  expect(f.io.copy).not.toHaveBeenCalled();
+});
+
+test.each([
+  "../unsafe",
+  "nested/name",
+  ".hidden",
+  "bad\\name",
+  "a#b",
+  "bad]]",
+  " ",
+  "{{unknown}}",
+  42,
+])("a bad image prefix %j blocks only included PDF images", async (prefix) => {
+  const f = fixture();
+  f.disk.set(connector, settings({ ...format, imageBaseNameTemplate: prefix }));
+  const before = new Map(f.disk);
+  await expect(f.run("create")).rejects.toThrow(/image base name/i);
+  untouched(f, before);
+  filtered(f, outer);
   await f.run("create");
-  expect(f.disk.get(image)).toBe("other");
+  expect(f.disk.get(path)).toContain("Visible");
+});
+
+test.each(["blank", "malformed", "wrong PDF", "moved", "prefix", "collision"])(
+  "reject %s annotation image metadata before publishing",
+  async (kind) => {
+    const f = fixture();
+    const position = { pageIndex: 2, rects: [[11.3, 22.2, 33, 44]] };
+    const first = {
+      key: "ANN12345",
+      annotationType: "image",
+      annotationPosition: JSON.stringify(position),
+    };
+    if (kind === "blank") first.annotationPosition = "";
+    if (kind === "malformed")
+      first.annotationPosition = '{"pageIndex":-1,"rects":[[1,3]]}';
+    if (kind === "wrong PDF")
+      Object.assign(f.children[4]!, { key: "PDF22222" });
+    const annotations = [first];
+    if (kind === "collision") {
+      annotations.push({ ...first, key: "ANN22222" });
+      child(f, html + html.replaceAll("ANN12345", "ANN22222"));
+    }
+    Object.assign(f.children[4]!, { getAnnotations: () => annotations });
+    f.z.Prompt.confirm.mockImplementationOnce(() => {
+      if (kind === "moved")
+        first.annotationPosition = JSON.stringify({
+          ...position,
+          pageIndex: 8,
+        });
+      if (kind === "prefix")
+        f.disk.set(
+          connector,
+          settings({ ...format, imageBaseNameTemplate: "new" }),
+        );
+      return 0;
+    });
+    await expect(f.run("create")).rejects.toThrow();
+    expect(f.disk.has(path)).toBe(false);
+    expect(f.io.copy).not.toHaveBeenCalled();
+    expect(f.io.makeDirectory).not.toHaveBeenCalled();
+  },
+);
+
+test("Zotero Integration linked citations use its configured prefix on check and save", async () => {
+  const f = prior();
+  f.disk.set(
+    connector,
+    settings({ ...format, imageBaseNameTemplate: "Figure-{{citekey}}" }),
+  );
+  const dest = "Pixels/paper/Figure-paper-8-x18-y25.png";
+  f.disk.delete("/v/" + f.legacy);
+  f.disk.set("/v/" + dest, "image");
+  const old = f.doc(f.body.replace(f.legacy, dest));
+  f.disk.set(path, old);
+  await expect(f.run("check")).resolves.toMatch(/Verified/);
+  child(f, f.native.replace("Chart", "Corrected"));
+  await f.run("save");
+  expect(f.disk.get(path)).toBe(old.replace("Chart", "Corrected"));
+  expect(f.io.copy).not.toHaveBeenCalled();
+});
+
+test("a stale embedded screenshot cannot substitute for a missing PDF cache", async () => {
+  const f = prior();
+  f.disk.delete(path);
+  f.disk.delete(cache);
+  f.image.annotationPosition = JSON.stringify({
+    pageIndex: 7,
+    rects: [[42, 50, 60, 70]],
+  });
+  const before = new Map(f.disk);
+  await expect(f.run("create")).rejects.toThrow(/Missing image/);
+  untouched(f, before);
+});
+
+test("a missing live PDF annotation cannot silently become a standalone attachment", async () => {
+  const f = prior();
+  f.disk.delete(path);
+  Object.assign(f.children[4]!, { getAnnotations: () => [] });
+  f.disk.set("/v/" + template, source);
+  const before = new Map(f.disk);
+  await expect(f.run("create")).rejects.toThrow(/annotation/i);
+  untouched(f, before);
+});
+
+test("the template receives the same image filename, extension and path used for copying", async () => {
+  const f = fixture();
+  f.z.Annotations.getCacheImagePath = () => "/cache/library/ANN12345.jpg";
+  f.disk.set("/cache/library/ANN12345.jpg", "photo");
+  f.disk.set(
+    "/v/" + template,
+    source.replace(
+      embed,
+      "{{a.imageBaseName}} ({{a.imageExtension}}) " + embed,
+    ),
+  );
+  await f.run("create");
+  expect(f.disk.get(path)).toContain(
+    "image-3-x11-y22.jpg (jpg) ![[Pixels/paper/image-3-x11-y22.jpg]]",
+  );
+  expect(f.disk.get("/v/Pixels/paper/image-3-x11-y22.jpg")).toBe("photo");
+});
+
+test("standalone pasted images keep attachment names without consulting the PDF prefix", async () => {
+  const f = fixture();
+  embedded(f);
+  child(f, '<p>Photo</p><img data-attachment-key="FILE0002">');
+  f.disk.set(
+    connector,
+    settings({ ...format, imageBaseNameTemplate: "../unsafe" }),
+  );
+  await f.run("create");
+  expect(f.disk.get(path)).toContain("![[Pixels/paper/FILE0002.png]]");
+  expect(f.disk.get("/v/Pixels/paper/FILE0002.png")).toBe("second");
+});
+
+test("an older Live Note key in a personal block cannot change new image destinations", async () => {
+  const f = fixture();
+  child(f, "<p>Reading</p>");
+  await f.run("create");
+  const old = "![[Pixels/paper/ANN12345.png]]";
+  f.disk.set("/v/Pixels/paper/ANN12345.png", "different");
+  f.disk.set(
+    path,
+    f.disk.get(path)!.replace("%% begin reflections %%", "$&" + old),
+  );
+  child(f, html);
+  await f.run("save");
+  expect(f.disk.get(path)).toContain("![[Pixels/paper/image-3-x11-y22.png]]");
+  expect(retained(f.disk.get(path)!).get("reflections")).toContain(old);
+  expect(f.disk.get("/v/Pixels/paper/ANN12345.png")).toBe("different");
+});
+
+test("an existing matching image is reused without copying", async () => {
+  const f = fixture();
+  f.disk.set(image, "image");
+  await f.run("create");
+  expect(f.disk.get(image)).toBe("image");
   expect(f.io.copy).not.toHaveBeenCalled();
 });
 test.each(["copied", "reused", "empty", "source", "parent", "note"])(
@@ -1206,7 +1478,7 @@ test("significant outer spaces in configured destinations are never redirected",
         p.endsWith("item-paper.md") ||
         (p.startsWith("/v/") && p.endsWith(".png")),
     ),
-  ).toEqual(["/v/ Art/ANN12345.png", "/v/ item-paper.md"]);
+  ).toEqual(["/v/ Art/image-3-x11-y22.png", "/v/ item-paper.md"]);
   expect(f.io.makeDirectory).not.toHaveBeenCalledWith(
     "/v/Art",
     expect.anything(),
@@ -1691,7 +1963,7 @@ test.each([false, true])(
         path,
         f.disk
           .get(path)!
-          .replace("%% begin custom %%", "$&![[Pixels/paper/ANN12345.png]]"),
+          .replace("%% begin custom %%", "$&![[Pixels/paper/image-3-x11-y22.png]]"),
       );
     child(f, html);
     vi.clearAllMocks();

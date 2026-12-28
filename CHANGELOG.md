@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.4
+
+- Match Zotero Integration’s image folder, base name and PDF coordinates for new annotation images. Reuse identical files, preserve existing Live Note links and pause on conflicting images.
+
 ## 1.2.3
 
 - Open the verified Obsidian paper note directly from the note toolbar popover (or `⌘`/`Ctrl`-click the toolbar icon).

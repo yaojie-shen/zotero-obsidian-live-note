@@ -98,7 +98,9 @@ test("cold Zotero items use mapped fields, async paths and annotation IDs", asyn
   });
   expect(annotations).toHaveBeenCalledWith(false, true);
   expect(z.Items.getAsync).toHaveBeenCalledWith([3, 4]);
-  expect(images).toEqual([{ id: "PNG", cache: "/cache/library/PNG.png" }]);
+  expect(images).toMatchObject([
+    { id: "PNG", cache: "/cache/library/PNG.png", attachment: 0 },
+  ]);
 });
 test.each([
   ["2021-10-00 October 2021", "2021-10"],

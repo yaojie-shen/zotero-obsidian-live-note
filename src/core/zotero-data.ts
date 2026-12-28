@@ -51,7 +51,19 @@ async function readNotes(
     })),
   );
 }
-export type Image = { type: "image"; id: string; imageRelativePath: string };
+export function imageReference(id: string, imageRelativePath: string) {
+  const imageBaseName = imageRelativePath.slice(
+    imageRelativePath.lastIndexOf("/") + 1,
+  );
+  return {
+    id,
+    type: "image" as const,
+    imageRelativePath,
+    imageBaseName,
+    imageExtension: imageBaseName.slice(imageBaseName.lastIndexOf(".") + 1),
+  };
+}
+export type Image = ReturnType<typeof imageReference>;
 export async function context(item: any, z: any, convert: Convert) {
   await loadItem(
     item,
@@ -135,6 +147,14 @@ export async function context(item: any, z: any, convert: Convert) {
           images.push({
             id: a.key as string,
             cache: z.Annotations.getCacheImagePath(a) as string,
+            pdf: file.key as string,
+            attachment: attachments.length - 1,
+            // Filtered-out notes shouldn't require deferred PDF geometry.
+            async position(): Promise<string> {
+              if (!a._loaded?.annotationDeferred && a.loadDataType)
+                await a.loadDataType("annotationDeferred");
+              return a.annotationPosition;
+            },
           });
       }
     }

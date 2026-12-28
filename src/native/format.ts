@@ -11,6 +11,7 @@ export type Format = {
   templatePath?: unknown;
   outputPathTemplate?: unknown;
   imageOutputPathTemplate?: unknown;
+  imageBaseNameTemplate?: unknown;
 };
 
 function required(value: unknown): string {
@@ -84,6 +85,68 @@ export async function readFormat(io: PathIO, path: Path) {
   };
 }
 
+// Zotero Integration cleans the directory and the final filename stem
+// separately, preserving the extension. Never normalize path traversal.
+function imagePart(value: string) {
+  return value
+    .replace(/\s*[*?]+\s*/g, " ")
+    .trim()
+    .replace(/\s*[:"<>|]+\s*/g, " - ")
+    .trim();
+}
+
+function imageStem(value: string) {
+  const dot = value.lastIndexOf(".");
+  return dot > 0
+    ? imagePart(value.slice(0, dot)) + value.slice(dot)
+    : imagePart(value);
+}
+
+export function imageBaseName(
+  format: Format,
+  data: unknown,
+  render: (json: string) => string,
+) {
+  const source = format.imageBaseNameTemplate;
+  if (source == null || source === "") return "image";
+  try {
+    const raw = required(
+      render(JSON.stringify({ source: required(source), data, strict: true })),
+    );
+    const name = required(imageStem(raw));
+    if (/^[.]|[\\/:\[\]#|]|\{\{|\{%|\{#|\}\}|%\}|#\}/.test(name)) throw Error();
+    return name;
+  } catch {
+    throw Error(
+      msg(
+        "Check Image Base Name in Zotero Integration. Use a filename prefix without folders.",
+      ),
+    );
+  }
+}
+
+export function annotationName(prefix: string, raw: string, extension: string) {
+  try {
+    const { pageIndex, rects } = JSON.parse(raw);
+    if (
+      !Number.isSafeInteger(pageIndex) ||
+      pageIndex < 0 ||
+      !Number.isSafeInteger(pageIndex + 1) ||
+      !Array.isArray(rects) ||
+      !Array.isArray(rects[0])
+    )
+      throw Error();
+    const [x, y] = rects[0];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error();
+    // Zotero Integration 3.2.1 assigns page only for a truthy pageIndex.
+    // Its first-page filename literally contains "undefined".
+    const page = pageIndex === 0 ? "undefined" : pageIndex + 1;
+    return `${prefix}-${page}-x${Math.round(x)}-y${Math.round(y)}.${extension}`;
+  } catch {
+    throw Error(msg("Check the image annotation position in the Zotero PDF."));
+  }
+}
+
 // Validate both the rendered relative path and any existing ancestors.
 // A file where a directory is needed must stop the entire export before
 // even the first directory or backup is created.
@@ -103,15 +166,25 @@ export async function destination(
     const result = required(
       render(JSON.stringify({ source, data, strict: true })),
     );
-    const relative = images ? result.replace(/\/$/, "") : result;
+    let relative = images ? result.replace(/\/$/, "") : result;
     if (
       relative
         .split("/")
         .some((part) => !part.trim() || part.trim().startsWith(".")) ||
-      (images && /[\[\]#|]/.test(relative)) ||
+      (images && /[\[\]#]|^[A-Za-z]:\//.test(relative)) ||
       /\{\{|\{%|\{#|\}\}|%\}|#\}/.test(relative)
     )
       throw Error();
+    if (images) {
+      const split = relative.lastIndexOf("/");
+      const dir = relative.slice(0, split + 1);
+      const name = relative.slice(split + 1);
+      // A directory with intentional outer spaces must not be redirected.
+      if (relative.trim() === relative) {
+        relative = imagePart(dir) + imageStem(name);
+        if (relative.endsWith("/") || /[|]/.test(relative)) throw Error();
+      }
+    }
     const target =
       images || /\.md$/i.test(relative) ? relative : relative + ".md";
     // Check traversal and symlinks on the actual path before any IO.

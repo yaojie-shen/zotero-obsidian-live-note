@@ -1,12 +1,19 @@
 import { previousImport, unverifiedImport } from "./legacy";
 import { localLink, nativeLink, wikiText } from "./links";
 import { msg } from "./locale";
-import { checkFolders, destination, readFormat, type Format } from "./format";
+import {
+  annotationName,
+  imageBaseName,
+  checkFolders,
+  destination,
+  readFormat,
+  type Format,
+} from "./format";
 import { fullNote } from "../core/integration";
 import { citation, obsidianURI } from "../core/locator";
 import { toMarkdown } from "../core/markdown";
 import { retained, checkSync, persistPattern } from "../core/persist";
-import { context, loadItem } from "../core/zotero-data";
+import { context, imageReference, loadItem } from "../core/zotero-data";
 import {
   type CatalogIO,
   type Reference,
@@ -147,7 +154,7 @@ export interface Disk extends CatalogIO {
   ): Promise<void>;
   remove(path: string, options?: { ignoreAbsent: true }): Promise<void>;
 }
-type ImagePlan = { from?: string; hash: string };
+type ImagePlan = { from?: string; reusedSource?: string; hash: string };
 type Inputs = {
   z: any;
   io: Disk;
@@ -738,7 +745,9 @@ export function exporter({ z, io, win, catalog, render }: Inputs) {
             (await fileDigest(backup)) !== original))
       )
         throw Error(msg("Backup verification failed."));
-      for (const [to, { from, hash }] of targets) {
+      for (const [to, { from, reusedSource, hash }] of targets) {
+        if (reusedSource && (await fileDigest(reusedSource)) !== hash)
+          throw changed();
         const target = safePath(root, to, catalog.symlink);
         if (from) {
           await checkFolders(io, target);
@@ -1069,20 +1078,46 @@ async function prepareImport({
   };
   const selected = new Set(trace("select", selectionInput).ids);
   data.notes = all.filter((n) => selected.has(n.id));
+  const positions = new Map<string, string>();
+  const coordinatePaths = new Map<string, string>();
   const included = images.filter(({ child }) => selected.has(child.id));
   if (included.length) {
     if (!cite || /[\\/:\[\]#|\x00-\x1f]/.test(cite))
       throw Error(msg("A valid citation key is required."));
-    const folder = await destination("images", fmt, data, render, path, io);
+    const destinations = new Map<string, string>();
+    const folders = new Map<number, { folder: string; prefix: string }>();
+    const conflict = (relative: string) =>
+      new ExportPaused(
+        msg(
+          "Different images share this filename. Check the PDF and vault image · ",
+        ) + relative,
+      );
+    // Only a previous generated embed can opt an old note into keeping a
+    // key-based filename. Never follow a path supplied by Markdown.
+    let oldBody = "";
+    if (previous && checkedBlocks(previous).size === 2)
+      oldBody = region(previous).body;
+
     for (const { img, child } of included) {
       const ann = img.getAttribute("data-annotation");
       const a = ann ? JSON.parse(decodeURIComponent(ann)) : null;
       const attached = img.getAttribute("data-attachment-key");
       const annotation = input.images.find((im) => im.id === a?.annotationKey);
+      if (ann && !annotation)
+        throw Error(
+          msg("Restore the missing image attachment or annotation in Zotero."),
+        );
+      if (
+        annotation &&
+        (!/\/items\/[A-Z0-9]{8}$/.test(a.attachmentURI) ||
+          !a.attachmentURI.endsWith("/items/" + annotation.pdf))
+      )
+        throw Error(msg("Incomplete annotation link."));
+      // A saved child can contain an older crop of a moved annotation.
+      // Use its attachment only for images pasted directly into the note.
       let from = annotation?.cache,
-        name = annotation?.id,
-        ext = "png";
-      if (attached) {
+        name = annotation?.id;
+      if (!annotation && attached) {
         const attachment = await z.Items.getByLibraryAndKeyAsync(
           parent.libraryID,
           attached,
@@ -1092,44 +1127,71 @@ async function prepareImport({
           !attachment.deleted &&
           attachment.isFileAttachment()
         ) {
-          const src = await attachment.getFilePathAsync();
-          if (src && (!from || !(await io.exists(from)))) {
-            from = src;
-            name = name || attached;
-            ext = /\.(png|jpe?g|gif|webp|avif)$/i.exec(src)?.[1] || "";
-          }
+          from = await attachment.getFilePathAsync();
+          name = attached;
         }
       }
-      if (!name || !ext || !/^[A-Z0-9]{8}$/.test(name))
+      const ext = from && /\.(png|jpe?g|gif|webp|avif)$/i.exec(from)?.[1];
+      if (!from || !name || !ext || !/^[A-Z0-9]{8}$/.test(name))
         throw Error(
           msg("Restore the missing image attachment or annotation in Zotero."),
         );
-      const relative = folder + "/" + name + "." + ext;
+      const index = annotation?.attachment ?? -1;
+      let layout = folders.get(index);
+      if (!layout) {
+        const fields = {
+          ...data.attachments[index],
+          ...data,
+          itemKey: parent.key,
+          citationKey: cite,
+          annotations: [],
+        };
+        layout = {
+          folder: await destination("images", fmt, fields, render, path, io),
+          prefix: annotation ? imageBaseName(fmt, fields, render) : "",
+        };
+        folders.set(index, layout);
+      }
+      const keyPath = layout.folder + "/" + name + "." + ext;
+      let relative = keyPath;
+      if (annotation) {
+        const position = await annotation.position();
+        positions.set(name, position);
+        relative =
+          layout.folder + "/" + annotationName(layout.prefix, position, ext);
+        coordinatePaths.set(name, relative);
+        const canonical = relative.normalize().toLowerCase();
+        const owner = destinations.get(canonical);
+        if (owner && owner !== name) throw conflict(relative);
+        destinations.set(canonical, name);
+        if (
+          oldBody.includes("![[" + keyPath + "]]") &&
+          !oldBody.includes("![[" + relative + "]]") &&
+          (await io.exists(path(keyPath)))
+        )
+          relative = keyPath;
+      }
       const target = path(relative);
       const reused = await io.exists(target);
-      if (!reused && (!from || !(await io.exists(from))))
+      if ((!reused || annotation) && !(await io.exists(from)))
         throw Error(
           msg("Missing image · ") +
             name +
             msg(". Download the attachment or restore the cache."),
         );
-      const hash = await fileDigest(reused ? target : from!);
+      const hash = await fileDigest(reused ? target : from);
+      if (annotation && reused && (await fileDigest(from)) !== hash)
+        throw conflict(relative);
       const prior = targets.get(target);
-      if (prior && prior.hash !== hash)
-        throw new ExportPaused(
-          msg("File or editor changed. Review and retry."),
-        );
-      targets.set(target, { hash, from: reused ? undefined : from });
+      if (prior && prior.hash !== hash) throw conflict(relative);
+      targets.set(target, {
+        hash,
+        from: reused ? undefined : from,
+        reusedSource: annotation && reused ? from : undefined,
+      });
       if (annotation) {
-        if (!/\/items\/[A-Z0-9]{8}$/.test(a.attachmentURI))
-          throw Error(msg("Incomplete annotation link."));
         (annotationOwners[name] ??= []).push(child.id);
-        if (!prior)
-          data.annotations.push({
-            id: name,
-            type: "image",
-            imageRelativePath: relative,
-          });
+        if (!prior) data.annotations.push(imageReference(name, relative));
       } else img.setAttribute("data-live-image", relative);
     }
   }
@@ -1148,8 +1210,18 @@ async function prepareImport({
     rendered,
     fragments,
     native,
+    coordinatePaths,
     async verifyInput() {
-      if ((await readInput()).snapshot !== snapshot)
+      const latest = await readInput();
+      for (const image of latest.input.images)
+        if (
+          positions.has(image.id) &&
+          (await image.position()) !== positions.get(image.id)
+        )
+          throw new ExportPaused(
+            msg("File or editor changed. Review and retry."),
+          );
+      if (latest.snapshot !== snapshot)
         throw new ExportPaused(
           msg("File or editor changed. Review and retry."),
         );

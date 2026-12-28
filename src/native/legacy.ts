@@ -1,6 +1,6 @@
 import { metadata } from "../core/locator";
 import { priorMarkdown } from "../core/markdown";
-import type { context } from "../core/zotero-data";
+import { type context, imageReference } from "../core/zotero-data";
 import { ExportPaused } from "./catalog";
 import { msg } from "./locale";
 
@@ -179,6 +179,7 @@ export async function previousImport({
     data: Data;
     fragments: Map<number, DocumentFragment>;
     native: Map<number, string>;
+    coordinatePaths: Map<string, string>;
     rendered: string;
   };
   path: (name: string) => string;
@@ -311,12 +312,10 @@ export async function previousImport({
         String(position.pageIndex + 1) !== a.pageLabel
       )
         throw unverifiedImport();
-      const name = `image-${a.pageLabel}-x${Math.round(x)}-y${Math.round(y)}.png`;
-      const relative =
-        modern.imageRelativePath.slice(
-          0,
-          modern.imageRelativePath.lastIndexOf("/") + 1,
-        ) + name;
+      // The same per-PDF format was rendered for the live annotation.
+      // Never take the folder or prefix from the note being verified.
+      const relative = prepared.coordinatePaths.get(ann.key);
+      if (!relative) throw unverifiedImport();
       const target = path(relative);
       if (assets.has(target)) throw unverifiedImport();
       const hash = await fileDigest(target);
@@ -331,7 +330,7 @@ export async function previousImport({
           throw unverifiedImport();
         assets.set(file, hash);
       }
-      images.push({ ...modern, imageRelativePath: relative });
+      images.push(imageReference(ann.key, relative));
       embeds.set(raw, "![[" + relative + "]]");
     }
     if (images.length !== data.annotations.length) throw unverifiedImport();
@@ -394,7 +393,18 @@ export async function previousImport({
   return {
     rendered,
     targets,
-    proof: ["linked-v2", uri, child.key, images, sources],
+    // Keep the saved linked-v2 proof stable when adding template fields.
+    proof: [
+      "linked-v2",
+      uri,
+      child.key,
+      images.map(({ id, type, imageRelativePath }) => ({
+        id,
+        type,
+        imageRelativePath,
+      })),
+      sources,
+    ],
     images,
     async verify() {
       if ((await inspect()).evidence !== evidence) throw unverifiedImport();
